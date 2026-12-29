@@ -61,6 +61,13 @@ impl Page {
     pub fn y(&self, dot: i32) -> String {
         points(self.height * 5 - self.down.units(dot))
     }
+
+    /// A bar from `left` to `right` and `top` to `bottom`, as `re` has it: its lower left corner, width and
+    /// height.
+    pub fn bar(&self, [left, right, top, bottom]: [i32; 4]) -> [String; 4] {
+        let (width, height) = (self.across.units(right) - self.across.units(left), self.down.units(bottom) - self.down.units(top));
+        [self.x(left), self.y(bottom), points(width), points(height)]
+    }
 }
 
 fn points(units: i32) -> String {
@@ -169,11 +176,11 @@ pub fn operations(
             part = i;
             starts.push(i);
         } else {
-            let whole = mode15 && (i - run).is_multiple_of(256);
+            let whole = (i - run).is_multiple_of(if mode15 { 256 } else { 512 });
             if whole {
                 part = i;
             }
-            // Every 256 characters of a run and every 125 glyphs of what's left. A space there
+            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left. A space there
             // stands alone.
             if whole || i > part && (i - part).is_multiple_of(125) {
                 starts.push(i);
@@ -182,16 +189,49 @@ pub fn operations(
                 }
             }
         }
-        // A hyphen inside a word stands alone too.
-        let letter = |c: Option<&char>| c.is_some_and(|c| !matches!(c, ' ' | '-'));
-        if c == '-' && i > 0 && letter(paragraph.get(i - 1)) && letter(paragraph.get(i + 1)) {
-            starts.extend([i, i + 1]);
+        // Hyphens stand alone too, and so does a space after them. The 125 start again there.
+        let hyphen = |i: Option<usize>| i.and_then(|i| paragraph.get(i)) == Some(&'-');
+        if c == '-' {
+            if !hyphen(i.checked_sub(1)) {
+                starts.push(i);
+            }
+            if !hyphen(Some(i + 1)) {
+                part = i + 1;
+                starts.push(part);
+                if paragraph.get(part) == Some(&' ') {
+                    starts.push(part + 1);
+                }
+            }
         }
     }
     starts.sort_unstable();
     starts.dedup();
     starts.retain(|&i| i < line.end);
     starts
+}
+
+/// Word reads a document in stretches of whole runs, and doesn't join runs that look the same where
+/// one ends and the next begins. These are where stretches start, after the first.
+///
+/// `runs` holds where the runs of the whole text start, as they are in the file, in characters. A
+/// paragraph's mark is a character and a run of its own. `end` is the text's length.
+pub fn stretches(runs: &[usize], end: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let (mut start, mut last) = (0, 0);
+    for &run in runs.iter().chain([&end]) {
+        let room = |start| if start == 0 { 508 } else { 512 };
+        if run - start > room(start) && last > start {
+            out.push(last);
+            start = last;
+        }
+        // A longer run is a stretch by itself.
+        if run - start > room(start) && run < end {
+            out.push(run);
+            start = run;
+        }
+        last = run;
+    }
+    out
 }
 
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and

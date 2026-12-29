@@ -15,7 +15,10 @@ use krilla::num::NormalizedF32;
 use krilla::paint::{Fill, FillRule, LineCap, LineJoin, LinearGradient, Paint, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
+use placed::PlacedGlyph;
 use quire_layout::math::Piece;
+use quire_layout::shape::Kind;
+use quire_layout::print::{PrintedLine, Printer};
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
 use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
@@ -48,11 +51,92 @@ pub fn expanded_text(st: &DrawStyle, text: &str) -> Option<(DrawStyle, f32)> {
     Some((print, step))
 }
 
+/// A font file, its face, and the font, bold and italic Word has for it: one of its widths each.
+type FontKey = (u64, u32, &'static str, bool, bool);
+
+/// Points in whole dots.
+fn to_dots(pt: f32) -> i32 {
+    quire_place::dots(quire_place::from_points(pt))
+}
+
+/// What placed letters are filled with.
+fn ink(st: &DrawStyle) -> Fill {
+    let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
+    Fill { paint: color(c).into(), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
+}
+
+/// Whether `st`'s underline is drawn at the measured place: a plain one of letters on the line.
+fn bar_lined(st: &DrawStyle) -> bool {
+    matches!(st.underline, Underline::Single | Underline::Double | Underline::Words) && st.shift == 0.0
+}
+
+/// The cluster after the last on line `li` that isn't a space or break ending it.
+fn visible_end(pp: &ParaPlace, li: usize) -> usize {
+    let r = &pp.layout.lines[li].clusters;
+    r.clone().rev().find(|&k| matches!(pp.layout.shaped.clusters[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_))).map_or(r.start, |k| k + 1) as usize
+}
+
+/// Every glyph's width in the PDF: Word's for the letters it's known for, else the font's own.
+fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    let file = skrifa::FontRef::from_index(f.data.data(), f.index).ok()?;
+    let upem = i32::from(file.head().ok()?.units_per_em()).max(1);
+    let own = file.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
+    let width = |g: u16| quire_place::pdf::width("", false, false, ' ', own.advance_width(u32::from(g).into()).unwrap_or_default() as i32, upem) as u16;
+    let mut widths: Vec<u16> = (0..file.maxp().ok()?.num_glyphs()).map(width).collect();
+    let map = file.charmap();
+    for c in ('\u{20}'..'\u{530}').chain('\u{1E00}'..'\u{2150}').rev() {
+        if let Some(w) = map.map(c).and_then(|g| widths.get_mut(g.to_u32() as usize))
+            && let Some(known) = st.pdf_width(c)
+        {
+            *w = known;
+        }
+    }
+    Some(widths.into())
+}
+
+/// A paragraph's characters on a page, for where Word cuts its text operations.
+struct Chars {
+    chars: Vec<char>,
+    /// Where the runs that look alike start. What goes on from the page before starts one.
+    runs: Vec<usize>,
+}
+
+impl Chars {
+    fn new(pp: &ParaPlace) -> Self {
+        let sh = &pp.layout.shaped;
+        let at = |byte: usize| sh.text[..byte].chars().count();
+        let changes = sh.clusters.windows(2).filter(|w| w[0].style != w[1].style).map(|w| at(w[1].start as usize));
+        let start = at(pp.layout.lines[pp.lines.start as usize].bytes.start as usize);
+        Self { runs: [0, start].into_iter().chain(changes).collect(), chars: sh.text.chars().collect() }
+    }
+
+    /// The glyphs each operation starts with, and their number.
+    fn cuts(&self, pp: &ParaPlace, line: &PrintedLine, clusters: std::ops::Range<usize>, glyphs: &[quire_layout::print::PrintedGlyph]) -> Vec<usize> {
+        let sh = &pp.layout.shaped;
+        // (A character each, nearly always.)
+        let same = sh.clusters.len() == self.chars.len();
+        let char_of = |k: usize| if same { k } else { sh.text[..sh.clusters.get(k).map_or(sh.text.len(), |c| c.start as usize)].chars().count() };
+        let from = char_of(clusters.start);
+        let starts = quire_place::pdf::operations(&self.chars, char_of(line.first)..char_of(clusters.end), &self.runs, !pp.layout.geom.legacy);
+        let mut cuts = vec![0];
+        cuts.extend(starts.into_iter().filter(|&c| c > from).map(|c| glyphs.partition_point(|g| char_of(g.cluster as usize) < c)));
+        cuts.push(glyphs.len());
+        cuts.dedup();
+        cuts
+    }
+}
+
 struct Ctx<'a> {
     doc: &'a Doc,
     engine: &'a mut Engine,
-    fonts: HashMap<(u64, u32), Font>,
+    fonts: HashMap<FontKey, (Font, Arc<[u16]>)>,
+    /// The page being drawn: its scale and height.
+    page: (quire_place::pdf::Page, f32),
     images: HashMap<Arc<str>, Option<Image>>,
+    /// Drawing text that's turned or stretched, or on a turned page.
+    turned: bool,
 }
 
 /// A text gradient across a box (left, top, right and bottom), moved by `transform`.
@@ -234,13 +318,15 @@ fn box_blur_1d(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horiz
 }
 
 impl Ctx<'_> {
-    fn font(&mut self, f: &parley::FontData) -> Option<Font> {
-        let key = (f.data.id(), f.index);
+    /// The font text in `st` is drawn with, and its glyphs' widths in a PDF.
+    fn font(&mut self, f: &parley::FontData, st: &DrawStyle) -> Option<(Font, Arc<[u16]>)> {
+        let key = (f.data.id(), f.index, st.font_name(), st.bold, st.italic);
         if let Some(font) = self.fonts.get(&key) {
             return Some(font.clone());
         }
+        let widths = pdf_widths(f, st)?;
         let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(f.data.clone());
-        let font = Font::new(data.into(), f.index)?;
+        let font = (Font::new_with_widths(data.into(), f.index, widths.clone())?, widths);
         self.fonts.insert(key, font.clone());
         Some(font)
     }
@@ -303,8 +389,177 @@ impl Ctx<'_> {
         img
     }
 
+    /// Text standing by itself, on whole dots if its letters' places are known.
     fn text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32) {
-        self.text_across(s, text, st, x, baseline, None);
+        if self.turned || !self.placed_text(s, text, st, x, baseline, None) {
+            self.text_across(s, text, st, x, baseline, None);
+        }
+    }
+
+    /// `step`: each letter takes this many dots.
+    fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, step: Option<i32>) -> bool {
+        if text.is_empty() || !st.printable() {
+            return false;
+        }
+        let runs = self.engine.shaper.glyph_runs(text, st);
+        let [run] = &runs[..] else { return false };
+        let plain = |g: &(u32, f32, f32, f32, std::ops::Range<usize>)| g.2 == 0.0 && g.3 > 0.0;
+        let letters = text.chars().count();
+        if run.skew != 0.0 || run.squeeze != 1.0 || !run.glyphs.iter().all(plain) || run.glyphs.len() != letters && !st.ligatures {
+            return false;
+        }
+        let widths: Vec<_> = run.glyphs.iter().map(|g| (g.4.clone(), g.3)).collect();
+        let Some(mut advances) = st.printed_advances(text, &widths) else { return false };
+        if let Some(step) = step {
+            advances.fill(step);
+        }
+        let Some((font, widths)) = self.font(&run.font, st) else { return false };
+        let glyphs: Vec<PlacedGlyph> = run.glyphs.iter().zip(advances).map(|(g, advance)| PlacedGlyph { id: g.0, text: g.4.clone(), advance, width: widths.get(g.0 as usize).copied().unwrap_or(0).into() }).collect();
+        s.set_fill(Some(ink(st)));
+        s.set_stroke(None);
+        let at = (to_dots(x), to_dots(baseline) - to_dots(st.shift));
+        placed::draw(s, &self.page.0, self.page.1, &placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs });
+        true
+    }
+
+    /// The letters of `line` from cluster `from` on that look the same and follow each other. Returns
+    /// the cluster after them.
+    fn placed_letters(&mut self, s: &mut Surface, pp: &ParaPlace, line: &PrintedLine, chars: &Chars, from: usize, baseline: i32) -> usize {
+        let sh = &pp.layout.shaped;
+        let cl = &sh.clusters;
+        let style = cl[from].style;
+        let st = &sh.styles[style as usize];
+        let first = line.glyphs.partition_point(|g| (g.cluster as usize) < from);
+        let mut count = 0;
+        let mut x = None;
+        for g in &line.glyphs[first..] {
+            // (The hyphen at the end goes with the letter before it.)
+            let same = g.cluster as usize == cl.len() || cl[g.cluster as usize].style == style;
+            if !same || x.is_some_and(|x| x != g.x) || line.glyphs[first].font != g.font {
+                break;
+            }
+            count += 1;
+            x = Some(g.x + g.advance);
+        }
+        let glyphs = &line.glyphs[first..first + count];
+        let Some(last) = glyphs.last() else { return from + 1 };
+        let hyphen = last.cluster as usize == cl.len();
+        // Up to the next glyph's cluster: a ligature stands for those before it.
+        let mut end = glyphs.iter().rev().find(|g| (g.cluster as usize) < cl.len()).map_or(from, |g| g.cluster as usize) + 1;
+        while line.is_placed(end..end + 1) && line.glyphs.get(first + count).is_none_or(|g| g.cluster as usize > end) && cl[end].style == style {
+            end += 1;
+        }
+        let Some((font, widths)) = self.font(&sh.fonts[last.font as usize].data, st) else { return end };
+        let (a, b) = (cl[from].start as usize, cl[end - 1].end as usize);
+        let mut text = sh.text[a..b].to_owned();
+        if hyphen {
+            text.push('-');
+        }
+        let placed: Vec<PlacedGlyph> = glyphs
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let k = g.cluster as usize;
+                let text = if k == cl.len() {
+                    b - a..text.len()
+                } else {
+                    let next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
+                    cl[k].start as usize - a..cl[next - 1].end as usize - a
+                };
+                // (A damaged font may lack the glyph it names.)
+                let (id, width) = widths.get(g.id as usize).map_or((0, 0), |&w| (g.id, w));
+                PlacedGlyph { id: id.into(), text, advance: g.advance, width: width.into() }
+            })
+            .collect();
+        s.set_fill(Some(ink(st)));
+        s.set_stroke(None);
+        let shift = to_dots(st.shift);
+        for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
+            let run = placed::Run { font: &font, em: st.em(), at: (glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]] };
+            placed::draw(s, &self.page.0, self.page.1, &run);
+        }
+        end
+    }
+
+    /// A bar in dots: left, right, top and bottom.
+    fn bar(&self, s: &mut Surface, edges: [i32; 4], c: Rgb) {
+        let [x, y, w, h] = self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default());
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
+        let mut pb = PathBuilder::new();
+        pb.push_rect(rect);
+        let Some(path) = pb.finish() else { return };
+        s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
+        s.set_stroke(None);
+        s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
+        s.draw_path(&path);
+        s.pop();
+    }
+
+    /// Bars of the runs of clusters that have the same `look`, for those that have one.
+    fn spans<T: PartialEq>(line: &PrintedLine, end: usize, look: impl Fn(usize) -> Option<T>) -> Vec<(std::ops::Range<usize>, T)> {
+        let mut out: Vec<(std::ops::Range<usize>, T)> = Vec::new();
+        for k in line.first..end {
+            let Some(l) = look(k) else { continue };
+            match out.last_mut() {
+                Some((r, o)) if r.end == k && *o == l => r.end = k + 1,
+                _ => out.push((k..k + 1, l)),
+            }
+        }
+        out
+    }
+
+    /// Highlights of placed letters, which go before the text.
+    fn placed_highlights(&self, s: &mut Surface, pp: &ParaPlace, li: usize, line: &PrintedLine, marked: &[bool]) {
+        let sh = &pp.layout.shaped;
+        for (r, c) in Self::spans(line, visible_end(pp, li), |k| sh.styles[sh.clusters[k].style as usize].highlight.filter(|_| marked[k - line.first])) {
+            let (top, bottom) = pp.highlight(li);
+            self.bar(s, [line.edges[r.start - line.first][0], line.edges[r.end - 1 - line.first][1], top, bottom], c);
+        }
+    }
+
+    /// Their underlines and strikethrough, which go after it.
+    fn placed_lines(&self, s: &mut Surface, pp: &ParaPlace, li: usize, line: &PrintedLine, marked: &[bool], baseline: i32) {
+        let pl = &pp.layout;
+        let sh = &pl.shaped;
+        let style = |k: usize| &sh.styles[sh.clusters[k].style as usize];
+        let across = |r: &std::ops::Range<usize>| (line.edges[r.start - line.first][0], line.edges[r.end - 1 - line.first][1]);
+        let (shown, all) = (visible_end(pp, li), pl.lines[li].clusters.end as usize);
+        let lined = |k: usize| {
+            let st = style(k);
+            let words = st.underline == Underline::Words && sh.clusters[k].kind == Kind::Space;
+            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && bar_lined(st) && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
+        };
+        for (r, (double, c)) in Self::spans(line, if self.doc.settings.ul_trail_space { all } else { shown }, lined) {
+            // Trailing spaces count in the average.
+            let mut end = r.end;
+            while end < all && lined(end) == Some((double, c)) {
+                end += 1;
+            }
+            let runs: Vec<_> = Self::spans(line, end, |k| (k >= r.start).then(|| sh.clusters[k].style))
+                .into_iter()
+                .filter_map(|(r, style)| {
+                    let (a, b) = across(&r);
+                    let font = line.glyphs.iter().find(|g| r.contains(&(g.cluster as usize))).map(|g| &sh.fonts[g.font as usize]);
+                    sh.styles[style as usize].underlined(font, b - a)
+                })
+                .collect();
+            let (a, b) = across(&r);
+            let bars = if double { quire_place::marks::double_underline(&runs).to_vec() } else { vec![quire_place::marks::underline(&runs)] };
+            for bar in bars {
+                self.bar(s, [a, b, baseline + bar.top, baseline + bar.top + bar.height], c);
+            }
+        }
+        let struck = |k: usize| {
+            let st = style(k);
+            let bars = st.strike_bars().filter(|_| marked[k - line.first] && (st.strike || st.dstrike))?;
+            Some((bars, to_dots(st.shift), st.color))
+        };
+        for (r, (bars, shift, c)) in Self::spans(line, shown, struck) {
+            let (a, b) = across(&r);
+            for bar in bars {
+                self.bar(s, [a, b, baseline - shift + bar.top, baseline - shift + bar.top + bar.height], c);
+            }
+        }
     }
 
     /// Text whose gradients go across a box: left, top, right and bottom.
@@ -319,7 +574,7 @@ impl Ctx<'_> {
         // The paints are asked for with what puts something on the page into the glyphs' space.
         let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: &dyn Fn(Transform) -> Option<Fill>, stroke: &dyn Fn(Transform) -> Option<Stroke>, outlined: bool| {
             for run in &runs {
-                let Some(font) = self.font(&run.font) else { continue };
+                let Some((font, _)) = self.font(&run.font, st) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
                 // Normalize by the printed size to keep the layout advances in points.
                 let (size, scale) = printed_transform(st, run.size);
@@ -519,10 +774,13 @@ impl Ctx<'_> {
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
         let pl = pp.layout.clone();
         let sh = &pl.shaped;
+        let mut printer = (!self.turned).then(|| (Printer::new(pp), Chars::new(pp)));
         for li in pp.lines.clone() {
             let li = li as usize;
             let line = &pl.lines[li];
-            let baseline = pp.line_top(li) + line.baseline;
+            // (Turned text has no whole dots of its own to stand on.)
+            let exact = pp.line_top(li) + line.baseline;
+            let baseline = if self.turned { exact } else { pp.baseline(li) };
             if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
@@ -558,9 +816,29 @@ impl Ctx<'_> {
             for ld in &before {
                 let mut st = sh.styles[ld.style as usize].clone();
                 let (x, t, extra) = ld.on_page(pp.x);
+                let step = ld.w / ld.text.chars().count().max(1) as f32;
+                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, Some(to_dots(step))) {
+                    continue;
+                }
                 st.letter_spacing += extra / st.scale_x;
                 self.text(s, &t, &st, pp.x + x, baseline);
             }
+            let printed = printer.as_mut().map(|(p, _)| p.line(li));
+            // Whose letters are placed, and the tabs between those whose lines go on under them.
+            let clusters = |f: &quire_layout::Frag| sh.clusters.partition_point(|c| c.start < f.bytes.start)..sh.clusters.partition_point(|c| c.start < f.bytes.end.max(f.bytes.start + 1));
+            let placed = |f: &quire_layout::Frag| printed.as_ref().is_some_and(|p| p.is_placed(clusters(f)) || f.bytes.is_empty() && bar_lined(&sh.styles[f.style as usize]) && sh.styles[f.style as usize].printable());
+            let mut marked = vec![false; line.clusters.len()];
+            for f in pl.frags.iter().filter(|f| f.line as usize == li && f.rise == 0.0 && placed(f)) {
+                let st = &sh.styles[f.style as usize];
+                if st.strike_bars().is_some() {
+                    clusters(f).for_each(|k| marked[k - line.clusters.start as usize] = true);
+                }
+            }
+            if let Some(p) = &printed {
+                let plain: Vec<bool> = marked.iter().zip(line.clusters.clone()).map(|(&m, k)| m && !sh.styles[sh.clusters[k as usize].style as usize].shaded).collect();
+                self.placed_highlights(s, pp, li, p, &plain);
+            }
+            let mut drawn = 0;
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
                 draw_halo(s, &halo, pp.x, baseline);
             }
@@ -570,14 +848,26 @@ impl Ctx<'_> {
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
+                let own = clusters(f);
+                let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
                 if let Some(c) = st.highlight
+                    && (!marked || st.shaded)
                     && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
                 {
                     shade_rect(s, pp.x + x, baseline + y, w, h, c, st.shade_pattern);
                 }
                 let t = f.text(sh);
                 let across = quire_layout::gradient_box(&pl, f).map(|[l, t, r, b]| [pp.x + l, baseline + t, pp.x + r, baseline + b]);
+                if let (Some(p), Some((_, chars))) = (&printed, &printer)
+                    && p.is_placed(own.clone())
+                {
+                    while drawn.max(own.start) < own.end {
+                        drawn = self.placed_letters(s, pp, p, chars, drawn.max(own.start), to_dots(baseline));
+                    }
+                    tracked = None;
+                } else
                 // Justification splits a continuous PDF text run at spaces.
+                {
                 if tracked != Some((f.style, f.bytes.start)) {
                     drift = 0.0;
                 }
@@ -589,7 +879,8 @@ impl Ctx<'_> {
                     self.text_across(s, &t, st, x, baseline, across);
                     tracked = None;
                 }
-                if st.underline != Underline::None {
+                }
+                if st.underline != Underline::None && !(marked && bar_lined(st)) {
                     self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 }
                 for m in quire_layout::emphasis_marks(&pl, f) {
@@ -614,18 +905,25 @@ impl Ctx<'_> {
                     s.draw_path(&path);
                     s.set_stroke(None);
                 }
-                self.strike(s, st, x, f.w, baseline);
+                if !marked {
+                    self.strike(s, st, x, f.w, baseline);
+                }
             }
-            for ld in &after {
+            if let Some(p) = &printed {
+                self.placed_lines(s, pp, li, p, &marked, to_dots(baseline));
+            }
+            // (Unless it was placed with its line.)
+            let hyphen = printed.as_ref().is_some_and(|p| p.glyphs.last().is_some_and(|g| g.cluster as usize == sh.clusters.len()));
+            for ld in after.iter().filter(|_| !hyphen) {
                 let st = sh.styles[ld.style as usize].clone();
                 self.text(s, "-", &st, pp.x + ld.x, baseline);
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-                let baseline = baseline - o.rise;
+                let (baseline, exact) = (baseline - o.rise, exact - o.rise);
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                         let (media, adjust) = (media.clone(), *adjust);
-                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, exact - h, *w, *h);
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
@@ -641,7 +939,7 @@ impl Ctx<'_> {
                             match piece {
                                 Piece::Text(t, st) => {
                                     let (t, st) = (t.to_string(), st.clone());
-                                    self.text(s, &t, &st, x, y);
+                                    self.text_across(s, &t, &st, x, y, None);
                                 }
                                 Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
@@ -1058,7 +1356,9 @@ impl Ctx<'_> {
             for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {
                 s.push_transform(&tr);
             }
+            let turned = std::mem::replace(&mut self.turned, true);
             self.items(s, &t.items);
+            self.turned = turned;
             for _ in 0..4 + clip.is_some() as usize {
                 s.pop();
             }
@@ -1074,7 +1374,7 @@ pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<
 /// Renders selected 0-based `pages` (`None` = all pages) of `layout` as a PDF.
 pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: Option<&[usize]>) -> Result<Vec<u8>, String> {
     let mut pdf = Document::new();
-    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new() };
+    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), turned: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
     let indices: Vec<usize> = match pages {
         Some(list) => list.iter().copied().filter(|&i| i < layout.pages.len()).collect(),
         None => (0..layout.pages.len()).collect(),
@@ -1084,7 +1384,11 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
     }
     for i in indices {
         let page = &layout.pages[i];
-        let settings = PageSettings::from_wh(page.w, page.h).ok_or("bad page size")?;
+        // Pages are whole dots too: A4 is 595.32 by 841.92 pt.
+        let [width, height] = [page.w, page.h].map(|pt| quire_place::pdf::font_size(to_dots(pt)));
+        let settings = PageSettings::from_wh(width, height).ok_or("bad page size")?.with_rgb_group(true);
+        let twips = |pt: f32| f64::from((pt * 20.0).round());
+        ctx.page = (quire_place::pdf::Page::new(twips(page.w), twips(page.h)), height);
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
         if let Some(bg) = doc.settings.print_page_color() {
@@ -1125,7 +1429,9 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             s.push_transform(&Transform::from_translate(page.w, 0.0));
             s.push_transform(&Transform::from_rotate(90.0));
         }
+        ctx.turned = page.vertical;
         ctx.items(&mut s, &page.items);
+        ctx.turned = false;
         if page.vertical {
             s.pop();
             s.pop();

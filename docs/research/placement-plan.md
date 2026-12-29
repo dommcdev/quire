@@ -1,6 +1,6 @@
 # Placement plan
 
-How to put [Word's printer grid](word-text.md) into Quire: step 3 of the architecture decision, and what step 2 has to prepare. `crates/quire-place` has the rules and equals the measured model. Nothing uses it yet.
+How to put [Word's printer grid](word-text.md) into Quire: step 3 of the architecture decision, and what step 2 has to prepare. `crates/quire-place` has the rules and equals the measured model. Steps 1 to 4 [below](#landing-in-steps) are done.
 
 ## What changes hands
 
@@ -120,6 +120,20 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 4. **Printed advances in the PDF,** through `quire_pdf::placed`. Goal: the four plain pages in `PLAN.md` have no differing pixels.
 5. **Cursor and selection from printed advances,** together with `glyph_run` on screen. Then delete the second shaping.
 6. **Page and table units** (step 4 of the decision).
+
+**Done, steps 1 to 4.** The four plain pages have no differing pixel at 150 and 600 dpi at six sizes, from DOCX through `quire-cli pdf`. What differs from the plan above:
+
+- **Heights** are `f32` points that are always whole 1/4096 pt, not `i32`.
+- **Printed positions aren't stored.** `quire_layout::print::Printer` works out a line's letters when its page is drawn, and `ParaPlace::baseline`, `highlight` and `printed_box` its vertical places. Layout costs nothing extra. Step 5 can use both.
+- **The 0.75 pt slack in `build_frags`** stays until step 5, since the screen needs it.
+- **Drawn the old way:** other scripts, East Asian and symbol fonts, scaled, turned or outlined text, made-up bold and italic, character shading, raised or lowered underlines, and thick, dotted, dashed and wavy ones.
+
+**Still open:**
+
+- **Cuts between equal-looking runs** need the model to keep where runs met in the file (`quire_place::pdf::stretches`).
+- **Keep with next:** chains longer than a page, and mixes of keep settings, end the page elsewhere than Word in 90 of 1,478 lab documents. `quire_place::pages::paginate` has them right; `flow.rs` still has its own rules.
+- **Table cells** are placed by the text's own rules, but their edges aren't measured.
+- What [word-text.md](word-text.md#unexplained) lists as unexplained.
 
 ## Risks
 

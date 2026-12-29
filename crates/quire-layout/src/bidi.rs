@@ -348,7 +348,7 @@ pub(crate) fn set_levels<'a>(text: &str, rtl_runs: &[(Range<usize>, bool)], lang
 
 /// Puts a line's clusters `seg`, placed one after the other from the paragraph's start edge, where
 /// they're seen: tabs and the spaces ending the line go in the paragraph's direction.
-pub(crate) fn reorder(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<usize>, width: f32, bidi: bool, is_tab: impl Fn(&Cluster) -> bool) {
+pub(crate) fn reorder(shaped: &Shaped, xs: &mut [i32], advs: &[i32], seg: Range<usize>, width: i32, bidi: bool, is_tab: impl Fn(&Cluster) -> bool) {
     let cl = &shaped.clusters;
     if seg.is_empty() || !bidi && cl[seg.clone()].iter().all(|c| c.level == 0) {
         return;
@@ -364,7 +364,7 @@ pub(crate) fn reorder(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<
     let end = seg.end - 1;
     let mut x = if bidi { width - xs[end] - advs[end] } else { xs[seg.start] };
     // The room before each, which is on the side it's read from.
-    let room: Vec<f32> = seg.clone().map(|k| if k > seg.start { xs[k] - xs[k - 1] - advs[k - 1] } else { 0.0 }).collect();
+    let room: Vec<i32> = seg.clone().map(|k| if k > seg.start { xs[k] - xs[k - 1] - advs[k - 1] } else { 0 }).collect();
     // Runs of different directions each have their own place, whatever is in them (measured in Word).
     let run = |i: usize| cl[seg.start + i].rtl_run.filter(|_| seg.start + i < text_end);
     let apart = |i: usize| i > 0 && matches!((run(i - 1), run(i)), (Some(a), Some(b)) if a != b);
@@ -387,7 +387,7 @@ pub(crate) fn reorder(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<
     }
     for i in order {
         let k = seg.start + i;
-        let (before, after) = if levels[i] % 2 == 1 { (0.0, room[i]) } else { (room[i], 0.0) };
+        let (before, after) = if levels[i] % 2 == 1 { (0, room[i]) } else { (room[i], 0) };
         xs[k] = x + before;
         x = xs[k] + advs[k] + after;
     }

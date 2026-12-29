@@ -37,6 +37,22 @@ pub fn snap(v: f64) -> f64 {
     fine(v) as f64 / FINE
 }
 
+/// An exact position or height in points, as a whole number of 1/4096 pt. `f32` holds those exactly up
+/// to 4096 pt, and their sums.
+pub fn points(v: f64) -> f32 {
+    fine(v) as f32 / 4096.0
+}
+
+/// Points rounded to 1/4096 pt.
+pub fn snap_points(pt: f32) -> f32 {
+    points(from_points(pt))
+}
+
+/// Points in dots.
+pub fn from_points(pt: f32) -> f64 {
+    f64::from(pt) / DOT
+}
+
 /// An exact position or height in whole dots.
 pub fn dots(v: f64) -> i32 {
     round(fine(v) as f64 / FINE)
@@ -127,7 +143,7 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
                 return (g.exact, g.native);
             }
             let more = g.exact * part + share;
-            (g.exact + more, g.native + round(more * SCALE))
+            (g.exact + more, g.native + stretch(more))
         });
         fit_end(out, shown, line.end, true);
         return 0;
@@ -183,8 +199,13 @@ fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32))
     }
 }
 
+/// What widening a space by `more` dots adds to its starting advance (rule 7).
+pub fn stretch(more: f64) -> i32 {
+    if more == 0.0 { 0 } else { round(more * SCALE) }
+}
+
 /// The last visible glyph of a justified line ends on the margin; no other line may pass it.
-fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
+pub fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
     let mut off = out[..shown].iter().sum::<i32>() - end;
     if shown == 0 || off == 0 || off < 0 && !justified {
         return;
@@ -445,11 +466,20 @@ mod tests {
     }
 
     #[test]
+    fn documents_are_read_in_stretches() {
+        assert_eq!(pdf::stretches(&[0, 200, 508, 600, 1020], 1100), [508, 1020]);
+        assert_eq!(pdf::stretches(&[0, 200, 509, 600], 700), [200]);
+        assert_eq!(pdf::stretches(&[0, 900, 950], 1000), [900]);
+        assert_eq!(pdf::stretches(&[], 0), [0; 0]);
+    }
+
+    #[test]
     fn operations_are_cut_by_length_and_at_hyphens() {
         let cut = |text: &str, line, runs: &[usize]| {
             pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true)
         };
-        assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13]);
+        assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13, 15, 16, 17]);
+        assert_eq!(cut("a -- b", 0..6, &[0]), [0, 2, 4, 5]);
         assert_eq!(cut("a well-known", 0..7, &[0]), [0, 6]);
         assert_eq!(cut(&"x".repeat(300), 10..300, &[0]), [10, 135, 256]);
         assert_eq!(

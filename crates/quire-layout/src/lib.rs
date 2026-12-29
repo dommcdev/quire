@@ -39,6 +39,7 @@ pub mod picture;
 mod presets;
 mod ruby;
 mod script_hints;
+pub mod print;
 pub mod shape;
 mod table;
 mod warp;
@@ -50,12 +51,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use quire_model::*;
+use quire_place::from_points;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::{Hash, Hasher};
 
 pub use fonts::{BUNDLED, FontSystem, intern};
-pub use para::{Band, Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout, TabLeaderPlace};
-pub use shape::{Cluster, DrawStyle, GlyphRunOut, Kind, ObjBox, OutlineStroke, Relief, Shaped, Shaper, ShadowCopy, TextEffects, author_color};
+pub use para::{Band, Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout, TabLeaderPlace, TabPlace};
+pub use shape::{Cluster, DrawStyle, GlyphFont, GlyphRunOut, ShapedGlyph, Kind, ObjBox, OutlineStroke, Relief, Shaped, Shaper, ShadowCopy, TextEffects, author_color};
 
 /// A paragraph placed on a page: lines `lines` of `layout`, line `i` drawn with its top at
 /// `y + layout.lines[i].top - layout.lines[lines.start].top`... expressed simply as `oy`:
@@ -70,6 +72,10 @@ pub struct ParaPlace {
     pub x: f32,
     /// Page y of the paragraph's line origin (line `i` top = `oy + lines[i].top`).
     pub oy: f32,
+    /// Its space before, less the space after of the paragraph above, also when a page's top drops it:
+    /// it takes part in the rounding of the first line's baseline. And its space after.
+    pub before: f32,
+    pub after: f32,
 }
 
 impl ParaPlace {
@@ -92,6 +98,28 @@ impl ParaPlace {
 
     pub fn line_top(&self, i: usize) -> f32 {
         self.oy + self.layout.lines[i].top
+    }
+
+    /// Where line `i`'s baseline is printed: on a whole dot of a 600 dpi printer.
+    pub fn baseline(&self, i: usize) -> f32 {
+        let (parts, top, after) = self.printed_box(i);
+        (f64::from(parts.baseline(top, after)) * quire_place::DOT) as f32
+    }
+
+    /// The top and bottom, in dots, of a highlight on line `i`.
+    pub fn highlight(&self, i: usize) -> (i32, i32) {
+        let (parts, top, after) = self.printed_box(i);
+        parts.highlight(top, parts.baseline(top, after), after)
+    }
+
+    /// Line `i`'s parts and top with its share of the space before, and that of the space after.
+    fn printed_box(&self, i: usize) -> (quire_place::LineBox, f64, f64) {
+        let pl = &self.layout;
+        let before = if i == pl.lead { self.before } else { 0.0 };
+        let after = if i + 1 == pl.lines.len() { self.after } else { 0.0 };
+        let mut parts = pl.lines[i].parts;
+        parts.before += from_points(before);
+        (parts, from_points(self.line_top(i) - before), from_points(after))
     }
 
     pub fn top(&self) -> f32 {

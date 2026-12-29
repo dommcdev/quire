@@ -22,7 +22,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
     - [ ] Data for equations without Cambria Math, for Thai, and for letters Word takes from another font.
     - [ ] Kerning stops where the language changes. Double underlines are up to 0.7 pt from Word's.
   - [ ] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md). Pages drawn straight from the rules, without Quire's layout, already match Word pixel for pixel in all four fonts. Next: connect it to layout, after the font work.
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md). Steps 1 to 4 are done: the PDF is on the grid, and the four plain pages match Word pixel for pixel. Next: the cursor, selection and screen letters (step 5), after the Rune update.
   - [ ] Pages and tables: same units.
 - [ ] Recheck old rules that may only hide the errors fixed above.
 - [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.

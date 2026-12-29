@@ -1,6 +1,6 @@
 //! Text on Word's printer grid: glyphs from `quire_place` drawn with the numbers Word writes.
 //!
-//! Layout doesn't use this yet. `examples/placed_pages.rs` does, to compare with Word.
+//! `examples/placed_pages.rs` draws pages with it alone, without Quire's layout.
 
 use std::ops::Range;
 
