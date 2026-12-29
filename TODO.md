@@ -10,7 +10,8 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 
 - [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
 - [x] Record the reference environment and test that Word's exports repeat. See [docs/reference-environment.md](docs/reference-environment.md).
-- [ ] Turn off Word and Windows updates, and export the 17 December references again, keeping the old copies.
+- [x] Turn off Word and Windows updates (`updates-off.ps1` in the lab; `updates-on.ps1` undoes it).
+- [ ] Export the 1,730 LibreOffice references of 17 December again, keeping the old copies. Word updated itself on 23 December, so they came from an older version.
 - [x] Build and validate the exact comparison tool: `tools/exact.py`.
 - [ ] Build the new merge gate from [docs/gate-proposal.md](docs/gate-proposal.md), as approved. Don't submit layout fixes until then.
 - [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: the last letters of justified lines, a few exact heights, hinted widths.
