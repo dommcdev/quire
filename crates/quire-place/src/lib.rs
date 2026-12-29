@@ -8,6 +8,8 @@
 //! Exact positions are `f64` dots (1 dot = 2.4 twips = 0.12 pt); printed ones are `i32` dots.
 
 pub mod hinted;
+pub mod marks;
+pub mod pages;
 pub mod pdf;
 
 /// Points per dot.
@@ -19,22 +21,25 @@ pub const TWIPS: f64 = 2.4;
 const CAP: i32 = 1023;
 /// From an exact width to dots, inside a window.
 const SCALE: f64 = 1.0 + 1.0 / 12800.0;
-/// 1/1024 twip, per dot: the unit of scaled line heights.
-const UNIT: f64 = 2457.6;
-/// 1/786432 inch (1/8192 of a 96 dpi pixel), per dot: positions pass through it on their way to dots.
-const FINE: f64 = 786432.0 / 600.0;
+/// 1/4096 pt, per dot: every height and vertical position is a whole number of these.
+const FINE: f64 = 4096.0 * DOT;
 
 fn round(v: f64) -> i32 {
     (v + 0.5).floor() as i32
 }
 
-fn unit(v: f64) -> f64 {
-    round(v * UNIT) as f64 / UNIT
+fn fine(v: f64) -> i32 {
+    round(v * FINE + 1e-7)
+}
+
+/// Rounds dots to 1/4096 pt.
+pub fn snap(v: f64) -> f64 {
+    fine(v) as f64 / FINE
 }
 
 /// An exact position or height in whole dots.
 pub fn dots(v: f64) -> i32 {
-    round(round(v * FINE) as f64 / FINE)
+    round(fine(v) as f64 / FINE)
 }
 
 /// The printed font size (rule 1).
@@ -57,6 +62,15 @@ pub fn shaped_advance(advance: f64, em: i32) -> i32 {
 /// shaped advances it scales with the nominal size.
 pub fn old_kern(kern: f64, size_pt: f64) -> i32 {
     round(kern * size_pt / 2048.0 / DOT)
+}
+
+/// What letter spacing (`w:spacing`, in twips) adds to a character's exact width and to its starting
+/// advance (rule 22). The first is a whole number of 1/4096 pt; the second rounds the twips
+/// themselves, halves away from zero. Spaced text has no ligatures: one glyph per character.
+pub fn letter_spacing(twips: f64) -> (f64, i32) {
+    let step = round(twips.abs() / TWIPS + 1e-9);
+    let step = if twips < 0.0 { -step } else { step };
+    (snap(twips / TWIPS), step)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,7 +97,7 @@ pub struct Line {
     /// The same in whole dots: `dots(text area) - dots(indents)`.
     pub end: i32,
     pub align: Align,
-    /// The paragraph's last line, which isn't justified.
+    /// The paragraph's last line, which isn't stretched.
     pub last: bool,
     /// Compatibility mode 15: justified spaces of unequal width grow in proportion first.
     pub mode15: bool,
@@ -96,10 +110,16 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
     let spaces = glyphs[..shown].iter().filter(|g| g.space);
     let count = spaces.clone().count();
-    if line.align == Align::Justify && !line.last && count > 0 {
-        let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+    let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+    // A last line too is squeezed when that keeps a word on it.
+    let fitted = !line.last || line.mode15 && free < 0.0;
+    if line.align == Align::Justify && fitted && count > 0 {
         let total = spaces.fold(0.0, |t, g| t + g.exact);
-        let part = if line.mode15 { (free / total).min(0.5) } else { 0.0 };
+        let part = if line.mode15 {
+            (free / total).min(0.5)
+        } else {
+            0.0
+        };
         let share = (free - part * total) / count as f64;
         advances(glyphs.len(), out, |i| {
             let g = glyphs[i];
@@ -176,6 +196,16 @@ fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
     out[shown - 1] -= off;
 }
 
+/// Left edge and width of a newspaper column, in whole dots (rule 18). `margin` is the page's left
+/// margin; `before` has the width and following space of every column to the left. All in twips.
+/// Equal columns are cut to whole twips: `floor((text width - spaces) / count)`.
+pub fn column(margin: f64, before: &[(f64, f64)], width: f64) -> (i32, i32) {
+    let left = before
+        .iter()
+        .fold(snap(margin / TWIPS), |x, (w, s)| x + snap((w + s) / TWIPS));
+    (dots(left), dots(width / TWIPS))
+}
+
 /// Line spacing, with `w:line` in twips, or in 1/240 of a line for `Multiple`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spacing {
@@ -199,50 +229,76 @@ pub struct LineBox {
 }
 
 impl LineBox {
-    /// `ascent`, `descent` and `gap`: the largest on the line, exact, in dots (rules 10 to 12).
-    pub fn new(ascent: f64, descent: f64, gap: f64, spacing: Spacing, before: f64) -> Self {
-        let a = ascent + gap;
-        let part = |ascent, descent| Self { before, ascent, lead: 0.0, descent, extra: 0.0 };
+    /// `ascent` and `descent`: the largest on the line, exact, in dots, the ascent with the font's
+    /// line gap (rules 10 to 12). `tallest`: the largest sum of the two in a single run, which is
+    /// less than theirs when they come from different runs.
+    pub fn new(ascent: f64, descent: f64, tallest: f64, spacing: Spacing, before: f64) -> Self {
+        let part = |ascent, descent| Self {
+            before: snap(before),
+            ascent,
+            lead: 0.0,
+            descent,
+            extra: 0.0,
+        };
         match spacing {
             Spacing::Exact(line) => {
-                let height = round(line / TWIPS * FINE);
+                let height = fine(line / TWIPS);
                 let below = height.div_euclid(5);
                 part((height - below) as f64 / FINE, below as f64 / FINE)
             }
             Spacing::AtLeast(line) => {
-                let taller = a.max(line / TWIPS - descent);
-                Self { lead: taller - a, ..part(taller, descent) }
+                let taller = ascent.max(line / TWIPS - descent);
+                Self {
+                    lead: taller - ascent,
+                    ..part(taller, descent)
+                }
             }
             Spacing::Multiple(line) => {
+                // The multiple counts the tallest run alone.
                 let k = line / 240.0;
-                let (up, down) = (unit(ascent * k) + unit(gap * k), unit(descent * k));
-                if k <= 1.0 { part(up, down) } else { Self { extra: up + down - a - descent, ..part(a, descent) } }
+                let more = tallest * (k - 1.0);
+                if k <= 1.0 {
+                    part(ascent + descent + more - descent * k, descent * k)
+                } else {
+                    Self {
+                        extra: more,
+                        ..part(ascent, descent)
+                    }
+                }
             }
         }
     }
 
-    /// The next line's top is this one's plus `height()` and any space after, never rounded.
+    /// The next line's top is this one's plus `height()` and `snap(space after)`.
     pub fn height(&self) -> f64 {
-        self.before + self.ascent + self.descent + self.extra
+        self.before + snap(self.ascent + self.descent + self.extra)
+    }
+
+    /// What has to fit on the page: neither extra nor space after (rule 15).
+    pub fn fit(&self) -> f64 {
+        self.before + snap(self.ascent + self.descent)
     }
 
     /// The printed baseline of a line whose exact top is `top`, with paragraph space `after`
     /// below it (rule 14).
     pub fn baseline(&self, top: f64, after: f64) -> i32 {
-        let (t, before) = (dots(top), dots(self.before));
-        let mut descent = dots(self.descent);
-        let below = self.extra + after;
-        let height = self.height() + after;
-        if below != 0.0 {
-            let ascent = before + dots(self.lead) + dots(self.ascent - self.lead);
-            return t + ascent.max(dots(height) - descent - dots(below));
+        let (t, before, lead) = (dots(top), dots(self.before), dots(self.lead));
+        let descent = dots(self.descent);
+        let below = dots(self.extra + after);
+        let height = self.height() + snap(after);
+        if below != 0 {
+            // The parts' whole dots may miss the height's. One dot of that moves the line.
+            let ascent = dots(self.before + self.lead) + dots(self.ascent - self.lead);
+            let off = dots(height) - below - descent - ascent;
+            return t + ascent + (off > 0) as i32 - (off < -1) as i32;
         }
         // One dot too many: the descent gives it up if its fraction is the smaller, or on a tie.
         let one_over = before + dots(self.ascent) + descent > dots(height);
-        if one_over && self.before == 0.0 && self.descent % 1.0 < self.ascent % 1.0 + 2.0 / FINE {
-            descent -= 1;
-        }
-        (t + dots(height)).min(dots(top + height)) - descent
+        let cut = one_over
+            && before == 0
+            && lead == 0
+            && self.descent % 1.0 < self.ascent % 1.0 + 1.0 / FINE;
+        (t + dots(height)).min(dots(top + height)) - descent + cut as i32
     }
 }
 
@@ -250,10 +306,23 @@ impl LineBox {
 mod tests {
     use super::*;
 
-    const LEFT: Line = Line { width: 200.0, end: 200, align: Align::Left, last: false, mode15: true };
+    const LEFT: Line = Line {
+        width: 200.0,
+        end: 200,
+        align: Align::Left,
+        last: false,
+        mode15: true,
+    };
 
     fn run(text: &str, exact: f64, native: i32, line: Line) -> (i32, Vec<i32>) {
-        let glyphs: Vec<_> = text.chars().map(|c| Glyph { exact, native, space: c == ' ' }).collect();
+        let glyphs: Vec<_> = text
+            .chars()
+            .map(|c| Glyph {
+                exact,
+                native,
+                space: c == ' ',
+            })
+            .collect();
         let mut out = vec![7];
         let shift = place(&glyphs, &line, &mut out);
         (shift, out)
@@ -263,28 +332,82 @@ mod tests {
     fn empty_and_blank_lines() {
         for align in [Align::Left, Align::Justify] {
             assert_eq!(run("", 10.0, 10, Line { align, ..LEFT }), (0, vec![]));
-            assert_eq!(run("  ", 10.0, 10, Line { align, ..LEFT }), (0, vec![10, 10]));
+            assert_eq!(
+                run("  ", 10.0, 10, Line { align, ..LEFT }),
+                (0, vec![10, 10])
+            );
         }
-        assert_eq!(run("  ", 10.0, 10, Line { align: Align::Right, ..LEFT }).0, 200);
+        assert_eq!(
+            run(
+                "  ",
+                10.0,
+                10,
+                Line {
+                    align: Align::Right,
+                    ..LEFT
+                }
+            )
+            .0,
+            200
+        );
     }
 
     #[test]
     fn alignment_uses_printed_widths() {
-        assert_eq!(run("aaaaaaaaaa", 10.4, 10, Line { align: Align::Center, ..LEFT }).0, 48);
+        assert_eq!(
+            run(
+                "aaaaaaaaaa",
+                10.4,
+                10,
+                Line {
+                    align: Align::Center,
+                    ..LEFT
+                }
+            )
+            .0,
+            48
+        );
     }
 
     #[test]
     fn a_justified_line_ends_on_the_margin() {
-        let (_, dx) = run("aa aa aa  ", 21.3, 21, Line { align: Align::Justify, ..LEFT });
+        let (_, dx) = run(
+            "aa aa aa  ",
+            21.3,
+            21,
+            Line {
+                align: Align::Justify,
+                ..LEFT
+            },
+        );
         assert_eq!(dx[..8].iter().sum::<i32>(), 200);
     }
 
     #[test]
     fn text_after_a_tab_starts_from_the_stop() {
-        let glyphs = [Glyph { exact: 10.4, native: 10, space: false }; 5];
+        let glyphs = [Glyph {
+            exact: 10.4,
+            native: 10,
+            space: false,
+        }; 5];
         let mut out = vec![];
-        let starts = [Align::Left, Align::Center, Align::Right].map(|a| place_after_tab(&glyphs, 300.0, a, &mut out));
+        let starts = [Align::Left, Align::Center, Align::Right]
+            .map(|a| place_after_tab(&glyphs, 300.0, a, &mut out));
         assert_eq!((starts, out.iter().sum::<i32>()), ([300, 274, 248], 52));
+    }
+
+    #[test]
+    fn columns() {
+        // Measured: a half dot that only comes out right if every column is rounded on its own.
+        assert_eq!(
+            column(
+                1535.0,
+                &[(1521.0, 345.0), (1799.0, 348.0), (1450.0, 160.0)],
+                1492.0
+            ),
+            (2983, 622)
+        );
+        assert_eq!(column(1460.0, &[(2879.0, 438.0); 2], 2879.0), (3373, 1200));
     }
 
     #[test]
@@ -302,24 +425,52 @@ mod tests {
     }
 
     #[test]
+    fn letter_spacing_rounds_twice() {
+        let spacing = [18.0, -18.0, 1.0, -6.0, 0.0].map(letter_spacing);
+        assert_eq!(spacing.map(|s| s.1), [8, -8, 0, -3, 0]);
+        assert_eq!(spacing.map(|s| fine(s.0)), [3686, -3686, 205, -1229, 0]);
+    }
+
+    #[test]
     fn widths_in_the_pdf() {
         let width = |family, c, advance| pdf::width(family, false, false, c, advance, 2048);
-        assert_eq!((width("Arial", 'a', 1139), width("Calibri", 'i', 470), width("Verdana", 'l', 562)), (556, 230, 272));
+        assert_eq!(
+            (
+                width("Arial", 'a', 1139),
+                width("Calibri", 'i', 470),
+                width("Verdana", 'l', 562)
+            ),
+            (556, 230, 272)
+        );
     }
 
     #[test]
     fn operations_are_cut_by_length_and_at_hyphens() {
-        let cut = |text: &str, line, runs: &[usize]| pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true);
+        let cut = |text: &str, line, runs: &[usize]| {
+            pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true)
+        };
         assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13]);
         assert_eq!(cut("a well-known", 0..7, &[0]), [0, 6]);
         assert_eq!(cut(&"x".repeat(300), 10..300, &[0]), [10, 135, 256]);
-        assert_eq!(cut(&(" ".repeat(256) + " always"), 250..263, &[0]), [250, 256, 257]);
+        assert_eq!(
+            cut(&(" ".repeat(256) + " always"), 250..263, &[0]),
+            [250, 256, 257]
+        );
         assert_eq!(cut("", 0..0, &[0]), [0; 0]);
     }
 
     #[test]
     fn numbers_as_word_writes_them() {
         let five = |v| pdf::number(v, 5);
-        assert_eq!([five(0.0), five(72.024), five(545.952), five(9.99996), five(100.0)], ["0", "72.024", "545.95", "10", "100"]);
+        assert_eq!(
+            [
+                five(0.0),
+                five(72.024),
+                five(545.952),
+                five(9.99996),
+                five(100.0)
+            ],
+            ["0", "72.024", "545.95", "10", "100"]
+        );
     }
 }

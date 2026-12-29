@@ -17,7 +17,7 @@ Layout decides lines, heights and pages from exact widths, as now. Placement the
 
 Advances depend only on the line's width and indents, so they stay valid when a paragraph moves. **Baselines depend on where the line lands on the page**, so `ParaPlace` gets one `i32` per line when pages are built, and the text edge as `dots(column left)`.
 
-**The display list** then hands out glyph runs: font, em, first position, glyphs with advances, and the text for copying. PDF and screen draw those and never shape. `Frag` stays for underlines, highlights and borders, with edges from the same dots.
+**The display list** then hands out glyph runs: font, em, first position, glyphs with advances, and the text for copying. PDF and screen draw those and never shape. `Frag` stays for borders. Underlines, strikethrough and highlights are bars in whole dots from `quire_place::marks`, with the text's own coordinates; they need each run's `post`, `OS/2` and `VDMX` values.
 
 **This removes:**
 
@@ -27,18 +27,19 @@ Advances depend only on the line's width and indents, so they stay valid when a 
 
 ## Units
 
-**Use `i32` in 1/1024 twip for widths and heights.** A half-point size times a 2048-unit font's advance is always a whole number of them, so sums are exact. All 12,014 blind lines come out the same with integers. The range is ±1,456 inches; use `i64` for sums over a document.
+**Use `i32` in 1/1024 twip for widths** and `i32` in 1/4096 pt for heights and vertical positions, as Word does. Keep them apart: 1 pt is 20,480 of the first and 4,096 of the second. A half-point size times a 2048-unit font's advance is always a whole number of them, so sums are exact. All 12,014 blind lines come out the same with integers. The range is ±1,456 inches; use `i64` for sums over a document.
 
 | Now `f32` points | Becomes |
 | --- | --- |
 | `Cluster.adv`, `gap`, `squeeze`, `reach`; `xs`, `advs`; line widths | `i32` 1/1024 twip |
-| `LineBox` heights; the page cursor in `flow.rs`; table row heights | `i32` 1/1024 twip |
-| Indents, tabs, margins, spacing | the model's twips × 1024 |
+| `LineBox` heights; the page cursor in `flow.rs`; table row heights | `i32` 1/4096 pt, each line rounded once |
+| Indents, tabs, side margins | the model's twips × 1024 |
+| Top and bottom margins, paragraph spacing | twips × 204.8, rounded |
 | Drawings, equations, hit-test results | `f32` points, converted at the edge |
 
 Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn't measured; round each advance to the nearest unit.
 
-**Tolerances:** `TEXT_FIT_EPS` becomes 2 units, which is what Word allows. The 0.01 and 0.001 pt page-fit tolerances go in step 4, each tested on its own. The 0.01 pt comparisons in `build_frags` become "not equal".
+**Tolerances:** `TEXT_FIT_EPS` becomes 2 units, which is what Word allows. The 0.01 and 0.001 pt page-fit tolerances go too: Word has none, and `quire_place::pages::paginate` shows the rule. Test each on its own. The 0.01 pt comparisons in `build_frags` become "not equal".
 
 ## PDF
 
@@ -47,6 +48,7 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 - **krilla writes them** with the patch in `vendor/`, through `quire_pdf::placed`. Four plain pages at six sizes have no differing pixel from Word's. Ordinary text can stay on the old path in the same file. A font used by both needs the same whole `/Widths`.
 - **Page group:** turn on `with_rgb_group` for every page once text is placed. It changes the shade of nearly every letter's edge, so compare old and new output without it.
 - **Page scale:** the coordinates include Word's scale, slightly over 5 units a dot. Letter, Legal and A4 are measured. For other sizes the general formula may be off by one unit of 0.024 pt.
+- **Underlines, strikethrough and highlights:** filled rectangles, left and bottom edges from `pdf::Page` like text. Highlights before the text, the others after it.
 - **Shapes and borders** keep today's coordinates until measured. Text may sit up to 0.12 pt from them.
 
 ## Screen
@@ -78,10 +80,13 @@ Each run is either *placed* or *plain*. Plain runs keep exact advances; each gly
 | Latin, Greek, Cyrillic, horizontal | Placed |
 | Tabs in left-aligned lines | Placed, by the measured rule: each piece on its own |
 | Other tabs, inline objects | Text on each side is placed as its own piece, starting at its exact edge rounded to a dot |
-| Letter-spaced | Placed, with the trial rule in `word-text.md` (92% of lines exact) |
+| Letter-spaced | Placed, with `quire_place::letter_spacing` added to each character. Shape it without ligatures |
+| Underlined, struck, highlighted | Placed; dotted, dashed, thick and wavy lines keep today's patterns at the single line's place |
 | Scaled | Plain, with today's PDF correction |
 | Arabic, Hebrew, East Asian, Indic | Plain, whole clusters |
 | Vertical text, equations, ruby | As today |
+
+**Line heights with several fonts** need the tallest single run as well as the largest ascent and descent (`LineBox::new`).
 
 One unmeasured run makes its line's justification plain.
 
@@ -108,6 +113,6 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 ## Risks
 
 - **Rules tuned to unrounded output** will shift at steps 3 and 4. Expect tests to fail that were never exact.
-- **Tables, frames and columns** may round their left edge differently from margins. Only margins and indents are measured.
-- **Page breaks** weren't part of the measurements.
-- **Remaining model errors:** about 0.5% of baselines by one dot, mostly at exact heights nobody types by hand, and 1–2% of justified lines by one dot between two letters.
+- **Tables and frames** may round their left edge differently. Margins, indents and columns (`quire_place::column`) are measured.
+- **Page breaks** are measured for plain text only. Footnotes, tables, floating objects, `contextualSpacing` and the document grid aren't.
+- **Remaining model errors:** 1–2% of justified lines by one dot between two letters.

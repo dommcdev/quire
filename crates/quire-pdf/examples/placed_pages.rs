@@ -50,7 +50,7 @@ fn main() {
         (a, d, (i32::from(hhea.line_gap().to_i16()) - (a + d - height)).max(0))
     };
     let units = |v: i32| exact(f64::from(v) * 2048.0 / f64::from(upem), size);
-    let shape = LineBox::new(units(ascent), units(descent), units(gap), Spacing::Multiple(240.0), 0.0);
+    let shape = LineBox::new(units(ascent) + units(gap), units(descent), units(ascent) + units(gap) + units(descent), Spacing::Multiple(240.0), 0.0);
 
     let font = Font::new_with_widths(data.clone().into(), 0, Arc::from(widths)).expect("font");
     let (page, em, face) = (pdf::Page::new(12240.0, 15840.0), em_dots(size), Face::find(family, false, false));
