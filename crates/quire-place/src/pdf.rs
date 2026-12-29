@@ -182,11 +182,19 @@ pub fn operations(
                 }
             }
         }
-        // A hyphen inside a word stands alone too, and the 125 start again after it.
-        let letter = |c: Option<&char>| c.is_some_and(|c| !matches!(c, ' ' | '-'));
-        if c == '-' && i > 0 && letter(paragraph.get(i - 1)) && letter(paragraph.get(i + 1)) {
-            starts.extend([i, i + 1]);
-            part = i + 1;
+        // Hyphens stand alone too, and so does a space after them. The 125 start again there.
+        let hyphen = |i: Option<usize>| i.and_then(|i| paragraph.get(i)) == Some(&'-');
+        if c == '-' {
+            if !hyphen(i.checked_sub(1)) {
+                starts.push(i);
+            }
+            if !hyphen(Some(i + 1)) {
+                part = i + 1;
+                starts.push(part);
+                if paragraph.get(part) == Some(&' ') {
+                    starts.push(part + 1);
+                }
+            }
         }
     }
     starts.sort_unstable();

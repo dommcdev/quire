@@ -26,7 +26,7 @@ impl DrawStyle {
         self.scale_x == 1.0
             && self.width_percent == 100
             && !(self.upright || self.leans || self.hidden || self.fitted.is_some())
-            && !(fx.hollow || fx.relief != Relief::None || fx.shadow.is_some() || fx.fill.is_some() || fx.stroke.is_some())
+            && !(fx.hollow || fx.relief != Relief::None || fx.shadow.is_some() || fx.stroke.is_some() || fx.fill.as_ref().is_some_and(|f| f.gradient.is_some()))
             && !east_asian(self.font_name())
     }
 
@@ -152,6 +152,14 @@ impl<'a> Printer<'a> {
         Printer { place, printable: place.layout.shaped.styles.iter().map(DrawStyle::printable).collect(), own: FxHashMap::default() }
     }
 
+    /// The glyph for `c` in one of the paragraph's fonts.
+    fn whole_glyph(&self, font: u8, c: char) -> Option<u16> {
+        use skrifa::MetadataProvider;
+        let font = &self.place.layout.shaped.fonts[font as usize].data;
+        let id = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?.charmap().map(c)?;
+        u16::try_from(id.to_u32()).ok().filter(|&id| id != 0)
+    }
+
     pub fn line(&mut self, li: usize) -> PrintedLine {
         let pl: &ParaLayout = &self.place.layout;
         let (sh, geom, line) = (&pl.shaped, &pl.geom, &pl.lines[li]);
@@ -195,7 +203,7 @@ impl<'a> Printer<'a> {
                 && measured(ch)
                 && c.adv > 0.0
                 && match glyphs {
-                    [g] => !g.moved && !sh.fonts[g.font as usize].embolden && sh.fonts[g.font as usize].skew == 0.0,
+                    [g, rest @ ..] if sh.fonts[g.font as usize].skew == 0.0 => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),
                     // (The rest of a ligature.)
                     [] => st.ligatures && open && out.glyphs.last().is_some_and(|g| cl[g.cluster as usize].style == c.style),
                     _ => false,
@@ -235,7 +243,9 @@ impl<'a> Printer<'a> {
             piece.clusters.push(k);
             piece.glyphs.push(glyph);
             out.placed[k - range.start] = true;
-            out.glyphs.push(PrintedGlyph { cluster: k as u32, id: g.id, font: g.font, x: 0, advance: 0 });
+            // (Word draws a letter with an accent as its one glyph.)
+            let id = if glyphs.len() == 1 { g.id } else { self.whole_glyph(g.font, ch).unwrap_or(g.id) };
+            out.glyphs.push(PrintedGlyph { cluster: k as u32, id, font: g.font, x: 0, advance: 0 });
         }
 
         // A hyphen inside a word ends the line as a letter of it.
@@ -244,16 +254,13 @@ impl<'a> Printer<'a> {
             && open
             && let Some(last) = out.glyphs.last().copied()
         {
-            use skrifa::MetadataProvider;
             let c = &cl[last.cluster as usize];
             let st = &sh.styles[c.style as usize];
-            let font = &sh.fonts[last.font as usize].data;
-            let id = skrifa::FontRef::from_index(font.data.data(), font.index).ok().and_then(|f| f.charmap().map('-'));
-            if let (Some(id), Some(own), Some(piece)) = (id, st.own_width("-", 0..1), pieces.last_mut()) {
+            if let (Some(id), Some(own), Some(piece)) = (self.whole_glyph(last.font, '-'), st.own_width("-", 0..1), pieces.last_mut()) {
                 piece.glyphs.push(st.glyph('-', own as f32 / 2048.0 * st.size + st.letter_spacing, Some(own)));
                 piece.clusters.push(cl.len());
                 hyphen = Some(piece.glyphs.len());
-                out.glyphs.push(PrintedGlyph { cluster: cl.len() as u32, id: id.to_u32() as u16, font: last.font, x: 0, advance: 0 });
+                out.glyphs.push(PrintedGlyph { cluster: cl.len() as u32, id, font: last.font, x: 0, advance: 0 });
             }
         }
 

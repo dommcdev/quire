@@ -59,6 +59,12 @@ fn to_dots(pt: f32) -> i32 {
     quire_place::dots(quire_place::from_points(pt))
 }
 
+/// What placed letters are filled with.
+fn ink(st: &DrawStyle) -> Fill {
+    let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
+    Fill { paint: color(c).into(), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
+}
+
 /// Whether `st`'s underline is drawn at the measured place: a plain one of letters on the line.
 fn bar_lined(st: &DrawStyle) -> bool {
     matches!(st.underline, Underline::Single | Underline::Double | Underline::Words) && st.shift == 0.0
@@ -397,7 +403,7 @@ impl Ctx<'_> {
         let [run] = &runs[..] else { return false };
         let plain = |g: &(u32, f32, f32, f32, std::ops::Range<usize>)| g.2 == 0.0 && g.3 > 0.0;
         let letters = text.chars().count();
-        if run.skew != 0.0 || run.embolden || run.squeeze != 1.0 || !run.glyphs.iter().all(plain) || run.glyphs.len() != letters && !st.ligatures {
+        if run.skew != 0.0 || run.squeeze != 1.0 || !run.glyphs.iter().all(plain) || run.glyphs.len() != letters && !st.ligatures {
             return false;
         }
         let widths: Vec<_> = run.glyphs.iter().map(|g| (g.4.clone(), g.3)).collect();
@@ -407,7 +413,7 @@ impl Ctx<'_> {
         }
         let Some((font, widths)) = self.font(&run.font, st) else { return false };
         let glyphs: Vec<PlacedGlyph> = run.glyphs.iter().zip(advances).map(|(g, advance)| PlacedGlyph { id: g.0, text: g.4.clone(), advance, width: widths.get(g.0 as usize).copied().unwrap_or(0).into() }).collect();
-        s.set_fill(Some(Fill { paint: color(st.color).into(), ..Default::default() }));
+        s.set_fill(Some(ink(st)));
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - to_dots(st.shift));
         placed::draw(s, &self.page.0, self.page.1, &placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs });
@@ -461,7 +467,7 @@ impl Ctx<'_> {
                 PlacedGlyph { id: g.id.into(), text, advance: g.advance, width: widths.get(g.id as usize).copied().unwrap_or(0).into() }
             })
             .collect();
-        s.set_fill(Some(Fill { paint: color(st.color).into(), ..Default::default() }));
+        s.set_fill(Some(ink(st)));
         s.set_stroke(None);
         let shift = to_dots(st.shift);
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {

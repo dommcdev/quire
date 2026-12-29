@@ -1418,7 +1418,8 @@ impl Shaper {
                             continue;
                         }
                         if plain {
-                            starts.extend((!cl.is_ligature_continuation()).then_some(r.start as u32));
+                            // (A line break has none.)
+                            starts.extend((!cl.is_ligature_continuation() && shape_text.as_bytes()[r.start] >= b' ').then_some(r.start as u32));
                         } else {
                             glyphs.extend(cl.glyphs().map(|g| ShapedGlyph { start: r.start as u32, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
                         }
@@ -1531,11 +1532,23 @@ impl Shaper {
             }
             if plain {
                 let runs = self.layout.lines().flat_map(|line| line.items().filter_map(|i| if let parley::PositionedLayoutItem::GlyphRun(run) = i { Some(run) } else { None }));
-                let mut starts = starts.iter();
+                let mut each = starts.iter();
+                let mut count = 0;
                 for run in runs {
                     let font = run.run().font();
                     let font = fonts.iter().position(|f| f.data == *font).unwrap_or(0) as u8;
-                    glyphs.extend(run.glyphs().zip(&mut starts).map(|(g, &start)| ShapedGlyph { start, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
+                    glyphs.extend(run.glyphs().inspect(|_| count += 1).zip(&mut each).map(|(g, &start)| ShapedGlyph { start, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
+                }
+                // Not a glyph each after all: ask letter by letter.
+                if count != starts.len() {
+                    glyphs.clear();
+                    for run in self.layout.lines().flat_map(|line| line.runs()) {
+                        let font = fonts.iter().position(|f| f.data == *run.font()).unwrap_or(0) as u8;
+                        for cl in run.clusters() {
+                            let start = cl.text_range().start as u32;
+                            glyphs.extend(cl.glyphs().map(|g| ShapedGlyph { start, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
+                        }
+                    }
                 }
             }
             clusters.sort_by_key(|c| c.start);
