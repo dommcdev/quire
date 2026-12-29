@@ -1,0 +1,16 @@
+{
+ "fixes": [
+  "size",
+  "advance",
+  "line start",
+  "line height or spacing",
+  "baseline",
+  "line break",
+  "page break",
+  "page"
+ ],
+ "done": false,
+ "seed": 1,
+ "cases": 100,
+ "leftovers": []
+}
