@@ -308,6 +308,16 @@ mod tests {
     }
 
     #[test]
+    fn operations_are_cut_by_length_and_at_hyphens() {
+        let cut = |text: &str, line, runs: &[usize]| pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true);
+        assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13]);
+        assert_eq!(cut("a well-known", 0..7, &[0]), [0, 6]);
+        assert_eq!(cut(&"x".repeat(300), 10..300, &[0]), [10, 135, 256]);
+        assert_eq!(cut(&(" ".repeat(256) + " always"), 250..263, &[0]), [250, 256, 257]);
+        assert_eq!(cut("", 0..0, &[0]), [0; 0]);
+    }
+
+    #[test]
     fn numbers_as_word_writes_them() {
         let five = |v| pdf::number(v, 5);
         assert_eq!([five(0.0), five(72.024), five(545.952), five(9.99996), five(100.0)], ["0", "72.024", "545.95", "10", "100"]);

@@ -1,5 +1,7 @@
 //! The numbers Word writes to a PDF for whole-dot positions. Single precision where Word uses it.
 
+use std::ops::Range;
+
 /// Converts dots on one page size to PDF coordinates.
 #[derive(Clone, Copy, Debug)]
 pub struct Page {
@@ -106,9 +108,54 @@ pub fn width(family: &str, bold: bool, italic: bool, c: char, advance: i32, unit
     WIDTHS.iter().find(measured).map_or_else(|| (advance * 2000 + units_per_em).div_euclid(2 * units_per_em), |w| w.4)
 }
 
-/// A printed advance or font size in points.
+/// A printed advance or font size in points, as Word calculates with it.
 pub fn points_f32(dots: i32) -> f32 {
     (dots * 5) as f32 / 3000.0 * 72.0
+}
+
+/// The font size as written: 11 pt is 11.04.
+pub fn font_size(em: i32) -> f32 {
+    number(f64::from(em) * super::DOT, 5).parse().unwrap_or_default()
+}
+
+/// Where Word starts a new text operation in `line` of a paragraph, as indices into the paragraph's
+/// characters. Each one's numbers are rounded afresh, so the cuts matter for exact output.
+///
+/// `runs` holds where the paragraph's runs start, neighbours that look the same joined. `mode15` is
+/// Word's compatibility mode.
+pub fn operations(paragraph: &[char], line: Range<usize>, runs: &[usize], mode15: bool) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let (mut run, mut part) = (0, line.start);
+    for i in line.clone() {
+        let c = paragraph[i];
+        if i == line.start || runs.contains(&i) {
+            run = runs.iter().copied().filter(|&r| r <= i).max().unwrap_or(0);
+            part = i;
+            starts.push(i);
+        } else {
+            let whole = mode15 && (i - run).is_multiple_of(256);
+            if whole {
+                part = i;
+            }
+            // Every 256 characters of a run and every 125 glyphs of what's left. A space there
+            // stands alone.
+            if whole || i > part && (i - part).is_multiple_of(125) {
+                starts.push(i);
+                if c == ' ' {
+                    starts.push(i + 1);
+                }
+            }
+        }
+        // A hyphen inside a word stands alone too.
+        let letter = |c: Option<&char>| c.is_some_and(|c| !matches!(c, ' ' | '-'));
+        if c == '-' && i > 0 && letter(paragraph.get(i - 1)) && letter(paragraph.get(i + 1)) {
+            starts.extend([i, i + 1]);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts.retain(|&i| i < line.end);
+    starts
 }
 
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and

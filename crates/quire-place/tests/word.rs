@@ -189,6 +189,16 @@ fn check_widths(data: &str, full: bool) -> usize {
     compared
 }
 
+/// Lines cut into operations: mode 15, run starts, the line's start and end, the paragraph and Word's cuts.
+fn check_operations(data: &str) -> (usize, usize) {
+    let right = data.lines().filter(|row| {
+        let f: Vec<&str> = row.split('\t').collect();
+        let (text, line): (Vec<char>, Vec<usize>) = (f[3].chars().collect(), numbers(f[2]));
+        pdf::operations(&text, line[0]..line[1], &numbers(f[1]), f[0] == "1") == numbers::<usize>(f[4])
+    });
+    (right.count(), data.lines().count())
+}
+
 #[test]
 fn stored_lines_match_word() {
     let score = check_lines(include_str!("data/lines.tsv"));
@@ -203,5 +213,6 @@ fn every_lab_case_matches_the_model() {
     println!("against Word: {:?}", check_lines(&read("lines.tsv")));
     println!("calls equal to the model: {}", check_calls(&read("calls.tsv")));
     println!("widths equal to Windows': {} and {}", check_widths(&read("dw3.tsv"), false), check_widths(&read("dw4.tsv"), true));
+    println!("lines cut like Word's: {:?}", check_operations(&read("operations.tsv")));
     println!("tabbed pieces equal to Word: {}", check_calls(&(read("tabs90.tsv") + &read("tabs91.tsv"))));
 }
