@@ -277,7 +277,7 @@ class Gate:
         r = {}
         for name, conf in (("reference_fonts", self.real), ("substitute_fonts", self.substitutes)):
             out = S.run("fc-list", "--format", "%{file}\n", env=dict(os.environ, FONTCONFIG_FILE=conf)).stdout.split("\n")
-            files = {f for f in out if f and (name == "substitute_fonts" or "microsoft" in f or f.startswith(self.corpus))}
+            files = {f for f in out if f and (name == "substitute_fonts" or "microsoft" in f or "/quire-corpus/" in f)}
             r[name] = dict(files=len(files), sha256=digest("".join(sorted(of(f) for f in files)).encode()))
         r["comparison"] = self.tool
         return r
