@@ -1,0 +1,12 @@
+--- a/vendor/parley_engine/src/bidi.rs
++++ b/vendor/parley_engine/src/bidi.rs
+@@ -142,7 +142,8 @@
+                 || is_isolate_initiator(t)
+                 || t == BidiClass::PopDirectionalIsolate
+             {
+-                //self.levels[i] = self.base_level;
++                // UAX #9 rule L1: whitespace, isolate initiators and PDIs that end a paragraph take its level.
++                self.levels[i] = self.base_level;
+             } else {
+                 break;
+             }

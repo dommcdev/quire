@@ -17,11 +17,12 @@ quire-pdf = { path = "crates/quire-pdf" }
 quire-place = { path = "crates/quire-place" }
 quire-rune = { path = "crates/quire-rune" }
 
-# Rune is pre-release: pin a `dev` rev, and patch the same crates from it (below).
-rune = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
+# Rune is pre-release: pin a `dev` rev, the same one here (twice) and in crates/quire-rune.
+rune = { git = "https://github.com/anomalyco/rune", rev = "bbbf8f0dfab3c614bce4313426f2678d84707305", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "bbbf8f0dfab3c614bce4313426f2678d84707305" }
 
-# Same versions Rune uses, so our layout shapes exactly as Rune paints.
+# Layout's own shaper. Rune has had one of its own since December 2026, so these no longer have to
+# match its versions.
 parley = { version = "0.12", default-features = false, features = ["std", "system", "complex-scripts"] }
 fontique = { version = "0.12", default-features = false, features = ["std", "system", "fontconfig-dlopen"] }
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
@@ -35,13 +36,10 @@ rustc-hash = "2"
 unicode-segmentation = "1"
 
 [patch.crates-io]
-# krilla 0.8.2 with a small patch for Word's own PDF numbers: see vendor/README.md.
+# krilla 0.8.2 with a small patch for Word's own PDF numbers: see vendor/README.md for both.
 krilla = { path = "vendor/krilla" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
+# parley_engine 0.12.0 with one line fixed for right-to-left text.
+parley_engine = { path = "vendor/parley_engine" }
 
 # Each of the 300 or so test files is a program of its own: 117 MB with debug info, 21 MB without.
 # Panics still say where they happened. For a debugger: `--config profile.dev.debug=true`.

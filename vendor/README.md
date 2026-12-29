@@ -11,3 +11,13 @@
 Whatever uses none of these is written as before.
 
 **To update:** replace `krilla/` with the new release, keep the licenses, run `git apply vendor/krilla.patch` and `cargo test -p quire-pdf`. If krilla ever offers this itself, delete this folder and its line in the root `Cargo.toml`.
+
+# parley_engine
+
+[parley_engine](https://github.com/linebender/parley) 0.12.0 as published on crates.io (Apache-2.0 or MIT), with [`parley_engine.patch`](parley_engine.patch) applied (one line).
+
+**The patch** follows rule L1 of the Unicode bidirectional algorithm: spaces, isolate initiators and closing isolates that end a paragraph take the paragraph's direction. The published crate has that line commented out. Without it, right-to-left text with isolates is laid out differently.
+
+Rune used to ship this fix in its own copy, which Quire borrowed. It has no copy since December 2026.
+
+**To update:** when `parley` moves to a new version, replace `parley_engine/`, run `git apply vendor/parley_engine.patch` and check that PDFs stay the same. If the published crate has the fix, delete this folder and its line in the root `Cargo.toml`.
