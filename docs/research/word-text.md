@@ -86,6 +86,7 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 
 - **Page coordinates** · *likely*. `u = round(round16(dot × S))` in 1/3000 inch, where `round16` rounds to 1/16, then `u × 0.024` in five significant digits. `S = 5 × h/(h − 4)`, with `h` the page size in 0.01 mm. Letter's height needs `h = 27900` instead of 27940. The numbers differ from exact dots by up to about 5 units over a page.
 - **`TJ`** · *confirmed*. In single precision, sum the font's `/Widths` / 1000 and the printed advances / font size separately. When they differ by 0.003 or more, write `trunc(difference × 1000 + 0.5)` and reset both sums. Rounded `/Widths` explain most numbers; they aren't spacing.
+- **`/Widths`** · *confirmed*. Classic GDI widths (`GetCharWidth32`) at an em of 1000. They equal the design widths rounded, except for 86 of 30,775 measured characters, such as Calibri `i` and `l` (230, not 229) and Verdana `i` and `l` (272, not 274). `quire_place::pdf::width` has them.
 - **`Tc`** · *likely*. If the first seven advances all differ from `/Widths` by the same amount within 0.01 pt, that amount is written as `Tc` and the rest as `TJ`.
 - **Operations** · *likely*. A new one starts at each run, before and after a hyphen inside a word, and in long lines after 125, 250 and 256 glyphs, repeating every 256. Some lines split elsewhere for no known reason. Splits don't move glyphs, so the checks take them from Word's PDF.
 

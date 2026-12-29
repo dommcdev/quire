@@ -302,6 +302,12 @@ mod tests {
     }
 
     #[test]
+    fn widths_in_the_pdf() {
+        let width = |family, c, advance| pdf::width(family, false, false, c, advance, 2048);
+        assert_eq!((width("Arial", 'a', 1139), width("Calibri", 'i', 470), width("Verdana", 'l', 562)), (556, 230, 272));
+    }
+
+    #[test]
     fn numbers_as_word_writes_them() {
         let five = |v| pdf::number(v, 5);
         assert_eq!([five(0.0), five(72.024), five(545.952), five(9.99996), five(100.0)], ["0", "72.024", "545.95", "10", "100"]);

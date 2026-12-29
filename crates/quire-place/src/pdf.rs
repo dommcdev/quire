@@ -67,6 +67,45 @@ pub fn number(v: f64, digits: i32) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').into() } else { s }
 }
 
+/// Where hinting moves a width of `/Widths` to the other side of a half, or further: family, bold,
+/// italic, characters and width. Measured on Windows for 56 faces; all others are plainly rounded.
+#[rustfmt::skip]
+static WIDTHS: &[(&str, bool, bool, &str, i32)] = &[
+    ("Calibri", false, false, "ilìíîïĩīĭįıĺļії", 230),
+    ("Calibri", false, false, "Σ", 459),
+    ("Calibri", true, false, "ŧгѓ", 355),
+    ("Calibri", false, true, "ilìíîïĩīĭįıĺļії", 230),
+    ("Calibri", false, true, "Σ", 459),
+    ("Calibri", true, true, "ŧ", 355),
+    ("Verdana", false, false, "ilìíîïĩīĭįıĺļΐίιϊії", 272),
+    ("Verdana", false, false, "ŀ", 459),
+    ("Verdana", true, false, "wŵ", 980),
+    ("Verdana", false, true, "ŀ", 459),
+    ("Verdana", true, true, "wŵ", 980),
+    ("Tahoma", true, false, "xх", 605),
+    ("Tahoma", true, false, "Ά", 730),
+    ("Tahoma", true, false, "ψ", 855),
+    ("Candara", false, false, "¸", 230),
+    ("Candara", false, false, "rŕŗř", 355),
+    ("Candara", false, false, "Ж", 855),
+    ("Candara", true, false, "¸", 230),
+    ("Candara", true, false, "2", 480),
+    ("Constantia", false, false, "Ψ", 834),
+    ("Constantia", true, false, "Θ", 834),
+    ("Corbel", false, false, "yýÿŷуў", 480),
+    ("Corbel", false, false, "Ĳ", 584),
+    ("Corbel", true, false, "άα", 584),
+    ("Corbel", true, false, "Ж", 959),
+    ("Calibri Light", false, false, "Ϯ", 480),
+];
+
+/// A glyph's entry in `/Widths`: what Windows' GDI gives at an em of 1000. `advance` is its design
+/// width in Word's font.
+pub fn width(family: &str, bold: bool, italic: bool, c: char, advance: i32, units_per_em: i32) -> i32 {
+    let measured = |w: &&(&str, bool, bool, &str, i32)| (w.1, w.2) == (bold, italic) && w.0.eq_ignore_ascii_case(family) && w.3.contains(c);
+    WIDTHS.iter().find(measured).map_or_else(|| (advance * 2000 + units_per_em).div_euclid(2 * units_per_em), |w| w.4)
+}
+
 /// A printed advance or font size in points.
 pub fn points_f32(dots: i32) -> f32 {
     (dots * 5) as f32 / 3000.0 * 72.0
