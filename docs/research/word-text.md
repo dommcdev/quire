@@ -69,23 +69,18 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 
 Rule 4's widths for unkerned text come from the fonts' hinting programs, but almost all follow one line of arithmetic: `floor((round(64 × advance at em) + 34) / 64)`.
 
-**Measured** on Windows for 60 faces of 18 families, about 550 characters each (Latin, Greek and Cyrillic), at every em from 8 to 1000 dots. At Word's half-point sizes from 6 to 72 pt the rule, with the switch for large sizes below, is right for 4,390,926 of 4,397,379 widths (99.85%).
+**Measured** on Windows for 60 faces of 18 families, about 550 characters each (Latin, Greek and Cyrillic), at every em from 8 to 1000 dots. At Word's half-point sizes from 6 to 72 pt the rule, with the switch for large sizes below, is right for 4,392,109 of 4,397,379 widths (99.88%).
 
 - **Faces that differ:** all four styles of Arial and Times New Roman, Verdana regular, Georgia italic and bold italic, Comic Sans, Palatino Linotype's styles and Franklin Gothic: 0.1–2% of their widths, nearly always by one dot. In Aptos one letter (ŀ) differs.
 - **No difference** at these sizes in Calibri, Cambria, Courier New, Tahoma, Trebuchet, Segoe UI, Consolas, Candara, Constantia or Corbel, apart from 6 widths of rare characters.
-- **Large sizes:** some fonts stop hinting, and widths then round normally: from em 401 (48 pt) in Franklin Gothic and three Palatino styles, from em 801 (96 pt) in Cambria, Segoe UI, Candara and Palatino.
+- **Large sizes:** some fonts stop hinting: from em 401 (48 pt) in Franklin Gothic and three Palatino styles, from em 801 (96 pt) in Cambria, Segoe UI, Candara and Palatino. From there `34` in the rule becomes `32`, without exceptions.
 - **Effect:** with the rule alone, 0.2% of glyphs and 3.8% of unkerned blind lines print differently.
 
-| Table of the exceptions | Entries | Packed | Deflated |
-| --- | --- | --- | --- |
-| Nine main families, half points 6–72 | 4,905 | 13 KB | 3 KB |
-| All 60 faces, half points 6–72 | 6,453 | 19 KB | 5 KB |
-| All 60 faces, every em 50–600 | 25,869 | 44 KB | 11 KB |
-| All 60 faces, every em 8–1000 | 60,574 | 122 KB | 29 KB |
+**The table:** `quire_place::hinted` has all 41,543 exceptions from em 8 to 1000, for 45 faces. It takes 34 KB (11 KB deflated) plus 13 KB for the characters' index, and holds only numbers measured on Windows, so it works with substitute fonts. Rule and table together equal all 32,831,559 measured widths. `tools/gen-hinted-widths.py` packs it from the lab's `dw4.tsv`, which Windows takes about four minutes to produce.
 
 **FreeType can't replace the table.** Versions 35 and 40 of its interpreter were tried with two hinting targets, plain and with 6 or 16 times the horizontal resolution, on six faces. The best setting for each face reproduced at most 71% of the exceptions, and those that found many also got 90 or more plain widths wrong. Its version 40 [ignores horizontal hinting](https://freetype.org/freetype2/docs/hinting/subpixel-hinting.html) by design, and version 35 lacks ClearType's horizontal oversampling. It would also need Word's own font files.
 
-**Recommendation:** use the rule for every font, plus the table for every em from 50 to 600, keyed by family, style and character, with each face's large-size switch. It holds only numbers measured on Windows, so it works with substitute fonts. Outside the table, and for fonts not measured, use the rule alone. `hint_table.py` in the lab regenerates it in about four minutes. OpenType fonts with PostScript outlines weren't measured.
+Fonts that weren't measured get the rule alone. OpenType fonts with PostScript outlines are among them.
 
 ## PDF numbers
 

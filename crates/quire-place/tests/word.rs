@@ -4,6 +4,7 @@
 //! in the lab's `export.py`. Point `QUIRE_PLACE_DATA` at the lab's `out/` folder to check
 //! every stored case.
 
+use quire_place::hinted::{Face, starting_advance};
 use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place, place_after_tab};
 use std::path::Path;
 
@@ -141,6 +142,53 @@ fn check_calls(data: &str) -> usize {
     data.lines().count()
 }
 
+/// A face's name, its design advances and its differences by em.
+type Measured<'a> = (&'a str, Vec<Option<i32>>, Vec<Vec<i32>>);
+
+/// Widths measured on Windows, one row of design advances per face and then one row per em.
+/// `full` lists what differs from the rule at every em, otherwise each row has every character's
+/// difference from plain rounding. Returns how many widths were compared.
+fn check_widths(data: &str, full: bool) -> usize {
+    let ranges = [32..=126, 160..=383, 880..=1023, 1024..=1119, 8208..=8230, 8240..=8250, 8364..=8364, 8482..=8482];
+    let chars: Vec<char> = ranges.into_iter().flatten().map(|c| char::from_u32(c).unwrap()).collect();
+    let mut faces: Vec<Measured> = Vec::new();
+    for row in data.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        if f[1] == "0" {
+            faces.push((f[0], f[3].split(',').map(|w| w.parse().ok()).collect(), vec![Vec::new(); 1001]));
+            continue;
+        }
+        let off = &mut faces.last_mut().unwrap().2[f[1].parse::<usize>().unwrap()];
+        if full {
+            *off = vec![0; chars.len()];
+            for item in f[2].split(',') {
+                let (c, d) = item.split_once(':').unwrap();
+                off[chars.binary_search(&char::from_u32(c.parse().unwrap()).unwrap()).unwrap()] = d.parse().unwrap();
+            }
+        } else {
+            *off = f[2].split(',').map(|d| d.parse().unwrap_or(0)).collect();
+        }
+    }
+    let mut compared = 0;
+    for (name, widths, ems) in &faces {
+        let (family, style) = name.split_once('/').unwrap_or((name, ""));
+        let face = Face::find(family, style.contains('b'), style.contains('i'));
+        for (em, off) in ems.iter().enumerate().skip(8) {
+            if off.is_empty() && !full {
+                continue;
+            }
+            for (i, &c) in chars.iter().enumerate() {
+                let Some(width) = widths[i] else { continue };
+                let rule = if full { starting_advance(None, c, width, 2048, em as i32) } else { (width * em as i32 * 2 + 2048) / 4096 };
+                let want = rule + off.get(i).unwrap_or(&0);
+                assert_eq!(starting_advance(face, c, width, 2048, em as i32), want, "{name} {c:?} at {em}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
 #[test]
 fn stored_lines_match_word() {
     let score = check_lines(include_str!("data/lines.tsv"));
@@ -154,5 +202,6 @@ fn every_lab_case_matches_the_model() {
     let read = |name| std::fs::read_to_string(Path::new(&dir).join(name)).unwrap();
     println!("against Word: {:?}", check_lines(&read("lines.tsv")));
     println!("calls equal to the model: {}", check_calls(&read("calls.tsv")));
+    println!("widths equal to Windows': {} and {}", check_widths(&read("dw3.tsv"), false), check_widths(&read("dw4.tsv"), true));
     println!("tabbed pieces equal to Word: {}", check_calls(&(read("tabs90.tsv") + &read("tabs91.tsv"))));
 }
