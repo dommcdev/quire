@@ -256,12 +256,8 @@ impl FontSystem {
         crate::metric_override::key_for(name).or_else(|| twin(family))
     }
 
-    /// The font for Arabic letters in `family`: Arial, if that has none (measured in Word).
-    pub(crate) fn for_arabic(&mut self, family: &'static str) -> &'static str {
-        if self.has_arabic(family) || !self.has_arabic("Arial") { family } else { "Arial" }
-    }
-
-    fn has_arabic(&mut self, family: &'static str) -> bool {
+    /// Whether `family` has Arabic letters.
+    pub(crate) fn has_arabic(&mut self, family: &'static str) -> bool {
         if let Some(&has) = self.arabic.get(family) {
             return has;
         }
@@ -314,18 +310,6 @@ impl FontSystem {
         v.sort_by_key(|s| s.to_lowercase());
         v.dedup();
         v
-    }
-
-    /// Whether `family` is an older Arial or Times New Roman without the Arabic letter `ch`: Word's have
-    /// them all, those of Pashto and Urdu too.
-    pub(crate) fn lacks_arabic(&mut self, family: &'static str, ch: char) -> bool {
-        matches!(ch, '\u{600}'..='\u{6ff}') && matches!(family, "Arial" | "Times New Roman") && self.lacks(family, ch)
-    }
-
-    /// The width (em) Word's font has for the letter at `at` in `text` when `family` lacks it.
-    pub(crate) fn lacked_advance(&mut self, family: &'static str, bold: bool, text: &str, at: usize) -> Option<f32> {
-        let ch = text[at..].chars().next()?;
-        self.lacks_arabic(family, ch).then(|| crate::arabic_widths::advance(family != "Arial", bold, text, at)).flatten()
     }
 
     /// Those of an installed family's regular face.

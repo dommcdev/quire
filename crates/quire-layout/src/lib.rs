@@ -24,6 +24,7 @@ mod soft;
 pub use soft::{SoftEffects, gradient_box, soft_copies};
 pub mod math;
 mod arabic_fonts;
+mod arabic_forms;
 mod metric_override;
 mod math_accents;
 mod math_fences;

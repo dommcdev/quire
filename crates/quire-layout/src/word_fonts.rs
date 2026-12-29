@@ -4,7 +4,8 @@
 use std::sync::{LazyLock, OnceLock};
 
 /// Four lines a font, for its regular, bold, italic and bold italic face:
-/// `name|face|ascent|descent|external leading in the ascent|average width|letters|widths`, in 2048ths of an em. The letters are
+/// `name|face|ascent|descent|external leading in the ascent|average width|underline|letters|widths`, in 2048ths of an em. The underline is its
+/// place above the baseline and thickness, and those of the line that strikes text out. The letters are
 /// ranges in hexadecimal, and the widths two digits each (as `office_fonts` has them). A face that
 /// Word emboldens or slants itself has the number of the one it's made from instead, and no widths.
 const TABLE: &str = include_str!("word_fonts.txt");
@@ -14,6 +15,8 @@ pub(crate) struct Face {
     pub descent: u16,
     pub leading: u16,
     pub average: u16,
+    /// The place above the baseline and thickness of its underline, and of the line that strikes text out.
+    pub rules: [i16; 4],
     from: Option<u8>,
     letters: &'static str,
     digits: &'static str,
@@ -31,9 +34,11 @@ static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
         let mut part = || parts.next().unwrap_or_default();
         let mut number = || part().parse().unwrap_or(0);
         let (ascent, descent, leading, average) = (number(), number(), number(), number());
+        let mut rules = part().split(' ').map(|v| v.parse().unwrap_or(0));
+        let rules = std::array::from_fn(|_| rules.next().unwrap_or(0));
         let (letters, digits) = (part(), part());
         let from = if digits.is_empty() { letters.parse().ok() } else { None };
-        Face { ascent, descent, leading, average, from, letters, digits, widths: OnceLock::new() }
+        Face { ascent, descent, leading, average, rules, from, letters, digits, widths: OnceLock::new() }
     };
     let lines: Vec<&'static str> = TABLE.lines().collect();
     let font = |l: &[&'static str]| Font { name: l[0].split('|').next().unwrap_or_default(), faces: std::array::from_fn(|i| face(l[i])) };

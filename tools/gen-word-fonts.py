@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates crates/quire-layout/src/word_fonts.txt, ligatures.txt and the pair kerning in font_kerns.txt from Word's
+"""Generates crates/quire-layout/src/word_fonts.txt, ligatures.txt, arabic_forms.txt and the pair kerning in font_kerns.txt from Word's
 own font files: letter widths, line heights and kerning only, so text is laid out alike whether those
 files are installed or not.
 
@@ -19,13 +19,15 @@ SRC = Path(__file__).resolve().parent.parent / "crates/quire-layout/src"
 FACES = ["Regular", "Bold", "Italic", "Bold Italic"]
 # Letters whose width doesn't depend on those around them. Ideographs and Hangul are an em wide.
 RANGES = [(0x20, 0x58F), (0x5BE, 0x5BE), (0x5C0, 0x5C0), (0x5C3, 0x5C3), (0x5D0, 0x5F4), (0x10A0, 0x10FF), (0x1D00, 0x1DBF), (0x1E00, 0x20CF),
-          (0x2100, 0x2BFF), (0x2C60, 0x2C7F), (0x2E00, 0x2E7F), (0x3000, 0x33FF), (0xA720, 0xA7FF), (0xF000, 0xF0FF), (0xFB13, 0xFB17), (0xFB1D, 0xFB4F), (0xFE10, 0xFE6F), (0xFF00, 0xFFEF)]
+          (0x2100, 0x2BFF), (0x2C60, 0x2C7F), (0x2E00, 0x2E7F), (0x3000, 0x33FF), (0xA720, 0xA7FF), (0xF000, 0xF0FF), (0xFB00, 0xFB06), (0xFB13, 0xFB17), (0xFB1D, 0xFB4F), (0xFE10, 0xFE6F), (0xFF00, 0xFFEF)]
 # What Word kerns: letters, signs and spaces of Latin, Greek and Cyrillic.
 KERNED = [*range(0x20, 0x7F), *range(0xA0, 0xAD), *range(0xAE, 0x180), *range(0x218, 0x21C), *range(0x37E, 0x3CF), *range(0x400, 0x460), 0x490, 0x491, *range(0x2010, 0x2023), 0x2026, 0x2039, 0x203A, 0x20AC, 0x2122]
 # As measured in Word where its own rule isn't what it does: (ascent, descent, external leading).
 MEASURED = {("agency fb", 0): (2015, 410, 0), ("agency fb", 1): (2042, 410, 0)}
 # Word leaves this unkerned in ordinary documents although its file has pairs.
 UNKERNED = {"yu mincho"}
+# (Joins the letter beside it, and is nothing itself.)
+JOIN = "\u200d"
 DIGITS = [chr(c) for c in range(ord("#"), ord("~") + 1) if chr(c) not in "\\|"]
 
 
@@ -48,10 +50,20 @@ def heights(f, whole):
     return round((up + gap) * 2048 / em), round(down * 2048 / em), round(gap * 2048 / em)
 
 
+def rules(f):
+    """Where its underline is and how thick, and the line that strikes text out."""
+    post, os2 = f["post"], f["OS/2"]
+    of = post.underlinePosition, post.underlineThickness, os2.yStrikeoutPosition, os2.yStrikeoutSize
+    return " ".join(str(round(v * 2048 / f["head"].unitsPerEm)) for v in of)
+
+
 def widths(f):
     cmap = f.getBestCmap() or f["cmap"].getcmap(3, 0).cmap
     em, hmtx = f["head"].unitsPerEm, f["hmtx"].metrics
     mark = lambda c: unicodedata.category(chr(c)) in ("Mn", "Me")
+    # (A symbol font's codes without a sign show its box.)
+    if 0xF020 in cmap:
+        cmap = {**dict.fromkeys(range(0xF020, 0xF100), ".notdef"), **cmap}
     return {c: int(hmtx[cmap[c]][0] * 2048 / em + 0.5) for lo, hi in RANGES for c in range(lo, hi + 1) if c in cmap and not mark(c)}
 
 
@@ -108,6 +120,27 @@ def ligatures(f):
     return sorted(out.items())
 
 
+def arabic(path, index, em, chars):
+    """The widths of its Arabic letters alone, final, initial and medial (one number if they're alike),
+    of lam and each alef alone and joined, and of لله and الله."""
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path)), index))
+
+    def width(text, at, all=False):
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.direction, buf.script, buf.language = "rtl", "Arab", "ar"
+        hb.shape(font, buf, {"kern": False})
+        got = zip(buf.glyph_infos, buf.glyph_positions)
+        return round(sum(p.x_advance for i, p in got if all or i.cluster == at) * 2048 / em)
+
+    out = []
+    for c in chars:
+        w = [width(c, 0), width(JOIN + c, 1), width(c + JOIN, 0), width(JOIN + c + JOIN, 1)]
+        out.append(f"{ord(c):X} " + (str(w[0]) if len(set(w)) == 1 else " ".join(map(str, w))))
+    lam = [f"{width('ل' + a, 0, True)} {width(JOIN + 'ل' + a, 0, True)}" for a in "اأإآ"]
+    return [f"L {' '.join(lam)}", f"A {width('لله', 0, True)} {width('الله', 0, True)}", *out]
+
+
 def grouped(got):
     """The lines of `font_kerns.txt` for these pairs."""
     firsts, seconds = sorted({a for a, _ in got}), sorted({b for _, b in got})
@@ -130,7 +163,7 @@ def main(folders):
             name = lambda k: str(f["name"].getName(k, 3, 1, 0x409) or f["name"].getName(k, 3, 0, 0x409))
             face = FACES.index(name(2))
             fonts.setdefault(name(1).lower(), {})[face] = (f, path, i)
-    out, kerns, joined = [], {}, []
+    out, kerns, joined, forms = [], {}, [], []
     for name, faces in sorted(fonts.items()):
         # What Word emboldens or slants itself: the bold face of a bold italic if there is one.
         order = {0: [0], 1: [1, 0], 2: [2, 0], 3: [3, 1, 2, 0]}
@@ -138,7 +171,7 @@ def main(folders):
             of = next(i for i in like if i in faces)
             f, path, i = faces[of]
             up, down, gap = MEASURED.get((name, k)) or heights(f, whole=of == k)
-            head = f"{name}|{k}|{up}|{down}|{gap}|{round(f['OS/2'].xAvgCharWidth * 2048 / f['head'].unitsPerEm)}"
+            head = f"{name}|{k}|{up}|{down}|{gap}|{round(f['OS/2'].xAvgCharWidth * 2048 / f['head'].unitsPerEm)}|{rules(f)}"
             if of != k:
                 out.append(f"{head}|{of}|")
                 continue
@@ -148,12 +181,16 @@ def main(folders):
             if found := ligatures(f):
                 joined.append(f"{name}|{k}|" + " ".join(f"{a}{d:+}" for a, d in found))
             em = f["head"].unitsPerEm
+            letters = [chr(c) for c in range(0x600, 0x700) if c in f.getBestCmap() and unicodedata.category(chr(c)) in ("Lo", "Lm", "Nd", "Po", "So")] if f.getBestCmap() else []
+            if "ب" in letters:
+                forms.append(f"{name}|{k}|" + "|".join(arabic(path, i, em, letters)))
             got = {} if name in UNKERNED else pairs(path, i, em, [chr(c) for c in KERNED if c in w])
             print(f"{name} {FACES[k]}: {len(w)} letters, {len(got)} pairs", file=sys.stderr)
             if got:
                 kerns[f"{name}|{k}"] = grouped(got)
     (SRC / "word_fonts.txt").write_text("\n".join(out) + "\n")
     (SRC / "ligatures.txt").write_text("\n".join(joined) + "\n")
+    (SRC / "arabic_forms.txt").write_text("\n".join(forms) + "\n")
     to = SRC / "font_kerns.txt"
     lines = to.read_text().splitlines()
     for i in range(0, len(lines), 4):

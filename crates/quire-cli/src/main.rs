@@ -110,7 +110,7 @@ fn positions(items: &[Item], out: &mut String) {
                     for k in l.clusters.clone().map(|k| k as usize) {
                         let c = &pl.shaped.clusters[k];
                         let style = &pl.shaped.styles[c.style as usize];
-                        write!(out, "|{} {:.4} {:.4} {:.4} {}", c.start, pl.xs[k], pl.advs[k], style.shift, style.font_name().replace(' ', "_")).unwrap();
+                        write!(out, "|{} {:.4} {:.4} {:.4} {}", c.start, pl.xs[k], pl.advs[k], style.raise, style.font_name().replace(' ', "_")).unwrap();
                     }
                     out.push('\n');
                 }

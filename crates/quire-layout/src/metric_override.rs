@@ -123,6 +123,23 @@ pub(crate) fn is_arabic_font(key: &str) -> bool {
     matches!(key, "traditional arabic" | "simplified arabic" | "arabic typesetting" | "sakkal majalla" | "arabic transparent")
 }
 
+/// The font Word has for the Arabic letters that text in this one lacks: one as serif, plain or
+/// fixed-width as it is (measured in Word), and `None` if it has its own.
+pub(crate) fn arabic_for(key: &str) -> Option<&'static str> {
+    if crate::arabic_forms::known(key) || is_arabic_font(key) || key.starts_with("segoe ui") || key == "microsoft sans serif" {
+        return None;
+    }
+    let is = |names: &[&str]| names.iter().any(|n| key.starts_with(n));
+    Some(if is(&["consolas", "lucida console", "ms gothic", "ms mincho"]) {
+        "Courier New"
+    } else if is(&["cambria", "georgia", "book antiqua", "bookman old style", "century schoolbook", "comic sans ms", "constantia", "garamond", "palatino", "rockwell", "aptos serif",
+        "calisto mt", "goudy old style", "perpetua", "baskerville", "bodoni mt", "elephant", "simsun", "batang", "sylfaen", "ebrima", "algerian", "bradley hand itc"]) || key == "century" {
+        "Times New Roman"
+    } else {
+        "Arial"
+    })
+}
+
 /// Hangul syllables and the letters they're made of.
 pub(crate) fn is_hangul(ch: char) -> bool {
     matches!(ch, '\u{3131}'..='\u{318E}' | '\u{AC00}'..='\u{D7A3}')
@@ -133,8 +150,9 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     if is_separator(ch) {
         return Some(0.5);
     }
-    // A Hangul syllable is an em wide in all of Word's fonts, unlike in Noto's (measured in Word).
-    if is_hangul(ch) && key.is_some() {
+    // A Hangul syllable is an em wide in all of Word's fonts, unlike in Noto's (measured in Word), as
+    // rare ideographs are.
+    if (is_hangul(ch) || matches!(ch, '\u{20000}'..='\u{3FFFF}')) && key.is_some() {
         return Some(1.0);
     }
     if key == Some("traditional arabic") && matches!(ch, '\u{FD3E}' | '\u{FD3F}') {
@@ -148,16 +166,19 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     let em = 2048.0;
     // A symbol font's glyph may be given as the Unicode character it draws, or as its bare code.
     let ch = match key {
-        Some(k) if quire_model::symbols::is_symbol_font(k) => quire_model::symbols::unicode_to_symbol(k, ch).or(char::from_u32(0xF000 + ch as u32).filter(|_| (' '..='ÿ').contains(&ch))).unwrap_or(ch),
+        Some(k) if quire_model::symbols::is_symbol_font(k) => quire_model::symbols::unicode_to_symbol(k, ch).or((ch == '€').then_some('\u{F080}')).or(char::from_u32(0xF000 + ch as u32).filter(|_| (' '..='ÿ').contains(&ch))).unwrap_or(ch),
         _ => ch,
     };
     let borrows = key.is_some_and(|k| crate::greek_cyrillic::takes_from_cambria(k, ch));
-    if let Some(own) = crate::word_fonts::width(if borrows { "cambria" } else { key? }, bold, italic, ch) {
-        // (Kana and punctuation it hasn't are an em wide in the font Word has for them.)
-        return own.map(|w| w as f32 / em).or(matches!(ch, '\u{3001}'..='\u{30FF}').then_some(1.0));
+    if let Some(Some(w)) = crate::word_fonts::width(if borrows { "cambria" } else { key? }, bold, italic, ch) {
+        return Some(w as f32 / em);
     }
     if let Some(w) = u16::try_from(ch as u32).ok().and_then(|c| crate::greek_cyrillic::width(key?, bold, italic, c)) {
         return Some(w as f32 / em);
+    }
+    // (Agency FB has only a few Greek letters: the others are Calibri's, measured in Word.)
+    if key == Some("agency fb") && matches!(ch, '\u{370}'..='\u{45F}') {
+        return advance_override(Some("calibri"), bold, italic, ch);
     }
     let key = key.map(|k| if crate::greek_cyrillic::takes_from_cambria(k, ch) { "cambria" } else { k });
     let table: &[(u16, u16)] = match (key?, bold, italic) {
@@ -319,6 +340,8 @@ pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>
     if let Some(f) = key.and_then(|k| crate::word_fonts::face(k, bold, italic)) {
         m.bare_ascent = m.ascent - f.leading as f32 / 2048.0;
         m.avg_width = f.average as f32 / 2048.0;
+        [m.underline_pos, m.underline_thickness, m.strike_pos, m.strike_thickness] = f.rules.map(|v| v as f32 / 2048.0);
+        m.underline_thickness = m.underline_thickness.max(0.04);
     }
     // (Measured in Word.)
     match key {
