@@ -16,7 +16,9 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - [ ] Build the new merge gate from [docs/gate-proposal.md](docs/gate-proposal.md), as approved. Don't submit layout fixes until then.
 - [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; letter spacing, scaled text and other scripts.
 - [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
-  - [ ] Fonts: same layout with real fonts and substitutes. Today 9 layout tests fail with the real fonts, 11 with the East Asian ones.
+  - [x] Fonts: same layout with real fonts and substitutes, wherever there is data. What isn't covered is in [docs/features.md](docs/features.md#font-data).
+    - [ ] Data for equations without Cambria Math, for Thai, and for letters Word takes from another font.
+    - [ ] Kerning stops where the language changes. Double and wavy underlines are placed by the wrong rule.
   - [ ] Precision: line measurements as fine as Word's.
   - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md).
   - [ ] Pages and tables: same units.

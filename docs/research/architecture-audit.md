@@ -207,6 +207,16 @@ The tables were checked against 100 installed faces in 34 families. Latin widths
 - Heights differ for 14 faces in 5 families.
 - `FACE_HEIGHTS` lists measured bold and italic heights for 38 fonts that often differ by about 7 units. That looks like rounding at one size recorded as if it were part of the font.
 
+### Corrections · 29 December 2026
+
+Fonts now have an identity apart from the face that draws them, and the 11 tests pass in every setup. Checking the explanations above in Word changed some:
+
+- **Agency FB's** height isn't from `VDMX`. Word uses the bounding box in `head` for the regular and bold faces (2015/410 and 2042/410), and `OS/2` for those it slants. Why is unknown.
+- **`FACE_HEIGHTS` was rounding**, as suspected. At 40 pt the lines of Book Antiqua, Century, Traditional Arabic and Arial Narrow are as high as their files say in all four styles. The entries left are for fonts without files.
+- **East Asian fonts** get `round(0.15 × height)` more above and below, in whole units of the font.
+- **Calibri takes over** the Greek letters Agency FB lacks.
+- **An installed font can be another version than Word's.** So the data always wins, even when a font of that name is installed. Without data the installed font decides, since nothing better is known.
+
 ### How things were counted
 
 - **Saved cases:** Quire's PDF against Word's stored one, using the corpus comparison. "Lost" means a case that matched before and no longer does.
