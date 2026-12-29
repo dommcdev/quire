@@ -36,6 +36,12 @@ pub(crate) fn known(key: &str) -> bool {
     crate::word_fonts::key(key).is_some() || FACES.keys().any(|f| f.0 == key)
 }
 
+/// Whether the font of this key has only an old `kern` table, which Word leaves alone where ligatures
+/// are on (measured in Word for Tahoma).
+pub(crate) fn is_old(key: &str) -> bool {
+    matches!(key, "tahoma" | "arial narrow" | "century" | "garamond" | "segoe ui symbol") || key.starts_with("microsoft yahei")
+}
+
 /// How much further `b` is from an `a` before it (em) in the font of this key.
 pub(crate) fn pair(key: Option<&str>, bold: bool, italic: bool, a: char, b: char) -> f32 {
     let Some(name) = key else { return 0.0 };

@@ -1365,6 +1365,8 @@ impl Shaper {
                 for run in line.runs() {
                     let wm: LineMetrics = self.fonts.metrics(run.font());
                     let size = run.font_size();
+                    // The metrics of the letter before, for those that share them.
+                    let mut same: Option<(u16, Option<&str>, LineMetrics)> = None;
                     for cl in run.clusters() {
                         let r = cl.text_range();
                         // (The filler inside a non-breaking hyphen joins the hyphen.)
@@ -1414,7 +1416,14 @@ impl Shaper {
                             let borrowed = |key: &str| matches!(key, "arial" | "times new roman" | "courier new" | "calibri") && (is_east_asian(ch) || crate::word_fonts::has(key, ch) == Some(false));
                             st.metrics.filter(|key| !borrowed(key))
                         };
-                        let metrics = crate::metric_override::apply_vertical(wm, vertical, st.bold, st.italic);
+                        let own = !boxed && !fraction;
+                        let metrics = match same {
+                            Some((s, v, m)) if own && s == style && v == vertical => m,
+                            _ => crate::metric_override::apply_vertical(wm, vertical, st.bold, st.italic),
+                        };
+                        if own {
+                            same = Some((style, vertical, metrics));
+                        }
                         if ch == ' ' && !balanced.is_empty() {
                             average.push((r.start as u32, metrics.avg_width));
                         }
@@ -2587,6 +2596,7 @@ fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
 /// The kerning between the letter at `r` in `text` and the one after it (em) in `st`'s font.
 fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
     match (text[r.clone()].chars().next(), text[r.end..].chars().next()) {
+        _ if st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) => 0.0,
         // (Not inside a ligature.)
         _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
         // (Before what a stand-in is condensed by.)
@@ -2709,6 +2719,17 @@ fn is_quran_mark(c: char) -> bool {
 const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
 
 impl DrawStyle {
+    /// How wide the letter at `at` in `text` is by itself in Word's font (`font_name`), without kerning
+    /// or ligatures, in 2048ths of an em, or `None` if that isn't measured and the font drawn decides.
+    /// With `glyph_runs`, whose advances have both, it's what placing letters on a printer's grid
+    /// needs: `quire_place::linear_advance` makes it the width at an em in dots.
+    pub fn own_width(&self, text: &str, at: std::ops::Range<usize>) -> Option<i32> {
+        let plain = DrawStyle { ligatures: false, ..self.clone() };
+        let (em, _) = own_advance(&plain, text, &at)?;
+        let condensed = self.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, self.family));
+        Some((em * condensed * 2048.0).round() as i32)
+    }
+
     /// Whether it's drawn in a symbol font itself, not a stand-in with the characters its signs are like.
     fn in_symbol_font(&self) -> bool {
         self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))

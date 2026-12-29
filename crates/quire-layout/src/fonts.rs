@@ -237,6 +237,10 @@ impl FontSystem {
             let blob = f.load(Some(&mut self.fcx.source_cache))?;
             named(&blob, f.index()).map(|()| blob)
         }).collect();
+        // (A family of one name throughout, called by another of its names, is all of it.)
+        if faces.len() == family.fonts().len() {
+            return false;
+        }
         for blob in &faces {
             let own = FontInfoOverride { family_name: Some(name), ..Default::default() };
             self.fcx.collection.register_fonts(blob.clone(), Some(own));

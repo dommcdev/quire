@@ -920,13 +920,8 @@ const WINGDINGS3_W: [u16; 224] = [
 ];
 
 fn widths(font: &str) -> Option<&'static [u16; 224]> {
-    match font.to_ascii_lowercase().as_str() {
-        "symbol" => Some(&SYMBOL_W),
-        "wingdings" => Some(&WINGDINGS_W),
-        "wingdings 2" => Some(&WINGDINGS2_W),
-        "wingdings 3" => Some(&WINGDINGS3_W),
-        _ => None,
-    }
+    let all = [("symbol", &SYMBOL_W), ("wingdings", &WINGDINGS_W), ("wingdings 2", &WINGDINGS2_W), ("wingdings 3", &WINGDINGS3_W)];
+    all.into_iter().find(|(name, _)| font.eq_ignore_ascii_case(name)).map(|(_, w)| w)
 }
 
 /// A symbol font's ascent (em, `hhea`): as a list label it sizes the line by this alone, with no

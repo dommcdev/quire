@@ -60,7 +60,7 @@ def rules(f):
 def widths(f):
     cmap = f.getBestCmap() or f["cmap"].getcmap(3, 0).cmap
     em, hmtx = f["head"].unitsPerEm, f["hmtx"].metrics
-    mark = lambda c: unicodedata.category(chr(c)) in ("Mn", "Me")
+    mark = lambda c: unicodedata.category(chr(c)) in ("Mn", "Me", "Cf") and c != 0xAD  # (Word gives no room to a zero-width space either.)
     # (A symbol font's codes without a sign show its box.)
     if 0xF020 in cmap:
         cmap = {**dict.fromkeys(range(0xF020, 0xF100), ".notdef"), **cmap}
