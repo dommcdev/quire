@@ -1,0 +1,33 @@
+{
+ "references": {
+  "01-typography.word.pdf": "81019c3bd6b08500e842ad17302ade8420207c40c9af3800115cdf2d7f88cc94",
+  "02-spacing-pagination.word.pdf": "9b4e3b2bdc03c9c2aea1fd25bf71096b3923b7dfea412635bd1f9d16e8b163d8",
+  "03-lists-indents.word.pdf": "7d0dc9891767da79ddaebf22434e02b3208289d0ff94a00565ac6d92cb1574dc",
+  "04-borders-shading.word.pdf": "df170662347d02fe7f0c9d1bfbc3aa72db07d85c314d539f41acf18ed5578ca1",
+  "05-tables.word.pdf": "0bf29bcfe76f0e078ef7cfd56718b35933e4b545c61010ada98eb240d75935bb",
+  "06-floating-wrap.word.pdf": "5bedcb07336f1acf0f627aff06a7395aa6d525591c2f7deadae6ee53dfdd15b2",
+  "07-headers-footnotes.word.pdf": "452ea7f51f3964f2f33e1b5eadbce7733230b4bc33e057d29ca9b7b5cf975afc",
+  "08-equations-shapes.word.pdf": "bb0b36588e0bc44148e0eaa0d06fefa2708078ff121fabcfe6b48fdfe7830717",
+  "09-decorations-columns-endnotes.word.pdf": "edb4ed1ba2ae80292b60ccfa08eab0c12320c1fd98bd82d32f5e15044b2b3eda",
+  "10-mirror-polygon-linenums.word.pdf": "687204ef932e7c1baa752be85e0d75f80fd1d4d05bcb2262654fefc23deeb5f7",
+  "11-shapes-charts-math.word.pdf": "68554b63990c650599dfba1150db36654e43a97c5bc7145e5d4569c2aea7274e",
+  "12-dropcaps-rtl-effects.word.pdf": "150319febfe088653088cf50c0d5b49c535ae6a6bd2dc9dc4fc6f344638d9b54",
+  "13-advanced-tables-notes.word.pdf": "3fffc1d1558cb32cd1da57de4478e4b0259d45190eb7388f49c35a50aa6f9cde",
+  "14-justify-compression.word.pdf": "f565a17650f70484da7c3be6d7e8c5b0fb5badad5cd21af575e6d81b44b14ac5",
+  "15-fields-styleref-pageref.word.pdf": "212ea943b8e5f2990dcacda08c98b0c199eab50d07795b47e74aabc2a5675b2a",
+  "16-preset-shapes-3d.word.pdf": "dada39d63dba6ec5f8a745767c7f1af2c61efd8abb2a78e21bace80acdfe75dc",
+  "17-table-cnfstyle-autofit.word.pdf": "d1f1e3379396749db13a86fa5050325975443fd911c2871f9fbeb178c829f9c2",
+  "18-footnotes-sect-restart.word.pdf": "7a4c0a16dce8441bbc239a55ff078be77b3013692292baf1b97e9151a380c28d",
+  "19-float-overlap-incell.word.pdf": "1c390f56cbf937e4ae454001f4c951fc1afd79eea4aa9897297735bf1f666a9e",
+  "20-vml-shapes-textboxes.word.pdf": "66fd65f075f1282d7b75bc3ccb62c0439ec349cbfc70b89f404615364cf61fec",
+  "21-inline-image-line-spacing.word.pdf": "003d48c3dbe9203e66ea1d8ed5d90eb0d0de69b2bbc400bbe6d76327255ec93b",
+  "22-wide-fixed-table-neg-ind.word.pdf": "bcdbb49a1e8e809ceda0668b916049cb223a277eeb137d41847031ff9ab2c690",
+  "23-sdt-customxml-smarttag-perm.word.pdf": "bfcdfdf8dae196b22a91ee507706dcb30cf41a2652a65b6de402436ff72cb414",
+  "24-charts-smooth-dtable.word.pdf": "68ed40ace766d341bbe4747381d77e916b65af31a2ff31ae2478abfabd100cdd",
+  "25-compat-ul-multicolumn-fn.word.pdf": "b8d30e7188d2bc5c6e4ddaea60d3dd775676bd7d46b260ef81f698f81990eb0c",
+  "26-auto-hyphenation.word.pdf": "ae7b33ded5201614dac6ee0bc18d39251da099f8eb8e16b0f70254fc2d12e846",
+  "27-doc-grid-lines.word.pdf": "1b9044a3e38eff5a78b2aa15373159491950f568c11597f3f60055fd8dfa72d5"
+ },
+ "windows": "26300.10251",
+ "word": "16.0.20729.20116"
+}

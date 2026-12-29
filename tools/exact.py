@@ -613,10 +613,17 @@ class Causes:
         self.d = {}
 
     def add(self, kind, key, page, seq, where, word, quire):
+        # How large the difference is in points, where that can be said. The gate needs it.
+        by = None
+        if kind == "size":
+            by = round(abs(word - quire), 3)
+        elif isinstance(key, str) and re.fullmatch(r"[+-]\d+\.\d+", key):
+            by = abs(float(key))
         c = self.d.setdefault(
             f"{kind}|{key}",
             dict(
                 kind=kind,
+                by=by,
                 count=0,
                 pushed=0,
                 page=page + 1,
