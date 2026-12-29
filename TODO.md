@@ -15,8 +15,8 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - [ ] Check whether the 904 web references change when documents with missing fonts get their own Word session.
 - [x] Build and validate the exact comparison tool: `tools/exact.py`.
 - [x] Build the new merge gate: [docs/gate.md](docs/gate.md).
-- [ ] Review it and switch over. Don't submit layout fixes until then.
-- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; letter spacing, scaled text and other scripts.
+- [x] Review it and switch over: `tools/gate.py submit` replaces `swarm.py submit`.
+- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; scaled text and other scripts. Page breaks, column edges, underlines, highlights and letter spacing are now measured too.
 - [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
   - [ ] Fonts: same layout with real fonts and substitutes. Today 9 layout tests fail with the real fonts, 11 with the East Asian ones.
   - [ ] Precision: line measurements as fine as Word's.
@@ -31,5 +31,5 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - One document of the retired set gets worse with the real Calibri and Cambria (error 0.0 → 5.8). It hasn't been opened.
 - Earlier experiments are in `quire-corpus/sweep/Q*26/` and `quire-corpus/swarm/found.md`. Reuse their Word measurements where the environment is known.
 - Held-back rules to revisit: 600 dpi font sizes (`QV26`) and multi-row merged cells (`QAC26/full.patch`).
-- `swarm/main` has three accepted changes not yet in `main`: field code spacing, copied drawing IDs and moving table rows. Unfinished edits remain in the `QBH26` and `QBI26` worktrees.
+- Unfinished edits remain in the `QBH26` and `QBI26` worktrees.
 - Dominic still needs to choose an app icon. The Apple Silicon download needs checking at the next release.

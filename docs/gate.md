@@ -1,6 +1,6 @@
 # The merge gate
 
-`tools/gate.py` decides whether a layout change merges. It asks one question: **is the rule right wherever Word was measured?** The reasons are in [gate-proposal.md](gate-proposal.md). It stands beside the old gate in `tools/swarm.py`, whose queue and records it uses.
+`tools/gate.py` decides whether a layout change merges. It asks one question: **is the rule right wherever Word was measured?** The reasons are in [gate-proposal.md](gate-proposal.md). It replaced the gate in `tools/swarm.py` on 29 December 2026 and still uses its queue and records.
 
 ## What blocks a merge
 

@@ -7,7 +7,7 @@
   swarm.py word FILE...           render probe documents with real Word -> FILE.word.pdf (batched, cached)
   swarm.py probe FILE...          `word`, then every word's position in Word and in Quire, side by side
   swarm.py roundtrip NAME...      does open -> save -> open still give the same pages? (the gate checks this)
-  swarm.py submit -m MSG          commit this worktree, gate it on the whole corpus, merge or reject
+  swarm.py submit                 replaced by tools/gate.py submit (docs/gate.md)
   swarm.py baseline               score the integration branch and store the result
   swarm.py summary                totals for the stored baseline
   swarm.py next AGENT             diagnosis: hand out the next failing document with its evidence
@@ -850,6 +850,7 @@ def ensure_gate():
 
 
 def cmd_submit(a):
+    sys.exit("The merge gate is now tools/gate.py: use `tools/gate.py submit`. See docs/gate.md")
     wt = root()
     if run("git", "status", "--porcelain").stdout.strip():
         new = run("git", "ls-files", "--others", "--exclude-standard").stdout.splitlines()

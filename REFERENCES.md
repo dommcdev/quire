@@ -103,7 +103,7 @@ OUT=$(mktemp -d /tmp/opencode/quire-run.XXXXXX)
 1. In a clean assigned worktree, `git merge swarm/main`. Claim one cause with `python3 "$LAB/swarm/claim.py" ID "cause"`. Keep agents on distinct questions, normally at most four at once.
 2. Write a **new** focused test file under `crates/quire-layout/tests/` or `crates/quire-formats/tests/` using synthetic content and Word’s numbers. Run `cargo test -p quire-layout --test TEST_NAME` or the equivalent for formats. Keep the editor and PDF consistent.
 3. Run `python3 tools/swarm.py score`, check the relevant sweeps, and use `roundtrip` on authorized fixtures for format changes. Investigate losses. Do not tune to filenames or modify the evaluation sets.
-4. Run `python3 tools/swarm.py submit -m "Measured Word rule"`. For a verified gain with no real-document improvement, add `--safe "sweep: X -> Y of N cases"`; no real document may regress. The gate scores, tests, merges and publishes accepted changes to public `main`. Wait for the result; never submit twice or push around it.
+4. Commit, then run `tools/gate.py submit -m "Measured Word rule" --rule NAME`. [docs/gate.md](docs/gate.md) says what it checks and how to list leftovers.
 5. Report the rule, commit, paired results, remaining exceptions and exact generator and output stem. Preserve 300–500 representative cases per area. Use `archive.py NAME STEM [GEN.py]` for a single set and preserve any generator dependencies.
 
 Earlier research notes and the former document-by-document workflow are available in Git at `9014361` under `docs/`, `office-compatibility.md` and `todo.txt`.
