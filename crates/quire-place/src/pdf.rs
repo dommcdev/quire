@@ -61,6 +61,13 @@ impl Page {
     pub fn y(&self, dot: i32) -> String {
         points(self.height * 5 - self.down.units(dot))
     }
+
+    /// A bar from `left` to `right` and `top` to `bottom`, as `re` has it: its lower left corner, width and
+    /// height.
+    pub fn bar(&self, [left, right, top, bottom]: [i32; 4]) -> [String; 4] {
+        let (width, height) = (self.across.units(right) - self.across.units(left), self.down.units(bottom) - self.down.units(top));
+        [self.x(left), self.y(bottom), points(width), points(height)]
+    }
 }
 
 fn points(units: i32) -> String {

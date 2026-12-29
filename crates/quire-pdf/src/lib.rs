@@ -464,7 +464,9 @@ impl Ctx<'_> {
                     let next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
                     cl[k].start as usize - a..cl[next - 1].end as usize - a
                 };
-                PlacedGlyph { id: g.id.into(), text, advance: g.advance, width: widths.get(g.id as usize).copied().unwrap_or(0).into() }
+                // (A damaged font may lack the glyph it names.)
+                let (id, width) = widths.get(g.id as usize).map_or((0, 0), |&w| (g.id, w));
+                PlacedGlyph { id: id.into(), text, advance: g.advance, width: width.into() }
             })
             .collect();
         s.set_fill(Some(ink(st)));
@@ -478,10 +480,9 @@ impl Ctx<'_> {
     }
 
     /// A bar in dots: left, right, top and bottom.
-    fn bar(&self, s: &mut Surface, [l, r, t, b]: [i32; 4], c: Rgb) {
-        let number = |v: String| v.parse::<f32>().unwrap_or_default();
-        let (w, h) = ((r - l) as f32 * 0.12, (b - t) as f32 * 0.12);
-        let Some(rect) = Rect::from_xywh(number(self.page.0.x(l)), number(self.page.0.y(b)), w, h) else { return };
+    fn bar(&self, s: &mut Surface, edges: [i32; 4], c: Rgb) {
+        let [x, y, w, h] = self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default());
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
         let Some(path) = pb.finish() else { return };
@@ -524,7 +525,7 @@ impl Ctx<'_> {
         let lined = |k: usize| {
             let st = style(k);
             let words = st.underline == Underline::Words && sh.clusters[k].kind == Kind::Space;
-            (marked[k - line.first] && bar_lined(st) && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
+            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && bar_lined(st) && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
         };
         for (r, (double, c)) in Self::spans(line, if self.doc.settings.ul_trail_space { all } else { shown }, lined) {
             // Trailing spaces count in the average.

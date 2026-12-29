@@ -470,7 +470,8 @@ mod tests {
         let cut = |text: &str, line, runs: &[usize]| {
             pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true)
         };
-        assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13]);
+        assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13, 15, 16, 17]);
+        assert_eq!(cut("a -- b", 0..6, &[0]), [0, 2, 4, 5]);
         assert_eq!(cut("a well-known", 0..7, &[0]), [0, 6]);
         assert_eq!(cut(&"x".repeat(300), 10..300, &[0]), [10, 135, 256]);
         assert_eq!(

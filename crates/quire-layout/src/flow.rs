@@ -4614,10 +4614,9 @@ impl<'a> Paginator<'a> {
         self.out.pages.push(page);
         self.set_columns();
         self.top = top;
-        // A running story can leave less than 36pt, even no room at all.
-        // Word still puts one line there, then breaks at the actual edge.
-        let pushed = !self.vertical && (top > pt(mt) || bottom < h - pt(mb));
-        self.bottom = bottom.max(top + if pushed { pt(1) } else { 36.0 });
+        // There can be room for less than a line, or none at all. Word still puts one line there,
+        // then breaks at the actual edge.
+        self.bottom = bottom.max(top + pt(1));
         self.y = top;
         self.region_top = top;
         self.max_y = top;
