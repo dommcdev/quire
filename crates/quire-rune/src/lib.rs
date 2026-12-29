@@ -3,14 +3,15 @@
 //!
 //! Callers supply a [`Host`]: decoded pictures and, for the editor, extras such as spelling marks.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_layout::{DrawStyle, GlyphRunOut, Item, Kind, ObjBox, Page, ParaPlace};
 use quire_model::*;
-use rune::text::Icon;
+use rune::text::{ExternalFont, ExternalGlyph, Icon};
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, Pixels, el, text};
 
@@ -105,6 +106,9 @@ pub fn register_fonts(doc: &Document, fonts: &mut quire_layout::FontSystem) {
             rune::text::add_static_font(f);
         }
     });
+    let mut own = fonts.clone();
+    own.set_embedded(&doc.embedded_fonts);
+    LETTERS.with_borrow_mut(|l| l.fonts = Some(own));
     if doc.embedded_fonts.is_empty() {
         return;
     }
@@ -176,6 +180,82 @@ fn proof_marks(misspelled: &[(usize, usize)], grammar: &[(usize, usize)], k: f32
     grammar.iter().map(|&(a, b)| wave(a, b, blue)).chain(misspelled.iter().map(|&(a, b)| wave(a, b, Color::srgb(0xD93025)))).collect()
 }
 
+/// Whether `c` joins the letters next to it, as in Arabic. Rune leaves out letter spacing there.
+fn joins(c: char) -> bool {
+    matches!(c, '\u{600}'..='\u{77F}' | '\u{7C0}'..='\u{7FF}' | '\u{840}'..='\u{8FF}' | '\u{1800}'..='\u{18AF}' | '\u{A840}'..='\u{A87F}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}' | '\u{10D00}'..='\u{10D3F}')
+}
+
+/// Whether `c` is a mark over or under its letter in a script where Rune gives such marks room of their own.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5BD}' | '\u{5BF}' | '\u{5C1}' | '\u{5C2}' | '\u{5C4}' | '\u{5C5}' | '\u{5C7}' | '\u{610}'..='\u{61A}' | '\u{64B}'..='\u{65F}' | '\u{670}' | '\u{6D6}'..='\u{6DC}' | '\u{6DF}'..='\u{6E4}' | '\u{6E7}' | '\u{6E8}' | '\u{6EA}'..='\u{6ED}'
+        | '\u{711}' | '\u{730}'..='\u{74A}' | '\u{7A6}'..='\u{7B0}' | '\u{7EB}'..='\u{7F3}' | '\u{859}'..='\u{85B}' | '\u{8CA}'..='\u{8E1}' | '\u{8E3}'..='\u{8FF}' | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// Layout's shaper with the open document's fonts, for [`placed_letters`].
+#[derive(Default)]
+struct Letters {
+    /// Fonts the shaper is to have next.
+    fonts: Option<quire_layout::FontSystem>,
+    /// Made when first needed.
+    shaper: Option<quire_layout::Shaper>,
+    /// What it shaped, by text and style, as the same page is drawn again and again.
+    shaped: HashMap<String, Vec<(DrawStyle, Rc<[GlyphRunOut]>)>>,
+}
+
+impl Letters {
+    fn shape(&mut self, s: &str, st: &DrawStyle) -> Rc<[GlyphRunOut]> {
+        let shaper = self.shaper.get_or_insert_with(Default::default);
+        if let Some(fonts) = self.fonts.take() {
+            shaper.fonts = fonts;
+            self.shaped.clear();
+        }
+        if let Some((_, runs)) = self.shaped.get(s).and_then(|v| v.iter().find(|(own, _)| own == st)) {
+            return runs.clone();
+        }
+        let mut runs: Vec<GlyphRunOut> = Vec::new();
+        for mut r in shaper.glyph_runs(s, st) {
+            // (Letters of two scripts in one font can be drawn together.)
+            match runs.last_mut().filter(|l| l.font == r.font && (l.size, l.embolden, l.skew) == (r.size, r.embolden, r.skew)) {
+                Some(last) => last.glyphs.append(&mut r.glyphs),
+                None => runs.push(r),
+            }
+        }
+        if self.shaped.len() > 5000 {
+            self.shaped.clear();
+        }
+        let runs: Rc<[GlyphRunOut]> = runs.into();
+        self.shaped.entry(s.to_owned()).or_default().push((st.clone(), runs.clone()));
+        runs
+    }
+}
+
+thread_local! {
+    static LETTERS: RefCell<Letters> = RefCell::default();
+}
+
+/// `s` with layout's own letters where the PDF has them, and its width: for text Rune's shaper
+/// spaces differently ([`joins`], [`is_mark`]). The baseline is `css_ascent` below the top.
+fn placed_letters(s: &str, st: &DrawStyle, k: f32, col: Color) -> (El, f32) {
+    let runs = LETTERS.with_borrow_mut(|l| l.shape(s, st));
+    let w = runs.iter().flat_map(|r| &r.glyphs).fold(0.0, |w: f32, g| w.max(g.1 + g.3)) * k;
+    let h = (st.css_ascent + st.css_descent).max(st.size * 0.5) * k;
+    let mut runs = runs.iter().map(|r| {
+        let glyphs: Vec<_> = r.glyphs.iter().map(|&(id, x, y, ..)| ExternalGlyph { glyph_id: id as u16, pos: [x * k, (st.css_ascent + y) * k] }).collect();
+        let (data, id) = r.font.data.clone().into_raw_parts();
+        let run = rune::GlyphRun::new(ExternalFont::from_raw_parts(data, id), r.size * k, glyphs)
+            .face_index(r.font.index)
+            .skew_x(-r.skew.to_radians().tan())
+            .fake_bold(r.embolden)
+            .color(col)
+            .unhinted(false)
+            .subpixel_y(false);
+        el().size(w, h).glyph_run(run)
+    });
+    let first = runs.next().unwrap_or_else(el);
+    (first.children(runs.map(|r| r.absolute(0.0, 0.0))), w)
+}
+
 /// `frag` with misspelled and grammar-flagged byte ranges (relative to `s`) underlined.
 #[allow(clippy::too_many_arguments)]
 fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], grammar: &[(usize, usize)], out: &mut Vec<El>) {
@@ -208,7 +288,8 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
     if st.italic {
         ts = ts.italic();
     }
-    if st.letter_spacing != 0.0 {
+    let placed = !s.is_ascii() && s.chars().any(|c| is_mark(c) || st.letter_spacing != 0.0 && joins(c));
+    if st.letter_spacing != 0.0 && !placed {
         ts = ts.tracking(st.letter_spacing * k);
     }
     let base = baseline - st.shift;
@@ -219,12 +300,33 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
     } else {
         0.0
     };
+    let placed_w = Cell::new(0.0);
     let make = |dx: f32, dy: f32, col: Color| {
-        let mut el = text(st.drawn(s).into_owned()).font(ts).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
+        let mut el = if placed {
+            let (el, w) = placed_letters(s, st, k, col);
+            placed_w.set(w);
+            el
+        } else {
+            text(st.drawn(s).into_owned()).font(ts).color(col)
+        };
+        el = el.absolute((x + sx_shift + dx) * k, y0 + dy * k);
         if (st.scale_x - 1.0).abs() > 0.005 {
             el = el.scale_xy(st.scale_x, 1.0);
         }
         el
+    };
+    let marked = |e: El| {
+        if misspelled.is_empty() && grammar.is_empty() {
+            return e;
+        }
+        let marks = proof_marks(misspelled, grammar, k);
+        if !placed {
+            return e.text_decorations(marks);
+        }
+        // Placed letters can't carry marks: invisible text stretched to their width does.
+        let (tight, wide) = (rune::text::measure(s, &[], ts, None).0, placed_w.get());
+        let under = text(s.to_owned()).font(ts).color(Color::TRANSPARENT).text_decorations(marks);
+        e.child(under.absolute((wide - tight) / 2.0, 0.0).scale_xy(wide / tight.max(0.01), 1.0))
     };
     // Font effects as the PDF draws them: a shadow copy, emboss / imprint copies, then the
     // letters (hollow ones white inside an outline; a text outline approximated by offset copies).
@@ -256,11 +358,7 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
             out.push(make(dx, dy, col));
         }
-        let mut e = make(0.0, 0.0, Color::WHITE);
-        if !misspelled.is_empty() || !grammar.is_empty() {
-            e = e.text_decorations(proof_marks(misspelled, grammar, k));
-        }
-        out.push(e);
+        out.push(marked(make(0.0, 0.0, Color::WHITE)));
         return;
     }
     if let Some(stroke) = fx.stroke.as_ref().filter(|s| s.alpha > 0.0) {
@@ -271,10 +369,7 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         }
     }
     let col = fx.fill.as_ref().map_or_else(|| rgb(st.color), |f| rgb(f.color).alpha(f.alpha.clamp(0.0, 1.0)));
-    let mut e = make(0.0, 0.0, col);
-    if !misspelled.is_empty() || !grammar.is_empty() {
-        e = e.text_decorations(proof_marks(misspelled, grammar, k));
-    }
+    let e = marked(make(0.0, 0.0, col));
     out.push(e);
 }
 
@@ -832,6 +927,29 @@ pub fn page_el(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32) ->
 
 #[cfg(test)]
 mod tests {
+    /// Rune's own shaper gives vowel marks room and leaves out spacing in Arabic.
+    #[test]
+    fn marks_take_no_room_and_arabic_keeps_its_spacing() {
+        use super::{Color, joins, is_mark, placed_letters};
+        for font in ["Arial", "Times New Roman", "Courier New", "Calibri"] {
+            let doc = quire_formats::open(format!("<p style=\"font-family:{font}\">x</p>").as_bytes(), "x.html").unwrap();
+            let mut engine = quire_layout::Engine::new();
+            let layout = engine.layout(&doc);
+            super::register_fonts(&doc, &mut engine.shaper.fonts);
+            let quire_layout::Item::Para(p) = &layout.pages[0].items[0] else { panic!() };
+            let mut st = p.layout.shaped.styles[0].clone();
+            let width = |s: &str, st: &_| placed_letters(s, st, 1.0, Color::BLACK).1;
+            for (marked, plain) in [("مُحَمَّد", "محمد"), ("שָׁלוֹם", "שלום")] {
+                assert!(marked.chars().any(is_mark));
+                assert!((width(marked, &st) - width(plain, &st)).abs() < 0.1, "{marked} in {font}");
+            }
+            let tight = width("مرحبا", &st);
+            st.letter_spacing = 3.0;
+            assert!("مرحبا".chars().all(joins));
+            assert!((width("مرحبا", &st) - tight - 15.0).abs() < 0.1, "{font}");
+        }
+    }
+
     /// Viewers lay out on a worker and hand the result to the UI thread.
     #[test]
     fn layout_crosses_threads() {
