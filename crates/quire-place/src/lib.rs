@@ -466,6 +466,14 @@ mod tests {
     }
 
     #[test]
+    fn documents_are_read_in_stretches() {
+        assert_eq!(pdf::stretches(&[0, 200, 508, 600, 1020], 1100), [508, 1020]);
+        assert_eq!(pdf::stretches(&[0, 200, 509, 600], 700), [200]);
+        assert_eq!(pdf::stretches(&[0, 900, 950], 1000), [900]);
+        assert_eq!(pdf::stretches(&[], 0), [0; 0]);
+    }
+
+    #[test]
     fn operations_are_cut_by_length_and_at_hyphens() {
         let cut = |text: &str, line, runs: &[usize]| {
             pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true)

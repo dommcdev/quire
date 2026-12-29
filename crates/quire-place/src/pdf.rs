@@ -210,6 +210,30 @@ pub fn operations(
     starts
 }
 
+/// Word reads a document in stretches of whole runs, and doesn't join runs that look the same where
+/// one ends and the next begins. These are where stretches start, after the first.
+///
+/// `runs` holds where the runs of the whole text start, as they are in the file, in characters. A
+/// paragraph's mark is a character and a run of its own. `end` is the text's length.
+pub fn stretches(runs: &[usize], end: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let (mut start, mut last) = (0, 0);
+    for &run in runs.iter().chain([&end]) {
+        let room = |start| if start == 0 { 508 } else { 512 };
+        if run - start > room(start) && last > start {
+            out.push(last);
+            start = last;
+        }
+        // A longer run is a stretch by itself.
+        if run - start > room(start) && run < end {
+            out.push(run);
+            start = run;
+        }
+        last = run;
+    }
+    out
+}
+
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and
 /// always after the last) and returns `Tc`. `widths` are the font's `/Widths`.
 pub fn text_op(widths: &[i32], advances: &[i32], em: i32, adjust: &mut Vec<i32>) -> f32 {

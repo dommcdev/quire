@@ -266,6 +266,13 @@ fn space_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_la
     pl.geom.after
 }
 
+/// What's left of a paragraph's space before under the space after of the one above, which Word
+/// subtracts in twips and rounds once.
+fn space_left(before: f32, after: f32) -> f32 {
+    let exact = |v: f32| Some((v * 20.0).round() / 20.0).filter(|&t| snap_points(t) == v).unwrap_or(v);
+    snap_points((exact(before) - exact(after)).max(0.0))
+}
+
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
 /// spacing between same-style paragraphs dropping both.
 pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
@@ -287,10 +294,10 @@ fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     // The space after that contextual spacing leaves out still takes from the space before (measured
     // in Word).
     if prev.contextual && same && !(list && prev.after_auto) {
-        return if g.cumulative_spacing { before } else { (before - prev.after).max(0.0) };
+        return if g.cumulative_spacing { before } else { space_left(before, prev.after) };
     }
     let after = if list && prev.after_auto { 0.0 } else { prev.after };
-    if g.cumulative_spacing { after + before } else { after.max(before) }
+    if g.cumulative_spacing { after + before } else { after + space_left(before, after) }
 }
 
 /// The list label for a paragraph, advancing the counter.
@@ -1086,6 +1093,8 @@ struct Restart {
     block: usize,
     col: usize,
     carry: Option<Prev>,
+    /// The space after of the last paragraph on the page or column before.
+    above_after: f32,
     open_box: Option<(ParaBox, f32)>,
     at: Checkpoint,
 }
@@ -3508,6 +3517,8 @@ struct Paginator<'a> {
     /// Spacing left by the paragraphs before an explicit page/section break: Word subtracts its
     /// space after from the space before of the first paragraph on the new page.
     carry: Option<Prev>,
+    /// The space after of the last paragraph on the page or column before.
+    above_after: f32,
     /// The section after the one being placed starts continuously (on the same page).
     next_continuous: bool,
     /// Some paragraph style sets a text frame (`w:framePr`).
@@ -3742,6 +3753,7 @@ impl<'a> Paginator<'a> {
             self.y = self.region_top;
             self.bottom = self.balance.unwrap_or(self.bottom);
             self.at_top = true;
+            self.above_after = self.prev.as_ref().map_or(0.0, |p| p.after);
             // Below the page's top a column's first paragraph keeps its space before, less the
             // previous paragraph's space after (measured in Word).
             let mid_page = self.region_top > self.top + EPS;
@@ -3919,7 +3931,7 @@ impl<'a> Paginator<'a> {
                 if block_start.as_ref().is_none_or(|b| b.at.pages != self.out.pages.len()) {
                     restart = block_start.take();
                 }
-                let here = Restart { block: i, col: self.col, carry: self.carry.clone(), open_box: self.open_box.clone(), at: self.checkpoint(counter) };
+                let here = Restart { block: i, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
                 restart.get_or_insert_with(|| here.clone());
                 block_start = Some(here);
                 self.last_float = None;
@@ -4019,7 +4031,7 @@ impl<'a> Paginator<'a> {
         self.restore(&from.at, counter);
         self.col = from.col.min(self.cols.len() - 1);
         (self.col_x, self.col_w) = self.cols[self.col];
-        (self.carry, self.open_box) = (from.carry.clone(), from.open_box.clone());
+        (self.carry, self.above_after, self.open_box) = (from.carry.clone(), from.above_after, from.open_box.clone());
         self.raise_floats();
         self.balance = self.balanced.as_ref().filter(|b| b.page == self.out.pages.len()).map(|_| self.bottom);
     }
@@ -4227,7 +4239,7 @@ impl<'a> Paginator<'a> {
     /// page balanced (measured in Word).
     fn place_balanced(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         self.filled = (0.0, 0.0);
-        let start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), open_box: self.open_box.clone(), at: self.checkpoint(counter) };
+        let start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
         self.balancing = true;
         self.place_range(eng, range.clone(), counter);
         let page = self.out.pages.len();
@@ -4624,6 +4636,7 @@ impl<'a> Paginator<'a> {
         self.explicit_top = explicit;
         self.after_pg_brk = false;
         let pending = self.pending_after;
+        self.above_after = self.prev.as_ref().map_or(pending, |p| p.after.max(pending));
         self.carry = if explicit {
             self.prev.take().map(|mut p| {
                 p.after = p.after.max(pending);
@@ -5708,8 +5721,7 @@ impl<'a> Paginator<'a> {
                     if pl.geom.contextual && same {
                         0.0
                     } else {
-                        let after = if pl.geom.cumulative_spacing { 0.0 } else { c.after };
-                        (pl.geom.before - after).max(0.0)
+                        space_left(pl.geom.before, if pl.geom.cumulative_spacing { 0.0 } else { c.after })
                     }
                 } else {
                     pl.geom.before
@@ -5793,7 +5805,7 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
-        let own_before = if lead > 0 { 0.0 } else { kept_before.unwrap_or_else(|| (g.before - self.carry.as_ref().map_or(0.0, |c| c.after)).max(0.0)) };
+        let own_before = kept_before.unwrap_or_else(|| space_left(g.before, self.above_after));
         let above_gap = self.y;
         self.y += before;
         // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
@@ -6296,6 +6308,7 @@ impl<'a> Paginator<'a> {
                     // A page break (`w:br`) drops the next paragraph's space before, as a page the
                     // text flowed onto does (measured in Word, modes 14 and 15).
                     self.explicit_top = false;
+                    self.above_after = g.after;
                     self.open_box = Some((ParaBox::of(&g), g.after));
                     // (That of a section's last paragraph still takes from the next one's space before.)
                     self.prev = para.section.is_some().then(|| Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
@@ -7765,6 +7778,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         at_top: true,
         explicit_top: true,
         carry: None,
+        above_after: 0.0,
         next_continuous: false,
         styles_have_frames: doc.styles.styles.iter().any(|s| s.para.extra.as_deref().is_some_and(|x| x.contains("<w:framePr"))),
         after_pg_brk: false,
