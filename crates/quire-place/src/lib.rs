@@ -46,6 +46,15 @@ pub fn exact(advance: f64, size_pt: f64) -> f64 {
     advance * size_pt / 2048.0 / DOT
 }
 
+/// The starting advance of a glyph without kerning or ligatures (rule 4), from its design advance:
+/// Windows rounds to 1/64 dot, then up from 30/64. A few hinted glyphs of Arial, Times New Roman
+/// and others differ by a dot and need a table.
+pub fn linear_advance(advance: i32, units_per_em: i32, em: i32) -> i32 {
+    let units = 2 * i64::from(units_per_em);
+    let sixty_fourths = (i64::from(advance) * i64::from(em) * 128 + units / 2).div_euclid(units);
+    ((sixty_fourths + 34) >> 6) as i32
+}
+
 /// The starting advance of a glyph from a run with kerning or ligatures on: its shaped design
 /// advance at the printed size (rule 4).
 pub fn shaped_advance(advance: f64, em: i32) -> i32 {
@@ -274,6 +283,8 @@ mod tests {
     fn starting_advances() {
         assert_eq!((em_dots(11.0), em_dots(10.5)), (92, 88));
         assert_eq!(shaped_advance(1139.0, 92), 51);
+        // 48.471 and 48.438 dots
+        assert_eq!((linear_advance(1196, 2048, 83), linear_advance(775, 2048, 128)), (49, 48));
         // Tahoma "To" at 10 pt: 8.504 dots at the nominal size, 8.470 at the printed one.
         assert_eq!(old_kern(-209.0, 10.0), -9);
     }
