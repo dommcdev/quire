@@ -5338,6 +5338,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "quire-place"
+version = "0.8.0"
+
+[[package]]
 name = "quire-rune"
 version = "0.8.0"
 dependencies = [

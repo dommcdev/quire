@@ -1,0 +1,6 @@
+[package]
+name = "quire-place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Places finished lines on Word's 600 dpi printer grid"
