@@ -9,6 +9,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 ## 2. Go back and lay the foundation
 
 - [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
+- [ ] Make layout agree with and without the real fonts. Installing them breaks 9 layout tests, or 11 with the East Asian fonts; all pass when the fonts are hidden. For example, Arial Narrow gets regular Arial's widths. Until this is fixed, the gate's test machine fails too.
 - [ ] Pin the reference environment and test that Word's exports repeat.
 - [ ] Build and validate the exact comparison tool.
 - [ ] Replace the merge gate's pass rule. Don't submit layout fixes until then.
