@@ -44,7 +44,8 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 
 - **Size:** `em × 0.12` pt, so 11 pt is written as 11.04.
 - **Positions, `TJ`, `Tc`:** `quire_place::pdf` gives Word's exact numbers.
-- **krilla can't write them.** It computes `TJ` from its own positions as decimals, uses unrounded `/Widths` and never writes `Tc`. Pin a small patch, as with Rune: accept ready `TJ`/`Tc` values, text matrices and integer `/Widths`. Without it glyphs land within about 0.001 em, but pixels may differ.
+- **krilla writes them** with the patch in `vendor/`, through `quire_pdf::placed`. Four plain pages at six sizes have no differing pixel from Word's. Ordinary text can stay on the old path in the same file. A font used by both needs the same whole `/Widths`.
+- **Page group:** turn on `with_rgb_group` for every page once text is placed. It changes the shade of nearly every letter's edge, so compare old and new output without it.
 - **Page scale:** the coordinates include Word's scale, slightly over 5 units a dot. Letter, Legal and A4 are measured. For other sizes the general formula may be off by one unit of 0.024 pt.
 - **Shapes and borders** keep today's coordinates until measured. Text may sit up to 0.12 pt from them.
 
@@ -87,7 +88,7 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 1. **Store more, change nothing:** glyph IDs and separate vertical parts in `ParaLayout`.
 2. **Integer units in line breaking,** converted to points at its edge. List every line that breaks differently.
 3. **Baselines in dots,** in PDF and screen together. Vertical errors are easiest to judge alone.
-4. **Printed advances in the PDF,** with the krilla patch. Goal: the four plain pages in `PLAN.md` have no differing pixels.
+4. **Printed advances in the PDF,** through `quire_pdf::placed`. Goal: the four plain pages in `PLAN.md` have no differing pixels.
 5. **Cursor and selection from printed advances,** at the same time as the screen's per-word drawing.
 6. **Placed glyphs on screen,** after Rune can draw them. Then delete the second shaping.
 7. **Page and table units** (step 4 of the decision).

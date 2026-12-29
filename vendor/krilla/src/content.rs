@@ -543,8 +543,10 @@ impl ContentBuilder {
             .rd_builder
             .register_resource(sc.register_font_identifier(font_identifier));
         self.content.set_font(font_name.to_pdf_name(), size);
+        let placed = glyphs.first().and_then(|g| g.placed());
+        let up = if placed.is_some() { 1.0 } else { -1.0 };
         self.content.set_text_matrix(
-            Transform::from_row(1.0, 0.0, 0.0, -1.0, *cur_x, cur_y).to_pdf_transform(),
+            Transform::from_row(1.0, 0.0, 0.0, up, *cur_x, cur_y).to_pdf_transform(),
         );
 
         for glyph in glyphs {
@@ -557,6 +559,11 @@ impl ContentBuilder {
                     text[glyph.text_range()].to_string(),
                 ));
             }
+        }
+
+        if let Some(placed) = placed {
+            self.encode_placed_glyphs(cur_x, pdf_font, size, context_color, glyphs, placed.spacing);
+            return;
         }
 
         // If it's just a single glyph and without an x_offset, there is no need for individual
@@ -577,6 +584,50 @@ impl ContentBuilder {
             context_color,
             glyphs,
         );
+    }
+
+    /// Encode glyphs with the numbers they bring along.
+    fn encode_placed_glyphs(
+        &mut self,
+        cur_x: &mut f32,
+        pdf_font: &dyn PdfFont,
+        size: f32,
+        context_color: rgb::Color,
+        glyphs: &[impl Glyph],
+        spacing: f32,
+    ) {
+        if spacing != 0.0 {
+            self.content.set_char_spacing(spacing);
+        }
+
+        self.scratch.clear();
+        let encoded = &mut self.scratch;
+        let mut positioned = self.content.show_positioned();
+        let mut items = positioned.items();
+
+        for (i, glyph) in glyphs.iter().enumerate() {
+            pdf_font
+                .get_gid(ColoredGlyph::new(glyph.glyph_id(), context_color))
+                .unwrap()
+                .encode_into(encoded);
+            *cur_x += glyph.x_advance(size);
+
+            let adjustment = glyph.placed().map_or(0, |p| p.adjustment);
+            if adjustment != 0 || i + 1 == glyphs.len() {
+                items.show(Str(encoded));
+                encoded.clear();
+            }
+            if adjustment != 0 {
+                items.adjust(adjustment as f32);
+            }
+        }
+
+        items.finish();
+        positioned.finish();
+
+        if spacing != 0.0 {
+            self.content.set_char_spacing(0.0);
+        }
     }
 
     fn encode_single_glyph(

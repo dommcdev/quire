@@ -283,7 +283,15 @@ impl CIDFont {
         }
 
         // IN CID fonts, a upem value of 1000 is assumed for all fonts, so we need to convert.
-        let to_pdf_units = |v: f32| v / self.font.units_per_em() * self.units_per_em();
+        let to_pdf_units = |v: f32| {
+            let v = v / self.font.units_per_em() * self.units_per_em();
+            // Replaced widths are whole numbers.
+            if self.font.has_replaced_widths() {
+                v.round()
+            } else {
+                v
+            }
+        };
 
         let mut first = 0;
         let mut width_writer = cid.widths();

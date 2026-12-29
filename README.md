@@ -52,4 +52,4 @@ See the [project plan](PLAN.md), [current tasks](TODO.md) and [Word compatibilit
 
 ## License
 
-[MIT](LICENSE). Bundled [fonts](assets/fonts/) and the [English dictionary](assets/spell/README_en_US.txt) carry their own licenses.
+[MIT](LICENSE). Bundled [fonts](assets/fonts/) and the [English dictionary](assets/spell/README_en_US.txt) carry their own licenses, and so does the PDF writer in [vendor](vendor/README.md).

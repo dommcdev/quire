@@ -103,6 +103,23 @@ pub trait Glyph {
     /// A location identifying the glyph. If set, `krilla` will automatically call
     /// `set_location` before processing the glyph.
     fn location(&self) -> Option<crate::surface::Location>;
+    /// The numbers to write if the glyph's place is already final. All glyphs drawn together must
+    /// agree on whether they have them.
+    ///
+    /// The start point of such glyphs is written as it is, in a coordinate system whose y axis
+    /// points up. Offsets are ignored. The advance only matters where a run has to be interrupted.
+    fn placed(&self) -> Option<Placed> {
+        None
+    }
+}
+
+/// The final numbers of a glyph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    /// The number after the glyph in the `TJ` array, or 0 for none.
+    pub adjustment: i32,
+    /// The run's character spacing (`Tc`).
+    pub spacing: f32,
 }
 
 /// A glyph type that implements `Glyph`.

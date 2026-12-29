@@ -37,6 +37,15 @@ impl Font {
         Self::new_variable(data, index, &[])
     }
 
+    /// Like [`Font::new`], but with other advance widths in the PDF: in 1/1000 em, by glyph ID.
+    /// Glyphs past the end keep the font's own.
+    pub fn new_with_widths(data: Data, index: u32, widths: Arc<[u16]>) -> Option<Self> {
+        let mut font_info = FontInfo::new(data.as_ref(), index, &[])?;
+        font_info.widths = Some(widths);
+
+        Font::new_with_info(data, Arc::new(font_info))
+    }
+
     /// Like [`Font::new`], creates a new font from some data, but allows you to specify
     /// variation coordinates in case the font is variable.
     pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
@@ -149,8 +158,17 @@ impl Font {
         self.0.font_data.clone()
     }
 
+    pub(crate) fn has_replaced_widths(&self) -> bool {
+        self.0.font_info.widths.is_some()
+    }
+
     #[inline]
     pub(crate) fn advance_width(&self, glyph_id: GlyphId) -> Option<f32> {
+        let widths = self.0.font_info.widths.as_deref().unwrap_or_default();
+        if let Some(&width) = widths.get(glyph_id.to_u32() as usize) {
+            return Some(width as f32 / 1000.0 * self.units_per_em());
+        }
+
         self.glyph_metrics().advance_width(glyph_id.to_skrifa())
     }
 }
@@ -230,6 +248,7 @@ pub(crate) struct FontInfo {
     has_cff: bool,
     has_cff2: bool,
     stretch: FiniteF32,
+    widths: Option<Arc<[u16]>>,
 }
 
 struct Repr {
@@ -333,6 +352,7 @@ impl FontInfo {
             stretch,
             italic_angle,
             global_bbox,
+            widths: None,
         })
     }
 

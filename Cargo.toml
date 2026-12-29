@@ -14,6 +14,7 @@ quire-model = { path = "crates/quire-model" }
 quire-formats = { path = "crates/quire-formats" }
 quire-layout = { path = "crates/quire-layout" }
 quire-pdf = { path = "crates/quire-pdf" }
+quire-place = { path = "crates/quire-place" }
 quire-rune = { path = "crates/quire-rune" }
 
 # Rune is pre-release: pin a `dev` rev, and patch the same crates from it (below).

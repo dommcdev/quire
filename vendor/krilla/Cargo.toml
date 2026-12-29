@@ -163,3 +163,7 @@ version = "0.8.0"
 
 [dev-dependencies.pretty_assertions]
 version = "1.4.1"
+
+# Cargo shows warnings of crates in the repository.
+[lints.rust]
+deprecated = "allow"

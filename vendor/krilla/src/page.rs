@@ -6,7 +6,7 @@ use std::ops::DerefMut;
 
 use pdf_writer::types::TabOrder;
 use pdf_writer::writers::NumberTree;
-use pdf_writer::{Chunk, Finish, Ref, TextStr};
+use pdf_writer::{Chunk, Finish, Name, Ref, TextStr};
 
 use crate::chunk_container::ChunkContainer;
 use crate::configure::validate::VersionedFeature;
@@ -40,6 +40,8 @@ pub struct PageSettings {
     trim_box: Option<Rect>,
     /// The actual content boundaries
     art_box: Option<Rect>,
+    /// Whether the page is a transparency group.
+    rgb_group: bool,
 }
 
 impl PageSettings {
@@ -76,6 +78,13 @@ impl PageSettings {
     /// Change the page label.
     pub fn with_page_label(mut self, page_label: PageLabel) -> PageSettings {
         self.page_label = page_label;
+        self
+    }
+
+    /// Make the page a transparency group in DeviceRGB, as Word does. Renderers mix the edges of
+    /// shapes a little differently inside one.
+    pub fn with_rgb_group(mut self, rgb_group: bool) -> PageSettings {
+        self.rgb_group = rgb_group;
         self
     }
 
@@ -174,6 +183,7 @@ impl Default for PageSettings {
             bleed_box: None,
             trim_box: None,
             art_box: None,
+            rgb_group: false,
         }
     }
 }
@@ -439,6 +449,14 @@ impl InternalPage {
         if let Some(art_box) = self.page_settings.art_box() {
             let art_box = transform_rect(art_box);
             page.art_box(art_box.to_pdf_rect());
+        }
+
+        if self.page_settings.rgb_group {
+            let mut group = page.group();
+            group
+                .transparency()
+                .insert(Name(b"CS"))
+                .primitive(Name(b"DeviceRGB"));
         }
 
         if let Some(struct_parent) = self.struct_parent {
