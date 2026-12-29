@@ -18,7 +18,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
   - [ ] Fonts: same layout with real fonts and substitutes. Today 9 layout tests fail with the real fonts, 11 with the East Asian ones.
   - [ ] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md).
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md). Pages drawn straight from the rules, without Quire's layout, already match Word pixel for pixel in all four fonts. Next: connect it to layout, after the font work.
   - [ ] Pages and tables: same units.
 - [ ] Recheck old rules that may only hide the errors fixed above.
 - [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.
