@@ -1,6 +1,6 @@
 # Placement plan
 
-How to put [Word's printer grid](word-text.md) into Quire: step 3 of the architecture decision, and what step 2 has to prepare. `crates/quire-place` has the rules and equals the measured model. Steps 1 to 4 [below](#landing-in-steps) are done.
+How to put [Word's printer grid](word-text.md) into Quire: step 3 of the architecture decision, and what step 2 has to prepare. `crates/quire-place` has the rules and equals the measured model. Steps 1 to 5 [below](#landing-in-steps) are done.
 
 ## What changes hands
 
@@ -53,15 +53,16 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 
 ## Screen
 
-- **Zoom:** draw at `dots × 0.12 × zoom`, never rounding to screen pixels per glyph. Letters keep the PDF's proportions at every zoom.
-- **Use `El::glyph_run`** with `unhinted(false).subpixel_y(false)`, and the same font file as ordinary text. Its defaults draw letters differently. It takes glyph IDs and positions, so ligatures work too. The pinned Rune has it since 29 December 2026.
-- **Already used** for vowel marks and spaced Arabic (`placed_letters` in `crates/quire-rune`), which Rune's own shaper gets wrong. It asks layout for the PDF's glyphs again; once `ParaLayout` stores them, that second shaping and its cache can go.
-- **Baseline:** ordinary text rounds its ascent to whole screen pixels and then the position; `glyph_run` rounds once. So the two can be one screen pixel apart (at 100% they agreed in the test). Switch whole lines, or round the ascent the same way with `WindowHandle::scale`.
-- **Slant and bold for fonts without them** aren't automatic: pass `skew_x` and `fake_bold` from `GlyphRunOut`.
-- **Spelling marks** can't be attached to a glyph run. Draw them on their own.
-- **Cursor, selection and clicks** use sums of the same printed advances. Between dots nothing snaps: positions inside a ligature are divided evenly, and a click picks the nearer edge.
-- **Typing** may move letters earlier in the same line by a dot (0.16 px at 100%), as in Word's print. Check that it isn't visible as shimmer.
-- **Substitute fonts:** the letter's own shape is drawn in Word's advance.
+Pages are drawn with layout's glyphs through Rune's `El::glyph_run`; Rune shapes no document text.
+
+- **Placed letters** come from `ParaLayout::printed`, which works out a line once and keeps it. They're drawn at `dots × 0.12 × zoom`, never rounded to screen pixels one by one, so they keep the PDF's proportions at every zoom.
+- **Everything else** (labels, tab leaders, other scripts, turned, stretched or outlined text) uses the PDF's glyphs from `Shaper::glyph_runs`, kept by text and style (`Letters` in `crates/quire-rune`).
+- **`unhinted(false).subpixel_y(false)`** makes them look like Rune's own text. The baseline snaps to whole screen pixels.
+- **Highlights, underlines and strikethrough** of placed letters are the PDF's bars (`ParaPlace::highlights` and `rules`). Spelling marks are drawn on their own, as Rune draws its waves.
+- **Cursor, selection, clicks, comments and find marks** use `ParaPlace::span`: the printed edges, or the exact ones of text that isn't placed. Positions inside a ligature are divided evenly.
+- **Typing** didn't move any letter before the cursor in left-aligned lines of four fonts. Justified and centred lines spread again, as they always did.
+
+**Screen and PDF aren't always on the same dot.** The screen is on the printer's dots. Word's PDF numbers, which Quire writes too, aren't quite: `TJ` leaves out gaps under 0.003 em and rounds the others, so letters drift to the left along a text operation. In 84,000 letters the largest distance was 1.4 dots (0.2 screen pixels at 100%).
 
 Measured on a page of 50 lines and about 4,500 letters (Arial, Times New Roman, Calibri and Aptos), CPU time per frame:
 
@@ -108,7 +109,7 @@ Measured on the 208-page bench document (695,000 characters): full layout 156 ms
 
 - **Time:** placement takes 4–5 ns a glyph, so about 3.5 ms for everything and a few microseconds for the paragraph being typed. Baselines add one rounding per line. Looking up starting advances (`quire_place::hinted`: a rule and 41,543 exceptions in 34 KB) is extra: cache them per font and em.
 - **Memory:** 10 bytes a glyph, about 7 MB. It could be placed only for pages that are drawn.
-- **Gain:** the PDF and screen stop shaping text a second time.
+- **Gain:** neither the PDF nor the screen shapes placed text a second time.
 
 ## Landing in steps
 
@@ -118,14 +119,13 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 2. **Integer units in line breaking,** converted to points at its edge. List every line that breaks differently.
 3. **Baselines in dots,** in PDF and screen together. Vertical errors are easiest to judge alone.
 4. **Printed advances in the PDF,** through `quire_pdf::placed`. Goal: the four plain pages in `PLAN.md` have no differing pixels.
-5. **Cursor and selection from printed advances,** together with `glyph_run` on screen. Then delete the second shaping.
+5. **Cursor and selection from printed advances,** together with `glyph_run` on screen.
 6. **Page and table units** (step 4 of the decision).
 
-**Done, steps 1 to 4.** The four plain pages have no differing pixel at 150 and 600 dpi at six sizes, from DOCX through `quire-cli pdf`. What differs from the plan above:
+**Done, steps 1 to 5.** The four plain pages have no differing pixel at 150 and 600 dpi at six sizes, from DOCX through `quire-cli pdf`. What differs from the plan above:
 
 - **Heights** are `f32` points that are always whole 1/4096 pt, not `i32`.
-- **Printed positions aren't stored.** `quire_layout::print::Printer` works out a line's letters when its page is drawn, and `ParaPlace::baseline`, `highlight` and `printed_box` its vertical places. Layout costs nothing extra. Step 5 can use both.
-- **The 0.75 pt slack in `build_frags`** stays until step 5, since the screen needs it.
+- **Printed positions aren't part of layout.** `quire_layout::print::Printer` works out a line's letters when they're first needed, and `ParaPlace::baseline`, `highlight` and `printed_box` its vertical places. Layout costs nothing extra. The screen keeps its lines; the PDF doesn't.
 - **Drawn the old way:** other scripts, East Asian and symbol fonts, scaled, turned or outlined text, made-up bold and italic, character shading, raised or lowered underlines, and thick, dotted, dashed and wavy ones.
 
 **Still open:**

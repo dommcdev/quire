@@ -2805,15 +2805,6 @@ impl DrawStyle {
         self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))
     }
 
-    /// `drawn`, for a renderer that needn't know which bytes are whose.
-    pub fn on_screen<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        let mut text = self.drawn(text);
-        if text.contains(FILLER) {
-            text = text.replace(FILLER, "").into();
-        }
-        text
-    }
-
     /// What `text` is drawn as: with the letters its font has, each as many bytes long.
     pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         if self.in_symbol_font() && !text.is_ascii() {

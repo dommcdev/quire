@@ -22,7 +22,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
     - [ ] Data for equations without Cambria Math, for Thai, and for letters Word takes from another font.
     - [ ] Kerning stops where the language changes. Double underlines are up to 0.7 pt from Word's.
   - [x] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in the PDF. Left: letters, cursor and selection on screen (step 5 of [docs/research/placement-plan.md](docs/research/placement-plan.md)).
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in both. Left: page ends and table units (step 6 of [docs/research/placement-plan.md](docs/research/placement-plan.md)).
   - [ ] Pages and tables: same units.
 - [ ] Recheck old rules that may only hide the errors fixed above.
 - [x] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages. Done on 29 December 2026: 24 new documents, 62 pages, exact at 150 and 600 dpi through `quire-cli pdf`.
