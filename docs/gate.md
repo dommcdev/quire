@@ -36,7 +36,7 @@ tools/gate.py confirm BRANCH NAME/ID --by WHO      # someone else, from another 
 tools/gate.py submit -m "Word rule" --rule NAME    # waits, then says MERGED or REJECTED
 ```
 
-A submission may change `crates/`, `app/`, `rules/`, `docs/`, TODO.md, PLAN.md, REFERENCES.md and README.md. A change to a rule needs a new or changed test in `crates/*/tests/`. Up to eight waiting changes are judged on top of each other and tested together.
+A submission may change `crates/`, `app/`, `vendor/`, `rules/`, `docs/`, TODO.md, PLAN.md, REFERENCES.md and README.md. A change to a rule needs a new or changed test in `crates/*/tests/`. Up to eight waiting changes are judged on top of each other and tested together.
 
 ## What it measures
 
@@ -46,6 +46,17 @@ A submission may change `crates/`, `app/`, `rules/`, `docs/`, TODO.md, PLAN.md, 
 - Fixtures and plain-text cases are also laid out with the substitute fonts. Differences are reported and don't block until the coordinator runs `gate.py set fonts block`.
 
 Its state is in `quire-corpus/gate/`: `exact.json`, stored `cases/`, `confirmations.jsonl`, `gate.jsonl` (decisions), `reports.jsonl`, `failing-tests.json` and `fresh.jsonl`. **`fresh.jsonl` and `made/` show the fresh cases, so authors leave them alone.** That, and who confirms, is a matter of trust: all agents run as the same user. The gate only refuses confirmations from the author's own name, worktree or session.
+
+## Switching over
+
+1. Merge this branch into the integration branch (`swarm/main` unless `gate.py set branch` says otherwise).
+2. `gate.py environment`. If it reports a difference that was intended, run it with `--record` and commit.
+3. `gate.py baseline`, then `gate.py watch plain_text`, then `gate.py baseline` again. Read `gate.py status`.
+4. Tell authors to use `gate.py submit`, and make `swarm.py submit` refuse. The two share the test machine under one lock, but they keep separate baselines, so only one may merge.
+
+The lab's `sweep.py` and `word_refs.py` need no change: they use the main checkout's `tools/`.
+
+To go back, use the old gate again; nothing of it was changed except that `swarm.py word` keeps results per Word build.
 
 ## Coordinator
 

@@ -33,7 +33,7 @@ CHANCE = 0.01  # a leftover this unlikely to be only as common as listed is more
 WORSE = 1.05, 5  # total distance from Word: 5% and 5 pt
 SAVED = 80, 40  # documents to save and reopen: changed ones, others
 BATCH = 100  # documents per turn with Word
-ALLOWED = re.compile(r"(crates|app|rules|docs)/|(TODO|PLAN|REFERENCES|README)\.md$")
+ALLOWED = re.compile(r"(crates|app|vendor|rules|docs)/|(TODO|PLAN|REFERENCES|README)\.md$")
 MANIFEST = re.compile(r"(^|/)(Cargo\.(toml|lock)|AGENTS\.md|build\.rs)$")
 
 
