@@ -1976,9 +1976,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
     }
     // (The last try at each.)
-    tabs.reverse();
-    tabs.sort_by_key(|t| t.cluster);
-    tabs.dedup_by_key(|t| t.cluster);
+    if tabs.len() > 1 {
+        tabs.reverse();
+        tabs.sort_by_key(|t| t.cluster);
+        tabs.dedup_by_key(|t| t.cluster);
+    }
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top }
 }
 

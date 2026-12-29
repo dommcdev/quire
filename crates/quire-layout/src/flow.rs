@@ -269,8 +269,11 @@ fn space_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_la
 /// What's left of a paragraph's space before under the space after of the one above, which Word
 /// subtracts in twips and rounds once.
 fn space_left(before: f32, after: f32) -> f32 {
+    if after == 0.0 || before <= after {
+        return if before > after { before } else { 0.0 };
+    }
     let exact = |v: f32| Some((v * 20.0).round() / 20.0).filter(|&t| snap_points(t) == v).unwrap_or(v);
-    snap_points((exact(before) - exact(after)).max(0.0))
+    snap_points(exact(before) - exact(after))
 }
 
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
