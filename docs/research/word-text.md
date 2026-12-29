@@ -2,7 +2,7 @@
 
 Where Word puts each glyph and baseline in its PDF, measured in December 2026. [`tools/word_text.py`](../../tools/word_text.py) implements it. The generators, Word's PDFs and all checks are in `quire-corpus/sweep/phase2-text/`.
 
-**Reference:** Word 16.0.20729 (en-US), Windows 26300, Microsoft Print to PDF at 600 dpi, Windows' own font files. Fonts: Arial, Times New Roman, Calibri and Aptos in all four styles; Verdana, Cambria, Tahoma and Courier New regular. ASCII text, 8–36 pt. Other printers, screens, scripts and Word's own "Save as PDF" weren't measured.
+**Reference:** Word 16.0.20729 (en-US), Windows 26300, PDFs exported by Word itself (`ExportAsFixedFormat`) with Microsoft Print to PDF as the printer, 600 dpi, Windows' own font files. Fonts: Arial, Times New Roman, Calibri and Aptos in all four styles; Verdana, Cambria, Tahoma and Courier New regular. ASCII text, 8–36 pt. Other printers, screens and scripts weren't measured, nor were page breaks.
 
 ## Match on unseen text
 
@@ -13,7 +13,7 @@ Predictions were saved before Word printed the documents: random text, fonts, st
 | Seed 7001, 100 documents | 1,605 of 1,605 | 1,601 of 1,605 (99.8%) | 74,938 of 75,175 (99.7%) | 1,470 of 1,605 (91.6%) |
 | Seed 7002, 180 documents, after two fixes | 2,822 of 2,822 | 2,817 of 2,822 (99.8%) | 130,816 of 130,912 (99.93%) | 2,781 of 2,822 (98.5%) |
 
-A glyph counts only if the number in the PDF is identical. In seed 7002, 37 of the 41 inexact lines are justified, and all 5 wrong baselines are off by one dot in documents with mixed spacing. The fixes between the runs were how margins on half dots round, and where indented centred and right-aligned lines end.
+A glyph counts only if the number in the PDF is identical. In seed 7002, 37 of the 41 inexact lines are justified, and all 5 wrong baselines are off by one dot in documents with mixed spacing. A third blind run by the coordinator (seed 9417, 60 documents) matched 968 of 968 line breaks, 966 of 968 baselines and 46,415 of 46,491 glyphs. The fixes between the first two runs were how margins on half dots round, and where indented centred and right-aligned lines end.
 
 ## Units
 

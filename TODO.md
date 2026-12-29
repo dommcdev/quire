@@ -14,8 +14,8 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - [ ] Pin it: decide on Word and Windows updates, which are still automatic, and export the 17 December references again (4 of 30 sampled had changed).
 - [x] Build and validate the exact comparison tool: `tools/exact.py`.
 - [ ] Replace the merge gate's pass rule. Proposal: [docs/gate-proposal.md](docs/gate-proposal.md). Don't submit layout fixes until then.
-- [ ] Find Word's units and rounding for plain text, starting with 600 dpi font sizes and glyph positions.
-- [ ] Review the layout architecture against those findings, record the decision and implement it.
+- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: the last letters of justified lines, a few exact heights, hinted widths.
+- [ ] Decide on the architecture, record it in PLAN.md and implement it. Review: [docs/research/architecture-audit.md](docs/research/architecture-audit.md).
 - [ ] Recheck existing rules that depend on what changed.
 - [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.
 
