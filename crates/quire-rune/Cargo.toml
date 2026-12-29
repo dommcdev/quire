@@ -8,6 +8,7 @@ description = "Paints laid-out pages as Rune elements (no editing)"
 [dependencies]
 quire-model.workspace = true
 quire-layout.workspace = true
+quire-place.workspace = true
 # Only what pages are drawn with (fonts, icons, turned and stretched parts), so viewers that embed
 # this crate don't pull in the app's extra features.
 rune = { git = "https://github.com/anomalyco/rune", rev = "bbbf8f0dfab3c614bce4313426f2678d84707305", default-features = false, features = ["text-full", "icons", "layer-effects"] }

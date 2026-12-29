@@ -3,17 +3,18 @@
 //!
 //! Callers supply a [`Host`]: decoded pictures and, for the editor, extras such as spelling marks.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use quire_layout::{DrawStyle, GlyphRunOut, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_layout::print::{Bar, PrintedGlyph, dots_to_points};
+use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaLayout, ParaPlace};
 use quire_model::*;
 use rune::text::{ExternalFont, ExternalGlyph, Icon};
-use rune::tok::{Family, TextStyle};
-use rune::{Color, El, Pixels, el, text};
+use rune::tok::TextStyle;
+use rune::{Color, El, GlyphRun, Pixels, el, text};
 
 // ---- colours --------------------------------------------------------------------------------
 
@@ -168,64 +169,74 @@ pub static IMAGE_ICON: Icon = Icon { name: "image", view: 960.0, body: r#"<g tra
 
 // ---- painting -------------------------------------------------------------------------------
 
-/// One run of text drawn with its baseline at `baseline` (page points).
-pub fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
-    frag_marked(s, st, x, 0.0, baseline, k, &[], &[], out);
-}
-
-/// Spelling and grammar marks as Docs draws them: red and blue waves under the words.
-fn proof_marks(misspelled: &[(usize, usize)], grammar: &[(usize, usize)], k: f32) -> Vec<rune::text::TextDecoration> {
-    let wave = |a: usize, b: usize, c: Color| rune::text::TextDecoration::underline(a..b).wavy().color(c).thickness((0.9 * k).max(1.0));
-    let blue = if dark_pages() { Color::srgb(0x8AB4F8) } else { Color::srgb(0x1A73E8) };
-    grammar.iter().map(|&(a, b)| wave(a, b, blue)).chain(misspelled.iter().map(|&(a, b)| wave(a, b, Color::srgb(0xD93025)))).collect()
-}
-
-/// Whether `c` joins the letters next to it, as in Arabic. Rune leaves out letter spacing there.
-fn joins(c: char) -> bool {
-    matches!(c, '\u{600}'..='\u{77F}' | '\u{7C0}'..='\u{7FF}' | '\u{840}'..='\u{8FF}' | '\u{1800}'..='\u{18AF}' | '\u{A840}'..='\u{A87F}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}' | '\u{10D00}'..='\u{10D3F}')
-}
-
-/// Whether `c` is a mark over or under its letter in a script where Rune gives such marks room of their own.
-fn is_mark(c: char) -> bool {
-    matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5BD}' | '\u{5BF}' | '\u{5C1}' | '\u{5C2}' | '\u{5C4}' | '\u{5C5}' | '\u{5C7}' | '\u{610}'..='\u{61A}' | '\u{64B}'..='\u{65F}' | '\u{670}' | '\u{6D6}'..='\u{6DC}' | '\u{6DF}'..='\u{6E4}' | '\u{6E7}' | '\u{6E8}' | '\u{6EA}'..='\u{6ED}'
-        | '\u{711}' | '\u{730}'..='\u{74A}' | '\u{7A6}'..='\u{7B0}' | '\u{7EB}'..='\u{7F3}' | '\u{859}'..='\u{85B}' | '\u{8CA}'..='\u{8E1}' | '\u{8E3}'..='\u{8FF}' | '\u{1AB0}'..='\u{1AFF}'
-        | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
-}
-
-/// Layout's shaper with the open document's fonts, for [`placed_letters`].
+/// Layout's shaper with the open document's fonts, for text that
+/// isn't on whole dots with its line: labels, tab leaders, other scripts, turned text.
 #[derive(Default)]
 struct Letters {
     /// Fonts the shaper is to have next.
     fonts: Option<quire_layout::FontSystem>,
     /// Made when first needed.
     shaper: Option<quire_layout::Shaper>,
-    /// What it shaped, by text and style, as the same page is drawn again and again.
-    shaped: HashMap<String, Vec<(DrawStyle, Rc<[GlyphRunOut]>)>>,
+    /// What it shaped, by text, as the same page is drawn again and again.
+    shaped: HashMap<String, Vec<(DrawStyle, Placing, Rc<[Run]>)>>,
+}
+
+/// How text by itself stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Placing {
+    /// As laid out.
+    Exact,
+    /// On whole dots, if it's printed by the measured rules.
+    Dots,
+    /// The same, this many for each letter.
+    Step(i32),
+}
+
+/// Glyphs of one font, in points from the start of their text's baseline.
+struct Run {
+    font: ExternalFont,
+    face: u32,
+    size: f32,
+    embolden: bool,
+    skew: f32,
+    squeeze: f32,
+    glyphs: Vec<(u16, f32, f32)>,
 }
 
 impl Letters {
-    fn shape(&mut self, s: &str, st: &DrawStyle) -> Rc<[GlyphRunOut]> {
+    fn shape(&mut self, s: &str, st: &DrawStyle, placing: Placing) -> Rc<[Run]> {
         let shaper = self.shaper.get_or_insert_with(Default::default);
         if let Some(fonts) = self.fonts.take() {
             shaper.fonts = fonts;
             self.shaped.clear();
         }
-        if let Some((_, runs)) = self.shaped.get(s).and_then(|v| v.iter().find(|(own, _)| own == st)) {
+        if let Some((.., runs)) = self.shaped.get(s).and_then(|v| v.iter().find(|(own, p, _)| *p == placing && own == st)) {
             return runs.clone();
         }
-        let mut runs: Vec<GlyphRunOut> = Vec::new();
-        for mut r in shaper.glyph_runs(s, st) {
+        let shaped = shaper.glyph_runs(s, st);
+        let step = if let Placing::Step(dots) = placing { Some(dots) } else { None };
+        let dots = if placing == Placing::Exact || !st.prints(s) { None } else { st.alone(s, &shaped, step) };
+        let mut runs: Vec<Run> = Vec::new();
+        for r in shaped {
+            let (data, id) = r.font.data.clone().into_raw_parts();
+            let mut at = 0;
+            let glyphs = r.glyphs.iter().enumerate().map(|(i, &(id, x, y, ..))| {
+                let Some(advances) = &dots else { return (id as u16, x, y) };
+                at += advances[i];
+                (id as u16, dots_to_points(at - advances[i]), y)
+            });
+            let run = Run { font: ExternalFont::from_raw_parts(data, id), face: r.font.index, size: if dots.is_some() { dots_to_points(st.em()) } else { r.size }, embolden: r.embolden, skew: r.skew, squeeze: r.squeeze, glyphs: glyphs.collect() };
             // (Letters of two scripts in one font can be drawn together.)
-            match runs.last_mut().filter(|l| l.font == r.font && (l.size, l.embolden, l.skew) == (r.size, r.embolden, r.skew)) {
-                Some(last) => last.glyphs.append(&mut r.glyphs),
-                None => runs.push(r),
+            match runs.last_mut().filter(|l| (&l.font, l.face, l.size, l.embolden, l.skew, l.squeeze) == (&run.font, run.face, run.size, run.embolden, run.skew, run.squeeze)) {
+                Some(last) => last.glyphs.extend(run.glyphs),
+                None => runs.push(run),
             }
         }
         if self.shaped.len() > 5000 {
             self.shaped.clear();
         }
-        let runs: Rc<[GlyphRunOut]> = runs.into();
-        self.shaped.entry(s.to_owned()).or_default().push((st.clone(), runs.clone()));
+        let runs: Rc<[Run]> = runs.into();
+        self.shaped.entry(s.to_owned()).or_default().push((st.clone(), placing, runs.clone()));
         runs
     }
 }
@@ -234,31 +245,43 @@ thread_local! {
     static LETTERS: RefCell<Letters> = RefCell::default();
 }
 
-/// `s` with layout's own letters where the PDF has them, and its width: for text Rune's shaper
-/// spaces differently ([`joins`], [`is_mark`]). The baseline is `css_ascent` below the top.
-fn placed_letters(s: &str, st: &DrawStyle, k: f32, col: Color) -> (El, f32) {
-    let runs = LETTERS.with_borrow_mut(|l| l.shape(s, st));
-    let w = runs.iter().flat_map(|r| &r.glyphs).fold(0.0, |w: f32, g| w.max(g.1 + g.3)) * k;
-    let h = (st.css_ascent + st.css_descent).max(st.size * 0.5) * k;
-    let mut runs = runs.iter().map(|r| {
-        let glyphs: Vec<_> = r.glyphs.iter().map(|&(id, x, y, ..)| ExternalGlyph { glyph_id: id as u16, pos: [x * k, (st.css_ascent + y) * k] }).collect();
-        let (data, id) = r.font.data.clone().into_raw_parts();
-        let run = rune::GlyphRun::new(ExternalFont::from_raw_parts(data, id), r.size * k, glyphs)
-            .face_index(r.font.index)
-            .skew_x(-r.skew.to_radians().tan())
-            .fake_bold(r.embolden)
-            .color(col)
-            .unhinted(false)
-            .subpixel_y(false);
-        el().size(w, h).glyph_run(run)
-    });
-    let first = runs.next().unwrap_or_else(el);
-    (first.children(runs.map(|r| r.absolute(0.0, 0.0))), w)
+/// Glyphs of one font, and where the first of them is.
+#[derive(Clone)]
+struct Glyphs {
+    run: GlyphRun,
+    x: f32,
+    /// How far right the last one starts.
+    w: f32,
 }
 
-/// `frag` with misspelled and grammar-flagged byte ranges (relative to `s`) underlined.
+impl Glyphs {
+    /// Glyphs in points, drawn as Rune draws text but where they're told to be.
+    #[allow(clippy::too_many_arguments)]
+    fn new(font: ExternalFont, face: u32, size: f32, bold: bool, skew: f32, glyphs: impl Iterator<Item = (u16, f32, f32)>, k: f32, color: Color) -> Self {
+        let mut glyphs = glyphs.peekable();
+        let x = glyphs.peek().map_or(0.0, |g| g.1);
+        let mut w = 0.0f32;
+        let glyphs: Vec<_> = glyphs
+            .map(|(id, gx, y)| {
+                w = w.max(gx - x);
+                ExternalGlyph { glyph_id: id, pos: [(gx - x + size) * k, (y + 1.5 * size) * k] }
+            })
+            .collect();
+        let run = GlyphRun::new(font, size * k, glyphs).face_index(face).skew_x(-skew.to_radians().tan()).fake_bold(bold).color(color).unhinted(false).subpixel_y(false);
+        Glyphs { run, x, w }
+    }
+
+    /// Them with the text's start at `x` and its baseline at `y`. The element is around the letters: Rune
+    /// leaves out what's off the screen by its box.
+    fn el(self, x: f32, y: f32, k: f32) -> El {
+        let size = self.run.size / k;
+        el().absolute((x + self.x - size) * k, (y - 1.5 * size) * k).size((self.w + 3.0 * size) * k, 2.5 * size * k).glyph_run(self.run).inert()
+    }
+}
+
+/// Text by itself, with its baseline at `baseline` (page points).
 #[allow(clippy::too_many_arguments)]
-fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], grammar: &[(usize, usize)], out: &mut Vec<El>) {
+fn letters(s: &str, st: &DrawStyle, placing: Placing, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
     if s.is_empty() || st.hidden {
         return;
     }
@@ -270,107 +293,163 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
             let left = x + step * i as f32;
             // Brackets and dashes run along the text anyway.
             if matches!(c, '（' | '）' | '「'..='』' | '〈'..='》' | '【' | '】' | '〔'..='〗' | '［' | '］' | '｛' | '｝' | 'ー' | '〜' | '～' | '：' | '；') {
-                frag_marked(c.encode_utf8(&mut [0; 4]), &side, left, 0.0, baseline, k, &[], &[], out);
+                letters(c.encode_utf8(&mut [0; 4]), &side, Placing::Exact, left, baseline, k, out);
                 continue;
             }
             // Commas and full stops go to the upper right.
             let (dx, dy) = if matches!(c, '、' | '。' | '，' | '．') { (0.55, -0.55) } else { (0.0, 0.0) };
             let (half, em) = (st.size, st.size);
             let mut letter = Vec::new();
-            frag_marked(c.encode_utf8(&mut [0; 4]), &side, half + (dx - 0.5) * em, 0.0, half + st.middle() + dy * em, k, &[], &[], &mut letter);
+            letters(c.encode_utf8(&mut [0; 4]), &side, Placing::Exact, half + (dx - 0.5) * em, half + st.middle() + dy * em, k, &mut letter);
             let (mx, my) = (left + em / 2.0, baseline - st.middle());
             out.push(el().absolute((mx - half) * k, (my - half) * k).size(2.0 * half * k, 2.0 * half * k).rotate(-std::f32::consts::FRAC_PI_2).children(letter).inert());
         }
         return;
     }
-    let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
-    let mut ts = TextStyle::new(st.size * k, st.font_weight()).family(Family::Named(st.family)).lh(lh * k);
-    if st.italic {
-        ts = ts.italic();
-    }
-    let placed = !s.is_ascii() && s.chars().any(|c| is_mark(c) || st.letter_spacing != 0.0 && joins(c));
-    if st.letter_spacing != 0.0 && !placed {
-        ts = ts.tracking(st.letter_spacing * k);
-    }
+    let runs = LETTERS.with_borrow_mut(|l| l.shape(s, st, placing));
     let base = baseline - st.shift;
-    let y0 = (base - st.css_ascent) * k;
-    // Rune's `scale_xy` scales around the element's center; shift right so the scaled left edge stays at `x`.
-    let sx_shift = if (st.scale_x - 1.0).abs() > 0.005 && frag_w > 0.0 {
-        frag_w * (1.0 - 1.0 / st.scale_x) * 0.5
-    } else {
-        0.0
-    };
-    let placed_w = Cell::new(0.0);
+    // (Of text on whole dots, the start is on one too.)
+    let x = if placing == Placing::Exact || !st.prints(s) { x } else { whole_dots(x) };
     let make = |dx: f32, dy: f32, col: Color| {
-        let mut el = if placed {
-            let (el, w) = placed_letters(s, st, k, col);
-            placed_w.set(w);
-            el
-        } else {
-            text(st.on_screen(s).into_owned()).font(ts).color(col)
-        };
-        el = el.absolute((x + sx_shift + dx) * k, y0 + dy * k);
-        if (st.scale_x - 1.0).abs() > 0.005 {
-            el = el.scale_xy(st.scale_x, 1.0);
-        }
-        el
-    };
-    let marked = |e: El| {
-        if misspelled.is_empty() && grammar.is_empty() {
-            return e;
-        }
-        let marks = proof_marks(misspelled, grammar, k);
-        if !placed {
-            return e.text_decorations(marks);
-        }
-        // Placed letters can't carry marks: invisible text stretched to their width does.
-        let (tight, wide) = (rune::text::measure(s, &[], ts, None).0, placed_w.get());
-        let under = text(s.to_owned()).font(ts).color(Color::TRANSPARENT).text_decorations(marks);
-        e.child(under.absolute((wide - tight) / 2.0, 0.0).scale_xy(wide / tight.max(0.01), 1.0))
+        runs.iter().map(move |r| {
+            let scale = st.scale_x * r.squeeze;
+            if (scale - 1.0).abs() <= 0.005 {
+                return Glyphs::new(r.font.clone(), r.face, r.size, r.embolden, r.skew, r.glyphs.iter().copied(), k, col).el(x + dx, base + dy, k);
+            }
+            // Stretched around the text's start, from places that are `scale` times nearer.
+            let half = (r.glyphs.last().map_or(0.0, |g| g.1) / r.squeeze + 2.0 * r.size) * k;
+            let inner = Glyphs::new(r.font.clone(), r.face, r.size, r.embolden, r.skew, r.glyphs.iter().map(|g| (g.0, g.1 / r.squeeze, g.2)), k, col).el(half / k, 2.0 * r.size, k);
+            el().absolute((x + dx) * k - half, (base + dy - 2.0 * r.size) * k).size(2.0 * half, 3.0 * r.size * k).scale_xy(scale, 1.0).child(inner).inert()
+        })
     };
     // Font effects as the PDF draws them: a shadow copy, emboss / imprint copies, then the
     // letters (hollow ones white inside an outline; a text outline approximated by offset copies).
     let fx = &st.fx;
     if let Some(sh) = fx.shadow {
         let a = (sh.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        out.push(make(sh.dx, sh.dy, Color::srgba_u8((sh.color.0 >> 16) as u8, (sh.color.0 >> 8) as u8, sh.color.0 as u8, a)));
+        out.extend(make(sh.dx, sh.dy, Color::srgba_u8((sh.color.0 >> 16) as u8, (sh.color.0 >> 8) as u8, sh.color.0 as u8, a)));
     }
-    match fx.relief {
-        quire_layout::Relief::None => {}
-        quire_layout::Relief::Emboss => {
-            out.push(make(-1.0, -1.0, Color::BLACK));
-            out.push(make(1.0, 1.0, Color::srgb(0x999999)));
-        }
-        quire_layout::Relief::Imprint => {
-            out.push(make(1.0, 1.0, Color::BLACK));
-            out.push(make(-1.0, -1.0, Color::srgb(0x999999)));
-        }
-        quire_layout::Relief::Both => {
-            out.push(make(1.0, 1.0, Color::srgb(0x999999)));
-            out.push(make(-1.0, -1.0, Color::srgb(0x999999)));
-            out.push(make(-1.0, -1.0, Color::BLACK));
-            out.push(make(1.0, 1.0, Color::BLACK));
-        }
+    let grey = Color::srgb(0x999999);
+    let copies: &[(f32, Color)] = match fx.relief {
+        quire_layout::Relief::None => &[],
+        quire_layout::Relief::Emboss => &[(-1.0, Color::BLACK), (1.0, grey)],
+        quire_layout::Relief::Imprint => &[(1.0, Color::BLACK), (-1.0, grey)],
+        quire_layout::Relief::Both => &[(1.0, grey), (-1.0, grey), (-1.0, Color::BLACK), (1.0, Color::BLACK)],
+    };
+    for &(d, col) in copies {
+        out.extend(make(d, d, col));
     }
+    let around = |o: f32| [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)];
     if fx.hollow {
-        let o = (st.size * 0.01).clamp(0.2, 0.5);
         let col = rgb(st.color);
-        for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
-            out.push(make(dx, dy, col));
+        for (dx, dy) in around((st.size * 0.01).clamp(0.2, 0.5)) {
+            out.extend(make(dx, dy, col));
         }
-        out.push(marked(make(0.0, 0.0, Color::WHITE)));
+        out.extend(make(0.0, 0.0, Color::WHITE));
         return;
     }
     if let Some(stroke) = fx.stroke.as_ref().filter(|s| s.alpha > 0.0) {
-        let o = stroke.width / 2.0;
         let col = rgb(stroke.color.unwrap_or(st.color)).alpha(stroke.alpha.clamp(0.0, 1.0));
-        for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
-            out.push(make(dx, dy, col));
+        for (dx, dy) in around(stroke.width / 2.0) {
+            out.extend(make(dx, dy, col));
         }
     }
-    let col = fx.fill.as_ref().map_or_else(|| rgb(st.color), |f| rgb(f.color).alpha(f.alpha.clamp(0.0, 1.0)));
-    let e = marked(make(0.0, 0.0, col));
-    out.push(e);
+    out.extend(make(0.0, 0.0, fill_color(st)));
+}
+
+/// What letters are filled with.
+fn fill_color(st: &DrawStyle) -> Color {
+    st.fx.fill.as_ref().map_or_else(|| rgb(st.color), |f| rgb(f.color).alpha(f.alpha.clamp(0.0, 1.0)))
+}
+
+/// A bar of whole dots.
+fn bar(b: Bar, c: Color, k: f32) -> El {
+    let [l, r, t, b] = b.edges.map(dots_to_points);
+    rect(l, t, r - l, b - t, c, k)
+}
+
+/// A paragraph's printed letters at a scale, dark or not, kept while its pages are drawn again and again.
+struct Drawn {
+    layout: Weak<ParaLayout>,
+    look: (u32, bool),
+    /// For each line: letters that look the same, and how much higher they stand than its baseline.
+    lines: HashMap<usize, Rc<[(Glyphs, f32)]>>,
+}
+
+thread_local! {
+    static DRAWN: RefCell<HashMap<*const ParaLayout, Drawn>> = RefCell::default();
+}
+
+/// The letters of line `li` as printed.
+fn printed_letters(pl: &Arc<ParaLayout>, li: usize, k: f32) -> Rc<[(Glyphs, f32)]> {
+    let look = (k.to_bits(), dark_pages());
+    DRAWN.with_borrow_mut(|drawn| {
+        if drawn.len() > 2000 {
+            drawn.retain(|_, d| d.layout.strong_count() > 0);
+            if drawn.len() > 1500 {
+                drawn.clear();
+            }
+        }
+        // (While this holds a weak one, no other layout can be at the same address.)
+        let own = drawn.entry(Arc::as_ptr(pl)).or_insert_with(|| Drawn { layout: Arc::downgrade(pl), look, lines: HashMap::new() });
+        if own.look != look {
+            own.look = look;
+            own.lines.clear();
+        }
+        own.lines.entry(li).or_insert_with(|| {
+            let (sh, line) = (&pl.shaped, pl.printed(li));
+            // (The hyphen at the end goes with the letter before it.)
+            let style = |g: &PrintedGlyph| sh.clusters[(g.cluster as usize).min(line.first + line.placed.len() - 1)].style;
+            let alike = line.glyphs.chunk_by(|a, b| (style(a), a.font) == (style(b), b.font));
+            alike.map(|same| {
+                let (st, font) = (&sh.styles[style(&same[0]) as usize], &sh.fonts[same[0].font as usize]);
+                let (data, id) = font.data.data.clone().into_raw_parts();
+                let glyphs = same.iter().map(|g| (g.id, dots_to_points(g.x), 0.0));
+                let glyphs = Glyphs::new(ExternalFont::from_raw_parts(data, id), font.data.index, dots_to_points(st.em()), font.embolden, 0.0, glyphs, k, fill_color(st));
+                (glyphs, whole_dots(st.shift))
+            }).collect()
+        }).clone()
+    })
+}
+
+/// Points rounded to whole dots.
+fn whole_dots(pt: f32) -> f32 {
+    dots_to_points(quire_place::dots(quire_place::from_points(pt)))
+}
+
+/// Spelling and grammar marks as Docs draws them: red and blue waves under the words.
+fn proof_marks(marks: &Marks, pp: &ParaPlace, li: usize, turned: bool, baseline: f32, k: f32, out: &mut Vec<El>) {
+    let (pl, line) = (&pp.layout, &pp.layout.lines[li]);
+    let blue = if dark_pages() { Color::srgb(0x8AB4F8) } else { Color::srgb(0x1A73E8) };
+    let red = Color::srgb(0xD93025);
+    let ranges = marks.grammar.iter().map(|r| (r, blue)).chain(marks.misspelled.iter().map(|r| (r, red)));
+    for (&(a, b), color) in ranges {
+        let away = marks.typing_at.is_none_or(|c| c < a || c > b);
+        if !away || a >= line.bytes.end as usize || b <= line.bytes.start as usize {
+            continue;
+        }
+        let own = line.clusters.clone().map(|c| c as usize).filter(|&c| {
+            let c = &pl.shaped.clusters[c];
+            (c.start as usize) < b && c.end as usize > a && !pl.shaped.styles[c.style as usize].hidden
+        });
+        // Words of two directions can be in two places.
+        let mut spans: Vec<([f32; 2], u16)> = Vec::new();
+        for c in own {
+            let ([x0, x1], style) = (pp.span(li, c, turned), pl.shaped.clusters[c].style);
+            match spans.last_mut() {
+                Some(([a, b], _)) if (x0 - *b).abs() < 0.5 || (x1 - *a).abs() < 0.5 => (*a, *b) = (a.min(x0), b.max(x1)),
+                _ => spans.push(([x0, x1], style)),
+            }
+        }
+        for ([x0, x1], style) in spans {
+            let st = &pl.shaped.styles[style as usize];
+            // As thick, high and long as Rune's own waves.
+            let thick = (0.9 * k).max(1.0) / k;
+            let y = baseline - st.shift - st.underline_pos + 1.5 * thick;
+            let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, x1 - x0, thick, 3.0 * thick).into_iter().map(|p| [p[0] * k, p[1] * k]).collect();
+            out.push(el().absolute(x0 * k, y * k).size((x1 - x0) * k, 1.0).shape(rune::Shape::new().stroke_with(pts, false, thick * k, rune::LineCap::Butt, color)).inert());
+        }
+    }
 }
 
 pub fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
@@ -432,7 +511,8 @@ fn strike(st: &DrawStyle, x: f32, w: f32, baseline: f32, k: f32, out: &mut Vec<E
 }
 
 /// Draws a placed paragraph's lines: highlights, text, decorations, list label and objects.
-fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
+/// `turned`: on a turned page or in a turned box, which has no whole dots of its own.
+fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
     let pl = &pp.layout;
     let sh = &pl.shaped;
     host.para_extras(pp, k, out);
@@ -441,7 +521,8 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         let li = li as usize;
         let line = &pl.lines[li];
         let exact = pp.line_top(li) + line.baseline;
-        let baseline = pp.baseline(li);
+        let baseline = if turned { exact } else { pp.baseline(li) };
+        let alone = if turned { Placing::Exact } else { Placing::Dots };
         if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
@@ -454,17 +535,25 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             if let Some((media, h)) = &label.picture {
                 images.push(image_el(host, media, None, pp.x + lx, baseline - h, label.width, *h, k));
             }
-            frag(&label.text, &label.style, pp.x + lx + label.dx, baseline, k, out);
+            letters(&label.text, &label.style, alone, pp.x + lx + label.dx, baseline, k, out);
             underline(&label.style, &[(*lx, label.width)], pp.x, baseline, k, out);
             if let Some((x, w)) = quire_layout::label_strike(pl) {
                 strike(&label.style, pp.x + x, w, baseline, k, out);
             }
         }
-        for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
-            let mut st = sh.styles[ld.style as usize].clone();
+        let printed = (!turned).then(|| pl.printed(li));
+        // (Unless it was placed with its line.)
+        let hyphen = printed.is_some_and(|p| p.glyphs.last().is_some_and(|g| g.cluster as usize == sh.clusters.len()));
+        for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li && !(hyphen && ld.ends_line())) {
+            let st = &sh.styles[ld.style as usize];
             let (x, text, extra) = ld.on_page(pp.x);
-            st.letter_spacing += extra / st.scale_x;
-            frag(&text, &st, pp.x + x, baseline, k, out);
+            if !turned && extra != 0.0 && st.prints(&text) {
+                let step = ld.w / ld.text.chars().count().max(1) as f32;
+                letters(&text, st, Placing::Step(quire_place::dots(quire_place::from_points(step))), pp.x + x, baseline, k, out);
+                continue;
+            }
+            let st = DrawStyle { letter_spacing: st.letter_spacing + extra / st.scale_x, ..st.clone() };
+            letters(&text, &st, alone, pp.x + x, baseline, k, out);
         }
         for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
             for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
@@ -474,22 +563,26 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(pl, f)) {
             out.extend(halo_el(&halo, pp.x, baseline, k));
         }
+        let marked = printed.map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
+        if let Some(p) = printed {
+            out.extend(pp.highlights(li, p, &marked).into_iter().map(|b| bar(b, fill_rgb(b.color), k)));
+        }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let baseline = baseline - f.rise;
+            let own = pl.clusters_of(f);
+            let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
             if let Some(c) = st.highlight
+                && (!marked || st.shaded)
                 && let Some((x, y, w, h)) = quire_layout::highlight_box(pl, f)
             {
                 out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
             }
-            let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
-            let s = &*f.text(sh);
-            let clip = |list: &[(usize, usize)]| -> Vec<(usize, usize)> {
-                list.iter().filter(|&&(a, b)| a < fb && b > fa && marks.typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
-            };
-            frag_marked(s, st, x, f.w, baseline, k, &clip(&marks.misspelled), &clip(&marks.grammar), out);
-            if st.underline != Underline::None {
+            if !printed.is_some_and(|p| p.is_placed(own)) {
+                letters(&f.text(sh), st, Placing::Exact, x, baseline, k, out);
+            }
+            if st.underline != Underline::None && !(marked && st.bar_lined()) {
                 underline(st, &quire_layout::underline_spans(pl, f, st.underline), pp.x, baseline, k, out);
             }
             for m in quire_layout::emphasis_marks(pl, f) {
@@ -501,8 +594,15 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 };
                 out.push(el().absolute(pp.x * k, baseline * k).size(1.0, 1.0).shape(sh).inert());
             }
-            strike(st, x, f.w, baseline, k, out);
+            if !marked {
+                strike(st, x, f.w, baseline, k, out);
+            }
         }
+        if let Some(p) = printed {
+            out.extend(printed_letters(pl, li, k).iter().map(|(g, up)| g.clone().el(dots_to_points(pp.edge()), baseline - up, k)));
+            out.extend(pp.rules(li, p, &marked).into_iter().map(|b| bar(b, rgb(b.color), k)));
+        }
+        proof_marks(&marks, pp, li, turned, baseline, k, out);
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             let (baseline, exact) = (baseline - o.rise, exact - o.rise);
             match sh.objects.get(o.index as usize) {
@@ -514,7 +614,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
-                    frag(t, st, pp.x + o.x, baseline, k, out);
+                    letters(t, st, alone, pp.x + o.x, baseline, k, out);
                 }
                 Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                     let x0 = pp.x + o.x;
@@ -522,7 +622,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                     for (px, py, piece) in parts.iter() {
                         let (x, y) = (x0 + px, baseline + py);
                         match piece {
-                            quire_layout::math::Piece::Text(t, st) => frag(t, st, x, y, k, out),
+                            quire_layout::math::Piece::Text(t, st) => letters(t, st, Placing::Exact, x, y, k, out),
                             quire_layout::math::Piece::Ink(c) => ink = rgb(*c),
                             quire_layout::math::Piece::Rule(w, h) => out.push(rect(x, y, *w, *h, ink, k)),
                             quire_layout::math::Piece::Fill(pts) => {
@@ -548,10 +648,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             let glyph = |g: &str, x: f32, out: &mut Vec<El>| out.push(text(g.to_owned()).font(ms).color(mark).absolute(x * k, (baseline - st.css_ascent) * k).inert());
             for c in line.clusters.clone() {
                 let cl = &sh.clusters[c as usize];
-                let x = pp.x + pl.xs[c as usize];
+                let [x, end] = pp.span(li, c as usize, turned);
                 match cl.kind {
-                    Kind::Space => glyph("·", x + pl.advs[c as usize] / 2.0 - st.size * 0.12, out),
-                    Kind::Tab => glyph("→", x + (pl.advs[c as usize] - st.size * 0.6).max(0.0) / 2.0, out),
+                    Kind::Space => glyph("·", (x + end) / 2.0 - st.size * 0.12, out),
+                    Kind::Tab => glyph("→", x + (end - x - st.size * 0.6).max(0.0) / 2.0, out),
                     Kind::LineBreak => glyph("↵", x, out),
                     _ => {}
                 }
@@ -564,8 +664,9 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
 }
 
 /// Draws display-list items in their layers (fills and pictures, text, in-front objects);
-/// `faded` dims the text (the story not being edited).
-pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool) {
+/// `turned` ones are on a turned page or in a turned box; `faded` dims the text (the story not being
+/// edited).
+fn draw_items(host: &dyn Host, items: &[Item], turned: bool, k: f32, out: &mut Vec<El>, faded: bool) {
     let mut images = Vec::new();
     let mut text_layer = Vec::new();
     let mut front = Vec::new();
@@ -580,13 +681,13 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     continue;
                 }
                 let mut els = Vec::new();
-                draw_items(host, &items[from..end], k, &mut els, false);
+                draw_items(host, &items[from..end], turned, k, &mut els, false);
                 let inner = el().absolute(-x * k, -y * k).size((x + w) * k, (y + h) * k).children(els).inert();
                 text_layer.push(el().absolute(x * k, y * k).size(w * k, h * k).clip_soft(0.0).children(vec![inner]).inert());
                 from = end;
             }
             Item::Clip(None) => {}
-            Item::Para(pp) => draw_para(host, pp, k, &mut text_layer, &mut images),
+            Item::Para(pp) => draw_para(host, pp, turned, k, &mut text_layer, &mut images),
             // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
             Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
             // (Its stripes are finer than the screen's dots.)
@@ -610,11 +711,11 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     let turning = !t.upright() && t.cx > 0.0 && t.cy > 0.0;
                     let window = t.window([*x, *y, *w, *h]);
                     if !turning && window.is_none() {
-                        draw_items(host, &t.items, k, target, false);
+                        draw_items(host, &t.items, turned, k, target, false);
                         continue;
                     }
                     let mut els = Vec::new();
-                    draw_items(host, &t.items, k, &mut els, false);
+                    draw_items(host, &t.items, turned || turning, k, &mut els, false);
                     // A box centred on the turning point, so its default origin is that point.
                     let turned = |left: f32, top: f32| {
                         let e = el().absolute(left, top).size(2.0 * t.cx * k, 2.0 * t.cy * k).children(els).inert();
@@ -627,7 +728,7 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     });
                 }
             }
-            Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),
+            Item::Label { x, baseline, text, style } => letters(text, style, Placing::Dots, *x, *baseline, k, &mut text_layer),
         }
     }
     out.extend(images);
@@ -899,18 +1000,18 @@ pub fn page_content(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f3
     if let Some(bg) = page_color {
         out.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
     }
-    draw_items(host, &page.hf_items, k, out, !editing_hf);
+    draw_items(host, &page.hf_items, false, k, out, !editing_hf);
     draw_body(host, page, k, out, editing_hf);
 }
 
 fn draw_body(host: &dyn Host, page: &Page, k: f32, out: &mut Vec<El>, fade: bool) {
     if page.vertical {
         let mut body = Vec::new();
-        draw_items(host, &page.items, k, &mut body, fade);
+        draw_items(host, &page.items, true, k, &mut body, fade);
         // Turn around (w/2, w/2) so the origin lands at the top right.
         out.push(el().absolute(0.0, 0.0).size(page.w * k, page.w * k).rotate(std::f32::consts::FRAC_PI_2).children(body).inert());
     } else {
-        draw_items(host, &page.items, k, out, fade);
+        draw_items(host, &page.items, false, k, out, fade);
     }
 }
 
@@ -920,17 +1021,38 @@ pub fn page_el(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32) ->
     if let Some(bg) = page_color {
         kids.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
     }
-    draw_items(host, &page.hf_items, k, &mut kids, false);
+    draw_items(host, &page.hf_items, false, k, &mut kids, false);
     draw_body(host, page, k, &mut kids, false);
     el().size(page.w * k, page.h * k).fill(self::page(page_color.map(|c| c.0))).clip_soft(0.0).children(kids)
 }
 
 #[cfg(test)]
 mod tests {
-    /// Rune's own shaper gives vowel marks room and leaves out spacing in Arabic.
+    /// Letters are drawn where the PDF has them, also in justified lines and with ligatures.
     #[test]
-    fn marks_take_no_room_and_arabic_keeps_its_spacing() {
-        use super::{Color, joins, is_mark, placed_letters};
+    fn letters_are_on_the_printers_dots() {
+        use super::{dots_to_points, printed_letters};
+        let html = "<p style=\"font-family:Calibri;text-align:justify\">The office staff finally fixed the <b>difficult</b> flow of a line that is long enough to be justified over the page.</p>";
+        let doc = quire_formats::open(html.as_bytes(), "x.html").unwrap();
+        let layout = quire_layout::Engine::new().layout(&doc);
+        let quire_layout::Item::Para(p) = &layout.pages[0].items[0] else { panic!() };
+        for k in [0.5, 4.0 / 3.0, 8.0] {
+            for li in 0..p.layout.lines.len() {
+                let drawn = printed_letters(&p.layout, li, k);
+                let xs = drawn.iter().flat_map(|(g, _)| g.run.glyphs.iter().map(|e| g.x + (e.pos[0] - g.run.size) / k));
+                let printed = &p.layout.printed(li).glyphs;
+                assert_eq!(xs.clone().count(), printed.len());
+                for (x, g) in xs.zip(printed) {
+                    assert!((x - dots_to_points(g.x)).abs() < 0.001, "{x} {}", g.x);
+                }
+            }
+        }
+    }
+
+    /// Vowel marks take no room, and letters that join keep their spacing.
+    #[test]
+    fn other_scripts_are_as_wide_as_laid_out() {
+        use super::{LETTERS, Placing};
         for font in ["Arial", "Times New Roman", "Courier New", "Calibri"] {
             let doc = quire_formats::open(format!("<p style=\"font-family:{font}\">x</p>").as_bytes(), "x.html").unwrap();
             let mut engine = quire_layout::Engine::new();
@@ -938,15 +1060,13 @@ mod tests {
             super::register_fonts(&doc, &mut engine.shaper.fonts);
             let quire_layout::Item::Para(p) = &layout.pages[0].items[0] else { panic!() };
             let mut st = p.layout.shaped.styles[0].clone();
-            let width = |s: &str, st: &_| placed_letters(s, st, 1.0, Color::BLACK).1;
+            let last = |s: &str, st: &_| LETTERS.with_borrow_mut(|l| l.shape(s, st, Placing::Exact)).iter().flat_map(|r| &r.glyphs).fold(0.0, |w: f32, g| w.max(g.1));
             for (marked, plain) in [("مُحَمَّد", "محمد"), ("שָׁלוֹם", "שלום")] {
-                assert!(marked.chars().any(is_mark));
-                assert!((width(marked, &st) - width(plain, &st)).abs() < 0.1, "{marked} in {font}");
+                assert!((last(&format!("x{marked}x"), &st) - last(&format!("x{plain}x"), &st)).abs() < 0.1, "{marked} in {font}");
             }
-            let tight = width("مرحبا", &st);
+            let tight = last("مرحبا", &st);
             st.letter_spacing = 3.0;
-            assert!("مرحبا".chars().all(joins));
-            assert!((width("مرحبا", &st) - tight - 15.0).abs() < 0.1, "{font}");
+            assert!((last("مرحبا", &st) - tight - 12.0).abs() < 0.1, "{font}");
         }
     }
 

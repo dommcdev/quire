@@ -4107,6 +4107,7 @@ dependencies = [
  "quire-formats",
  "quire-layout",
  "quire-model",
+ "quire-place",
  "rune",
 ]
 
