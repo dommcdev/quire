@@ -225,6 +225,26 @@ pub struct Cluster {
     pub order: Order,
 }
 
+/// A glyph as shaped, which is what's drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapedGlyph {
+    /// Where its cluster starts in the text.
+    pub start: u32,
+    pub id: u16,
+    /// Index into `Shaped::fonts`.
+    pub font: u8,
+    /// It isn't right where the glyph before it ends.
+    pub moved: bool,
+}
+
+/// A font glyphs are from, and how it's changed for a face it lacks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphFont {
+    pub data: parley::FontData,
+    pub embolden: bool,
+    pub skew: f32,
+}
+
 /// How a cluster's place among its neighbours is found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Order {
@@ -425,6 +445,9 @@ pub struct Shaped {
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
     pub clusters: Vec<Cluster>,
+    /// In the order of the text. A ligature's is at its first cluster; its others have none.
+    pub glyphs: Vec<ShapedGlyph>,
+    pub fonts: Vec<GlyphFont>,
     /// Start of the matching face and advance difference with opposite kerning.
     /// Empty unless adjacent runs disagree on kerning.
     pub(crate) wrap_kerns: Vec<(u32, f32)>,
@@ -501,6 +524,9 @@ pub struct Shaper {
     pub ink: Rgb,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
+    /// The last ASCII letters shaped, each with the number of its run.
+    seen: [Option<(u64, Cluster)>; 128],
+    runs: u64,
     metric_cache:
         rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
 }
@@ -648,6 +674,8 @@ impl Shaper {
             ink: Rgb::BLACK,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
+            seen: [None; 128],
+            runs: 0,
             metric_cache: Default::default(),
         }
     }
@@ -1331,6 +1359,8 @@ impl Shaper {
             }
         }
         let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
+        let mut glyphs: Vec<ShapedGlyph> = Vec::with_capacity(text.len());
+        let mut fonts: Vec<GlyphFont> = Vec::new();
         let mut outlines = rustc_hash::FxHashMap::default();
         if !shape_text.is_empty() {
             let mut b = self
@@ -1361,10 +1391,21 @@ impl Shaper {
             }
             b.build_into(&mut self.layout, &shape_text);
             self.layout.break_all_lines(None);
+            // Plain letters have a glyph each: those are read all at once, which is much faster.
+            let plain = shape_text.is_ascii();
+            let mut starts: Vec<u32> = Vec::with_capacity(if plain { text.len() } else { 0 });
             for line in self.layout.lines() {
                 for run in line.runs() {
                     let wm: LineMetrics = self.fonts.metrics(run.font());
                     let size = run.font_size();
+                    let synthesis = run.synthesis();
+                    let own = GlyphFont { data: run.font().clone(), embolden: synthesis.embolden(), skew: synthesis.skew().unwrap_or(0.0) };
+                    let font = fonts.iter().position(|f| *f == own).unwrap_or_else(|| {
+                        fonts.push(own);
+                        fonts.len() - 1
+                    }) as u8;
+                    self.runs += 1;
+                    let seen = self.runs;
                     // The metrics of the letter before, for those that share them.
                     let mut same: Option<(u16, Option<&str>, LineMetrics)> = None;
                     for cl in run.clusters() {
@@ -1376,7 +1417,18 @@ impl Shaper {
                             }
                             continue;
                         }
+                        if plain {
+                            starts.extend((!cl.is_ligature_continuation()).then_some(r.start as u32));
+                        } else {
+                            glyphs.extend(cl.glyphs().map(|g| ShapedGlyph { start: r.start as u32, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
+                        }
                         let style = cl.style().brush;
+                        // Most letters are like one before in all but their place.
+                        let letter = Some(text.as_bytes()[r.start] as usize).filter(|&b| r.len() == 1 && b < 128);
+                        if let Some(c) = letter.and_then(|b| self.seen[b]).filter(|c| c.0 == seen && c.1.style == style) {
+                            clusters.push(Cluster { start: r.start as u32, end: r.end as u32, ..c.1 });
+                            continue;
+                        }
                         let st = &styles[style as usize];
                         let ch = text[r.start..].chars().next().unwrap_or(' ');
                         let kind = match ch {
@@ -1427,6 +1479,7 @@ impl Shaper {
                         if ch == ' ' && !balanced.is_empty() {
                             average.push((r.start as u32, metrics.avg_width));
                         }
+                        let mut own_width = false;
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(e) = emoji.iter().find(|e| e.contains(&r.start)) {
@@ -1437,6 +1490,7 @@ impl Shaper {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
                         } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em) {
                             // A stand-in font drawn at the requested font's widths.
+                            own_width = true;
                             scaled_advance(st, size, em * size + st.letter_spacing) * st.scale_x
                         } else {
                             scaled_advance(st, size, borrowed_advance(st, cl.advance())) * st.scale_x
@@ -1469,10 +1523,23 @@ impl Shaper {
                             rtl_run: Some(false),
                             order: Order::Level,
                         });
+                        if let Some(b) = letter.filter(|_| own_width && !st.ligatures && !st.fx.soft.any() && balanced.is_empty()) {
+                            self.seen[b] = clusters.last().map(|c| (seen, *c));
+                        }
                     }
                 }
             }
+            if plain {
+                let runs = self.layout.lines().flat_map(|line| line.items().filter_map(|i| if let parley::PositionedLayoutItem::GlyphRun(run) = i { Some(run) } else { None }));
+                let mut starts = starts.iter();
+                for run in runs {
+                    let font = run.run().font();
+                    let font = fonts.iter().position(|f| f.data == *font).unwrap_or(0) as u8;
+                    glyphs.extend(run.glyphs().zip(&mut starts).map(|(g, &start)| ShapedGlyph { start, id: g.id as u16, font, moved: g.x != 0.0 || g.y != 0.0 }));
+                }
+            }
             clusters.sort_by_key(|c| c.start);
+            glyphs.sort_by_key(|g| g.start);
             average.sort_by_key(|a| a.0);
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
@@ -1813,6 +1880,8 @@ impl Shaper {
             join_spacing,
             text,
             clusters,
+            glyphs,
+            fonts,
             styles,
             objects,
             blank_fields,

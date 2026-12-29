@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use quire_model::*;
 
+use quire_place::{LineBox as Parts, Spacing, from_points};
+
 use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
 
 /// Paragraph properties resolved to points.
@@ -240,6 +242,8 @@ pub struct LineBox {
     pub height: f32,
     /// Baseline offset from the line top.
     pub baseline: f32,
+    /// What `height` is made up of, without the paragraph's space before.
+    pub parts: Parts,
     pub ascent: f32,
     pub descent: f32,
     /// x of the line's first content (after indent/label), relative to the column.
@@ -1690,13 +1694,22 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             line_height_leading(&geom, asc, desc, text_nat)
         };
+        let mut parts = match hidden_empty {
+            true => blank_parts(),
+            false => line_parts(&geom, asc, desc, if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat }),
+        };
         let (height, baseline) = if marks == [false; 2] || hidden_empty {
             (height, baseline)
         } else {
             let room = marks.map(|m| if m { (asc + desc) / 4.0 } else { 0.0 });
             (asc, desc) = (asc + room[0], desc + room[1]);
-            marked_line_height(&geom, asc, desc, room[0] + room[1], (height, baseline))
+            let marked = marked_line_height(&geom, asc, desc, room[0] + room[1], (height, baseline));
+            if marked != (height, baseline) {
+                parts = drawn_parts(marked, desc);
+            }
+            marked
         };
+        parts.before = from_points(gap);
         let room_of = |c: &crate::shape::Cluster| {
             let st = &shaped.styles[c.style as usize];
             let far = st.cyrillic_name && !st.hidden && c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(crate::shape::is_far_letter);
@@ -1761,6 +1774,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             top,
             height,
             baseline,
+            parts,
             ascent: asc,
             exact,
             descent: desc,
@@ -1794,6 +1808,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     top,
                     height: h + tgap,
                     baseline: b + tgap,
+                    parts: Parts { before: from_points(tgap), ..if h == 0.0 { blank_parts() } else { empty_parts(&shaped, &geom) } },
                     ascent: shaped.mark_ascent,
                     exact,
                     descent: shaped.mark_descent,
@@ -1813,6 +1828,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     }
     if let Some(l) = lines.last_mut() {
         l.height += late_room;
+        l.parts.extra += from_points(late_room);
         l.late = 0.0;
         top += late_room;
     }
@@ -1844,6 +1860,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             top: 0.0,
             height: h,
             baseline: b,
+            parts: line_parts(&geom, a, d, a + d),
             ascent: a,
             exact: matches!(geom.line, LineSpacing::Exact(_)),
             descent: d,
@@ -1899,6 +1916,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let Some(mid) = own.iter().max_by(|a, b| a.ascent.total_cmp(&b.ascent)).map(middle) else { continue };
             if matches!(geom.line, LineSpacing::Exact(_)) {
                 l.baseline += mid;
+                l.parts.ascent += from_points(mid);
+                l.parts.descent -= from_points(mid);
             }
             for f in frags.iter_mut().filter(|f| f.line as usize == li) {
                 f.rise = mid - shaped.styles[f.style as usize].middle();
@@ -2003,6 +2022,35 @@ fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32,
         }
         LineSpacing::Exact(_) => unreachable!(),
     }
+}
+
+/// The vertical parts of the line [`line_height_leading`] measures.
+fn line_parts(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> Parts {
+    let spacing = match geom.line {
+        LineSpacing::Exact(t) => Spacing::Exact(t.max(20).into()),
+        _ if geom.grid > 0.0 => {
+            let parts = drawn_parts(line_height_leading(geom, asc, desc, lead), desc);
+            return Parts { lead: parts.ascent - from_points(asc), ..parts };
+        }
+        LineSpacing::AtLeast(t) => Spacing::AtLeast(t.into()),
+        // (From `w:line`, a whole number of 240ths.)
+        LineSpacing::Multiple(m) => Spacing::Multiple((f64::from(m.max(0.06)) * 240.0 * 256.0).round() / 256.0),
+    };
+    Parts::new(from_points(asc), from_points(desc), from_points(lead), spacing, 0.0)
+}
+
+/// Those of a line with this height and baseline.
+fn drawn_parts((height, baseline): (f32, f32), desc: f32) -> Parts {
+    let [ascent, descent, height] = [baseline, desc, height].map(from_points);
+    Parts { before: 0.0, ascent, lead: 0.0, descent: descent.min(height - ascent), extra: (height - ascent - descent).max(0.0) }
+}
+
+fn blank_parts() -> Parts {
+    Parts { before: 0.0, ascent: 0.0, lead: 0.0, descent: 0.0, extra: 0.0 }
+}
+
+fn empty_parts(shaped: &Shaped, geom: &ParaGeom) -> Parts {
+    line_parts(geom, shaped.mark_ascent, shaped.mark_descent, shaped.mark_ascent + shaped.mark_descent)
 }
 
 /// The height and baseline of a line whose emphasis marks take `room` of its `asc` and `desc`, and

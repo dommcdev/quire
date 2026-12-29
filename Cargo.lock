@@ -5308,6 +5308,7 @@ dependencies = [
  "parley",
  "quick-xml",
  "quire-model",
+ "quire-place",
  "rustc-hash 2.1.4",
  "skrifa 0.44.0",
  "smallvec",

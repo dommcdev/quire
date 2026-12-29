@@ -37,6 +37,17 @@ pub fn snap(v: f64) -> f64 {
     fine(v) as f64 / FINE
 }
 
+/// An exact position or height in points, as a whole number of 1/4096 pt. `f32` holds those exactly up
+/// to 4096 pt, and their sums.
+pub fn points(v: f64) -> f32 {
+    fine(v) as f32 / 4096.0
+}
+
+/// Points in dots.
+pub fn from_points(pt: f32) -> f64 {
+    f64::from(pt) / DOT
+}
+
 /// An exact position or height in whole dots.
 pub fn dots(v: f64) -> i32 {
     round(fine(v) as f64 / FINE)
