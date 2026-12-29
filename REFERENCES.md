@@ -78,6 +78,8 @@ OUT=$(mktemp -d /tmp/opencode/quire-run.XXXXXX)
 
 ## Submit a compatibility fix
 
+**Paused for layout fixes since 28 December 2026.** The gate's pass rule is being replaced; see [TODO.md](TODO.md). The steps below describe the old workflow.
+
 1. In a clean assigned worktree, `git merge swarm/main`. Claim one cause with `python3 "$LAB/swarm/claim.py" ID "cause"`. Keep agents on distinct questions, normally at most four at once.
 2. Write a **new** focused test file under `crates/quire-layout/tests/` or `crates/quire-formats/tests/` using synthetic content and Word’s numbers. Run `cargo test -p quire-layout --test TEST_NAME` or the equivalent for formats. Keep the editor and PDF consistent.
 3. Run `python3 tools/swarm.py score`, check the relevant sweeps, and use `roundtrip` on authorized fixtures for format changes. Investigate losses. Do not tune to filenames or modify the evaluation sets.
