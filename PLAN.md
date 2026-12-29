@@ -57,11 +57,23 @@ Pause new layout rules and get the parts everything else depends on right. This 
 - **Reference environment:** pin it and show that repeated Word exports agree.
 - **Fonts:** use the real fonts locally, so font differences can't hide layout errors.
 - **Measuring tools:** compare glyph positions, lines, pages, object bounds and pixels exactly, and report the first difference. Check the tools by comparing Word with itself and with deliberate small errors.
-- **Architecture:** compare Word's behavior with Quire's floating-point points, scattered rounding and font override tables. Decide what to keep, change or replace, and record why. Dominic approves the decision before anything is rebuilt. Rebuilding a part is fine when the evidence supports it.
+- **Architecture:** compare Word's behavior with Quire's floating-point points, scattered rounding and font override tables. Decide what to keep, change or replace, and record why. Rebuilding a part is fine when the evidence supports it.
 - **Existing rules:** recheck those that depend on anything changed here. Some may only compensate for errors underneath.
 - **Merge rules:** a measured rule isn't rejected because the old score moves slightly. Explain every regression, since it may expose another error that used to cancel out.
 
 **Done when** the architecture decision is recorded and implemented, and one plain page each in Arial, Times New Roman, Calibri and Aptos has zero differing PDF pixels. Phase 3 doesn't start before then.
+
+**Decided by Dominic, 29 December 2026:**
+
+- **Architecture:** keep Quire and rebuild how it measures and places text, in this order. The [Word measurements](docs/research/word-text.md) allow a smaller change than the [review](docs/research/architecture-audit.md) proposed.
+  1. **Fonts:** layout is the same whether the real font or a substitute is installed. It asks what Word's font is, never which font draws it.
+  2. **Precision:** line measurements as fine as Word's, without rounding to printer dots.
+  3. **Placement:** a separate last step puts whole lines on Word's 600 dpi grid. The PDF and the screen share it, and it never feeds back into line breaks.
+  4. **Pages and tables:** move to the same units, then retest old rules that may have hidden these errors.
+
+  If plain pages still aren't exact after step 3, stop and reconsider the larger replacement.
+- **Merge rule:** adopt the [gate proposal](docs/gate-proposal.md), with one change. A rule may leave small errors on its own cases if each cause is identified and written down.
+- **Reference:** updates stay off on the Windows test machine. Update on purpose, about monthly, and recheck the references before accepting the new version.
 
 ### 3. Measure and implement
 

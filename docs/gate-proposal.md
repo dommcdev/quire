@@ -1,6 +1,6 @@
 # Proposal: what a layout change must pass
 
-Status: proposal, for Dominic to decide. The live gate and its baseline are unchanged.
+Status: approved by Dominic on 29 December 2026, with one change: a rule may leave small errors on its own cases if each cause is identified and written down (point 1). Not built yet.
 
 The old gate adds up a text position score over real documents and rejects a change when losses pass a quarter of the gains. That rewards errors that cancel out. The new gate asks one question: **is the rule right wherever Word was measured?** Real documents show what else is wrong, but don't vote.
 
