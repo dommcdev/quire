@@ -12,7 +12,8 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 6. **Common features first.** Rare ones matter too, but come later.
 7. **Build a solid foundation before adding layout rules.** Take the time to research, observe Word, build good tools and settle the architecture, even if that means going back a few steps.
 8. **Quire comes first, the spec later.** Derive the spec from the finished code and its measurements.
-9. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
+9. **Stay current on Rune.** It moves fast and Quire has no users yet, so update the pinned revision often. Check that layout and PDF output don't change.
+10. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
 
 ## Why we restarted · 28 December 2026
 
