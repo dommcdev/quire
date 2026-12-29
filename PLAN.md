@@ -57,11 +57,11 @@ Pause new layout rules and get the parts everything else depends on right. This 
 - **Reference environment:** pin it and show that repeated Word exports agree.
 - **Fonts:** use the real fonts locally, so font differences can't hide layout errors.
 - **Measuring tools:** compare glyph positions, lines, pages, object bounds and pixels exactly, and report the first difference. Check the tools by comparing Word with itself and with deliberate small errors.
-- **Architecture:** compare Word's behavior with Quire's floating-point points, scattered rounding and font override tables. Decide what to keep, change or replace, and record why. Rebuilding a part is fine when the evidence supports it.
+- **Architecture:** compare Word's behavior with Quire's floating-point points, scattered rounding and font override tables. Decide what to keep, change or replace, and record why. Dominic approves the decision before anything is rebuilt. Rebuilding a part is fine when the evidence supports it.
 - **Existing rules:** recheck those that depend on anything changed here. Some may only compensate for errors underneath.
 - **Merge rules:** a measured rule isn't rejected because the old score moves slightly. Explain every regression, since it may expose another error that used to cancel out.
 
-**Done when** the architecture decision is recorded and implemented, and one plain page each in Arial, Times New Roman and Calibri has zero differing PDF pixels. Phase 3 doesn't start before then.
+**Done when** the architecture decision is recorded and implemented, and one plain page each in Arial, Times New Roman, Calibri and Aptos has zero differing PDF pixels. Phase 3 doesn't start before then.
 
 ### 3. Measure and implement
 

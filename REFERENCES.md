@@ -53,6 +53,7 @@ These paths are relative to the project’s parent directory. They are **outside
 | `../quire-corpus/web-tools/` | `fetch.py`, `word_refs.py`, `measure.py` for fresh batches. The coordinator keeps unseen files separate from fixers. |
 | `../quire-corpus/sweep/unseen-202612/` | Unseen validation set, December 2026. **Never open its files.** Record only totals, using the command in its README. Coordinator only. |
 | `../quire-corpus/sweep/blind-202512/` | Retired validation set. Its 11 failures have been opened. |
+| `~/.local/share/fonts/microsoft/`, `../quire-corpus/fonts/` | Word's fonts. The second folder holds the East Asian ones, kept out of the desktop's defaults; use them with `FONTCONFIG_FILE=../quire-corpus/fonts/fonts.conf`. On the gate's test machine both are in `~/quire-gate/fonts/microsoft/`. Never commit or publish them. |
 | `../quire-corpus/census/` | Feature count behind [docs/features.md](docs/features.md): sources, `scripts/`, per-document counts, results and failure notes. Start with its README. |
 | `/tmp/opencode/ID/` | Temporary files. This is a memory-backed filesystem; archive reproducible inputs before cleanup. |
 

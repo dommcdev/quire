@@ -8,15 +8,14 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 
 ## 2. Go back and lay the foundation
 
-- [x] Install Calibri and Cambria on the main Linux machine (`~/.local/share/fonts/microsoft`).
-- [ ] Install them on the gate's test machine. On both machines, add the other common fonts from [docs/features.md](docs/features.md): Aptos (Word's default for new documents), Arial Narrow, Tahoma, Symbol, Wingdings and the main East Asian fonts.
+- [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
 - [ ] Pin the reference environment and test that Word's exports repeat.
 - [ ] Build and validate the exact comparison tool.
 - [ ] Replace the merge gate's pass rule. Don't submit layout fixes until then.
 - [ ] Find Word's units and rounding for plain text, starting with 600 dpi font sizes and glyph positions.
 - [ ] Review the layout architecture against those findings, record the decision and implement it.
 - [ ] Recheck existing rules that depend on what changed.
-- [ ] Reach zero differing pixels on plain Arial, Times New Roman and Calibri pages.
+- [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.
 
 ## Keep for later
 
