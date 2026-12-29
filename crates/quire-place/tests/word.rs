@@ -4,23 +4,26 @@
 //! in the lab's `export.py`. Point `QUIRE_PLACE_DATA` at the lab's `out/` folder to check
 //! every stored case.
 
-use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place};
+use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place, place_after_tab};
 use std::path::Path;
 
 fn numbers<T: std::str::FromStr>(s: &str) -> Vec<T> {
     s.split([' ', ',']).filter(|v| !v.is_empty()).map(|v| v.parse().unwrap_or_else(|_| panic!("number {v}"))).collect()
 }
 
-fn line(s: &str) -> Line {
-    let v: Vec<&str> = s.split(' ').collect();
-    let align = match v[0] {
+fn align(s: &str) -> Align {
+    match s {
         "left" => Align::Left,
         "center" => Align::Center,
         "right" => Align::Right,
         "both" => Align::Justify,
         other => panic!("alignment {other}"),
-    };
-    Line { align, last: v[1] == "1", mode15: v[2] == "15", width: v[3].parse().unwrap(), end: v[4].parse().unwrap() }
+    }
+}
+
+fn line(s: &str) -> Line {
+    let v: Vec<&str> = s.split(' ').collect();
+    Line { align: align(v[0]), last: v[1] == "1", mode15: v[2] == "15", width: v[3].parse().unwrap(), end: v[4].parse().unwrap() }
 }
 
 /// `rule line ascent descent gap before`, then whatever follows.
@@ -111,6 +114,13 @@ fn check_calls(data: &str) -> usize {
                 let shift = place(&glyphs, &line(f[1]), &mut out);
                 assert_eq!((shift.to_string().as_str(), &out), (f[5], &numbers(f[6])), "{row}");
             }
+            "K" => {
+                let glyphs = numbers::<f64>(f[2]).into_iter().zip(numbers::<i32>(f[3]));
+                let glyphs: Vec<Glyph> = glyphs.map(|(exact, native)| Glyph { exact, native, space: false }).collect();
+                let (kind, stop) = f[1].split_once(' ').unwrap();
+                let start = place_after_tab(&glyphs, stop.parse().unwrap(), align(kind), &mut out);
+                assert_eq!((start.to_string().as_str(), &out), (f[4], &numbers(f[5])), "{row}");
+            }
             "B" => {
                 let (shape, at, want) = (line_box(f[1]).0, numbers::<f64>(f[2]), numbers::<f64>(f[3]));
                 assert_eq!((shape.baseline(at[0], at[1]) as f64, shape.height()), (want[0], want[1]), "{row}");
@@ -144,4 +154,5 @@ fn every_lab_case_matches_the_model() {
     let read = |name| std::fs::read_to_string(Path::new(&dir).join(name)).unwrap();
     println!("against Word: {:?}", check_lines(&read("lines.tsv")));
     println!("calls equal to the model: {}", check_calls(&read("calls.tsv")));
+    println!("tabbed pieces equal to Word: {}", check_calls(&(read("tabs90.tsv") + &read("tabs91.tsv"))));
 }

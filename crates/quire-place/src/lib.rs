@@ -130,6 +130,20 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
     }
 }
 
+/// Text after a tab, up to the next one (rule 9): a piece of its own, whose correction starts afresh.
+/// Writes its advances to `out` and returns its start relative to the text area's printed edge.
+/// `stop` is the tab stop's exact distance from that edge, in dots; `align` is the stop's own.
+pub fn place_after_tab(glyphs: &[Glyph], stop: f64, align: Align, out: &mut Vec<i32>) -> i32 {
+    out.clear();
+    advances(glyphs.len(), out, |i| (glyphs[i].exact, glyphs[i].native));
+    let width: i32 = out.iter().sum();
+    match align {
+        Align::Right => dots(stop) - width,
+        Align::Center => dots(stop) - width.div_euclid(2),
+        Align::Left | Align::Justify => dots(stop),
+    }
+}
+
 /// Pulls starting advances back towards the exact widths, window by window (rule 5).
 fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32)) {
     let mut start = 0;
@@ -193,7 +207,7 @@ pub struct LineBox {
 }
 
 impl LineBox {
-    /// `ascent`, `descent` and `gap`: the largest on the line, exact, in dots (rules 9 to 11).
+    /// `ascent`, `descent` and `gap`: the largest on the line, exact, in dots (rules 10 to 12).
     pub fn new(ascent: f64, descent: f64, gap: f64, spacing: Spacing, before: f64) -> Self {
         let a = ascent + gap;
         let part = |ascent, descent| Self { before, ascent, lead: 0.0, descent, extra: 0.0 };
@@ -221,7 +235,7 @@ impl LineBox {
     }
 
     /// The printed baseline of a line whose exact top is `top`, with paragraph space `after`
-    /// below it (rule 13).
+    /// below it (rule 14).
     pub fn baseline(&self, top: f64, after: f64) -> i32 {
         let (t, before) = (dots(top), dots(self.before));
         let mut descent = dots(self.descent);
@@ -271,6 +285,14 @@ mod tests {
     fn a_justified_line_ends_on_the_margin() {
         let (_, dx) = run("aa aa aa  ", 21.3, 21, Line { align: Align::Justify, ..LEFT });
         assert_eq!(dx[..8].iter().sum::<i32>(), 200);
+    }
+
+    #[test]
+    fn text_after_a_tab_starts_from_the_stop() {
+        let glyphs = [Glyph { exact: 10.4, native: 10, space: false }; 5];
+        let mut out = vec![];
+        let starts = [Align::Left, Align::Center, Align::Right].map(|a| place_after_tab(&glyphs, 300.0, a, &mut out));
+        assert_eq!((starts, out.iter().sum::<i32>()), ([300, 274, 248], 52));
     }
 
     #[test]

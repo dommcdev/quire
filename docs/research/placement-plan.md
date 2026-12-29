@@ -63,7 +63,8 @@ Each run is either *placed* or *plain*. Plain runs keep exact advances; each gly
 | Text | Default |
 | --- | --- |
 | Latin, Greek, Cyrillic, horizontal | Placed |
-| Tabs and inline objects | Plain edge at their exact end. Text on each side is placed as its own piece |
+| Tabs in left-aligned lines | Placed, by the measured rule: each piece on its own |
+| Other tabs, inline objects | Text on each side is placed as its own piece, starting at its exact edge rounded to a dot |
 | Letter-spaced or scaled | Plain, with today's PDF correction |
 | Arabic, Hebrew, East Asian, Indic | Plain, whole clusters |
 | Vertical text, equations, ruby | As today |

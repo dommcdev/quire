@@ -17,7 +17,7 @@ Predictions were saved before Word printed the documents: random text, fonts, st
 
 A glyph counts only if the number in the PDF is identical, and an exact line has every horizontal number right. The later seeds are harder on purpose: half their lines are justified, exact heights are any number of twips, and in seed 8102 every paragraph is kerned and 42% are Tahoma. In seed 8001, 1,358 of 1,390 lines from justified documents are exact (97.7%, from about 93%). In seed 8102 all 280 Tahoma lines that aren't justified are exact, and 665 of 684 that are. A blind run by the coordinator with the first model (seed 9417, 60 documents) matched 968 of 968 line breaks, 966 of 968 baselines and 46,415 of 46,491 glyphs.
 
-**Rust against the model:** equal in every number for all 12,014 lines (583,229 glyphs) of the blind runs and 28,489 recorded calls from the other checks. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
+**Rust against the model:** equal in every number for all 12,014 lines (583,229 glyphs) of the blind runs and 28,489 recorded calls from the other checks. Its 5,615 tabbed pieces equal Word's. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
 
 ## Units
 
@@ -44,11 +44,13 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 7. **Justification** · *likely*. Free width is shared equally among the spaces. In mode 15, spaces that kerning made unequal first grow in proportion to their widths, up to half. Each share is added to the space's exact width, and `round(share × (1 + 1/12800))` to its starting advance. The correction runs over the whole line, trailing spaces included. Then the last visible glyph is moved to end exactly on the margin: if it's off by 2 dots or more, the glyph before it takes one and it takes the rest.
 8. **Kerning** · *confirmed for OpenType `kern`*. All eight fonts match HarfBuzz's `kern`, `liga`, `clig` and `calt`. With ligatures on, a font that has only an old `kern` table (Tahoma) isn't kerned. With ligatures off it is, the whole amount on the first letter: its starting advance is the unkerned one of rule 4 plus `round(kern at the nominal size)`.
 
+9. **Tabs** · *confirmed for left-aligned lines that don't wrap*. A tab ends a piece of text, and the correction starts afresh after it. The next piece starts at `dots(margin) + dots(tab stop)`, minus its printed width at a right tab, or half of that rounded down at a centred one. The same holds for default stops. All 2,863 tabbed pieces of the first set start where predicted, and all 2,752 of a second, unseen set (6 fonts, 8–16 pt); every number inside them matches too. Decimal and bar tabs, pieces too wide for their stop and tabs in justified lines weren't measured.
+
 ## Vertical
 
-9. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
-10. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
-11. **Line spacing** · *confirmed*, except some exact heights (see Unexplained). Heights stay exact and add up unrounded down the page.
+10. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
+11. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
+12. **Line spacing** · *confirmed*, except some exact heights (see Unexplained). Heights stay exact and add up unrounded down the page.
 
     | Setting | Ascent (with gap) and descent |
     | --- | --- |
@@ -58,8 +60,8 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
     | At least | The extra goes above; it rounds separately from the font's own ascent |
     | Exact | The height is rounded to 1/786432 inch. A fifth of it, rounded down, is below the baseline |
 
-12. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
-13. **Baseline** · *confirmed*. With `t = dots(top)`, `a = dots(before) + dots(added space) + dots(ascent + gap)`, `d = dots(descent)`, `H` the exact height and `below` the extra plus space after:
+13. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
+14. **Baseline** · *confirmed*. With `t = dots(top)`, `a = dots(before) + dots(added space) + dots(ascent + gap)`, `d = dots(descent)`, `H` the exact height and `below` the extra plus space after:
     - Something below: `t + max(a, dots(H + below) − d − dots(below))`, where `H` leaves out the extra.
     - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If `a + d > dots(H)`, there's no space before and the descent has the smaller fraction or an equal one, `d` is one less.
 
