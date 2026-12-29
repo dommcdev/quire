@@ -50,6 +50,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use quire_model::*;
+use quire_place::from_points;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::{Hash, Hasher};
 
@@ -70,6 +71,10 @@ pub struct ParaPlace {
     pub x: f32,
     /// Page y of the paragraph's line origin (line `i` top = `oy + lines[i].top`).
     pub oy: f32,
+    /// Its space before, less the space after of the paragraph above, also when a page's top drops it:
+    /// it takes part in the rounding of the first line's baseline. And its space after.
+    pub before: f32,
+    pub after: f32,
 }
 
 impl ParaPlace {
@@ -92,6 +97,16 @@ impl ParaPlace {
 
     pub fn line_top(&self, i: usize) -> f32 {
         self.oy + self.layout.lines[i].top
+    }
+
+    /// Where line `i`'s baseline is printed: on a whole dot of a 600 dpi printer.
+    pub fn baseline(&self, i: usize) -> f32 {
+        let pl = &self.layout;
+        let before = if i == pl.lead { self.before } else { 0.0 };
+        let after = if i + 1 == pl.lines.len() { self.after } else { 0.0 };
+        let mut parts = pl.lines[i].parts;
+        parts.before += from_points(before);
+        (f64::from(parts.baseline(from_points(self.line_top(i) - before), from_points(after))) * quire_place::DOT) as f32
     }
 
     pub fn top(&self) -> f32 {

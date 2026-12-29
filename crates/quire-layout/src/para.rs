@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use quire_place::{LineBox as Parts, Spacing, from_points};
+use quire_place::{LineBox as Parts, Spacing, from_points, points, snap_points};
 
 use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
 
@@ -138,8 +138,8 @@ impl ParaGeom {
             left: pt(p.indent_left.unwrap_or(0)),
             right: pt(p.indent_right.unwrap_or(0)),
             first: pt(p.indent_first.unwrap_or(0)),
-            before: if auto(p.before_auto) { auto_sp } else { pt(p.space_before.unwrap_or(0)) },
-            after: if auto(p.after_auto) { auto_sp } else { pt(p.space_after.unwrap_or(0)) },
+            before: if auto(p.before_auto) { auto_sp } else { snap_points(pt(p.space_before.unwrap_or(0))) },
+            after: if auto(p.after_auto) { auto_sp } else { snap_points(pt(p.space_after.unwrap_or(0))) },
             before_auto: auto(p.before_auto),
             after_auto: auto(p.after_auto),
             line: p.line.unwrap_or(LineSpacing::Multiple(1.0)),
@@ -272,7 +272,7 @@ impl LineBox {
     /// below-line proportional (`Multiple(m > 1)`) leading, which Word does not require to fit
     /// inside the bottom margin.
     pub fn fit_height(&self) -> f32 {
-        if self.exact { self.height } else { (self.baseline + self.descent).min(self.height) }
+        points(self.parts.fit())
     }
 }
 
@@ -1722,17 +1722,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // still takes its line.
         let hidden = |style: u16| shaped.styles[style as usize].hidden;
         let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
-        let (height, baseline) = if hidden_empty {
-            (0.0, 0.0)
-        } else if (tall_label || tall_math) && obj_h <= text_asc {
-            line_height_leading(&geom, asc, desc, ordinary_h)
+        let mut parts = if hidden_empty {
+            blank_parts()
         } else {
-            line_height_leading(&geom, asc, desc, text_nat)
+            line_parts(&geom, asc, desc, if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat })
         };
-        let mut parts = match hidden_empty {
-            true => blank_parts(),
-            false => line_parts(&geom, asc, desc, if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat }),
-        };
+        let (height, baseline) = drawn(&parts);
         let (height, baseline) = if marks == [false; 2] || hidden_empty {
             (height, baseline)
         } else {
@@ -1744,6 +1739,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
             marked
         };
+        let gap = snap_points(gap);
         parts.before = from_points(gap);
         let room_of = |c: &crate::shape::Cluster| {
             let st = &shaped.styles[c.style as usize];
@@ -1836,6 +1832,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 } else {
                     (below - top).max(0.0)
                 };
+                let tgap = snap_points(tgap);
                 let x = if geom.bidi { width - geom.left } else { geom.left };
                 lines.push(LineBox {
                     clusters: n as u32..n as u32,
@@ -1862,6 +1859,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
     }
     if let Some(l) = lines.last_mut() {
+        let late_room = snap_points(late_room);
         l.height += late_room;
         l.parts.extra += from_points(late_room);
         l.late = 0.0;
@@ -2015,57 +2013,39 @@ fn line_height(geom: &ParaGeom, asc: f32, desc: f32) -> (f32, f32) {
 /// The same for a line of which proportional spacing scales only `lead`, the height of its text:
 /// what an object, a label or built-up math adds stays as it is.
 fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32, f32) {
-    let natural = asc + desc;
-    // Exact spacing puts the baseline 80% of the way down, whatever is on the line.
-    if let LineSpacing::Exact(t) = geom.line {
-        // Word rounds each exact line to 1/4096 pt before accumulating it.
-        // E.g. 512 lines of 22 twips consume one extra twip in Word's PDF.
-        let h = (f64::from(t.max(20)) * 4096.0 / 20.0).round() as f32 / 4096.0;
-        return (h, 0.8 * h);
-    }
-    if geom.grid > 0.0 {
-        // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
-        // it needs, with its content centred vertically; proportional spacing then scales the
-        // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
-        // space off).
-        let p = geom.grid;
-        let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
-        match geom.line {
-            LineSpacing::AtLeast(t) => {
-                if t == 0 {
-                    h = natural;
-                }
-                h = h.max(units::twips_to_pt(t));
-            }
-            // Proportional spacing scales one pitch; a line taller than that keeps its whole
-            // pitches.
-            LineSpacing::Multiple(m) => h = h.max(p * m),
-            LineSpacing::Exact(_) => {}
-        }
-        return (h, asc + (h - natural) / 2.0);
-    }
-    match geom.line {
-        // Above 1 the extra goes below the line; under it the text loses as much of its ascent as
-        // of its descent.
-        LineSpacing::Multiple(m) => {
-            let m = m.max(0.06);
-            let h = natural + lead * (m - 1.0);
-            (h, if m < 1.0 { h - desc * m } else { asc })
-        }
-        LineSpacing::AtLeast(t) => {
-            let h = units::twips_to_pt(t).max(natural);
-            (h, asc + (h - natural))
-        }
-        LineSpacing::Exact(_) => unreachable!(),
-    }
+    drawn(&line_parts(geom, asc, desc, lead))
 }
 
-/// The vertical parts of the line [`line_height_leading`] measures.
+/// The height and baseline of a line of these parts.
+fn drawn(parts: &Parts) -> (f32, f32) {
+    (points(parts.height()), points(parts.before + parts.ascent))
+}
+
+/// The vertical parts of a line of text. (The baseline of one below single spacing loses as much of
+/// the ascent as of the descent; of an exact one it's 80% of the way down.)
 fn line_parts(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> Parts {
     let spacing = match geom.line {
         LineSpacing::Exact(t) => Spacing::Exact(t.max(20).into()),
         _ if geom.grid > 0.0 => {
-            let parts = drawn_parts(line_height_leading(geom, asc, desc, lead), desc);
+            // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
+            // it needs, with its content centred vertically; proportional spacing then scales the
+            // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
+            // space off).
+            let (p, natural) = (geom.grid, asc + desc);
+            let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
+            match geom.line {
+                LineSpacing::AtLeast(t) => {
+                    if t == 0 {
+                        h = natural;
+                    }
+                    h = h.max(units::twips_to_pt(t));
+                }
+                // Proportional spacing scales one pitch; a line taller than that keeps its whole
+                // pitches.
+                LineSpacing::Multiple(m) => h = h.max(p * m),
+                LineSpacing::Exact(_) => {}
+            }
+            let parts = drawn_parts((h, asc + (h - natural) / 2.0), desc);
             return Parts { lead: parts.ascent - from_points(asc), ..parts };
         }
         LineSpacing::AtLeast(t) => Spacing::AtLeast(t.into()),

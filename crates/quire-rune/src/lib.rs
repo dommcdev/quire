@@ -345,8 +345,8 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
     for li in pp.lines.clone() {
         let li = li as usize;
         let line = &pl.lines[li];
-        let top = pp.line_top(li);
-        let baseline = top + line.baseline;
+        let exact = pp.line_top(li) + line.baseline;
+        let baseline = pp.baseline(li);
         if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
@@ -409,10 +409,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             strike(st, x, f.w, baseline, k, out);
         }
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-            let baseline = baseline - o.rise;
+            let (baseline, exact) = (baseline - o.rise, exact - o.rise);
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
-                    let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                    let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, exact - h, *w, *h);
                     picture_shadow_els(host, media, *crop, adjust, ix, iy, iw, ih, k, images);
                     images.push(turned_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
                     images.extend(picture_outline_el(adjust, ix, iy, iw, ih, k));

@@ -53,6 +53,8 @@ struct Ctx<'a> {
     engine: &'a mut Engine,
     fonts: HashMap<(u64, u32), Font>,
     images: HashMap<Arc<str>, Option<Image>>,
+    /// Drawing text that's turned or stretched, or on a turned page.
+    turned: bool,
 }
 
 /// A text gradient across a box (left, top, right and bottom), moved by `transform`.
@@ -522,7 +524,9 @@ impl Ctx<'_> {
         for li in pp.lines.clone() {
             let li = li as usize;
             let line = &pl.lines[li];
-            let baseline = pp.line_top(li) + line.baseline;
+            // (Turned text has no whole dots of its own to stand on.)
+            let exact = pp.line_top(li) + line.baseline;
+            let baseline = if self.turned { exact } else { pp.baseline(li) };
             if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
@@ -621,11 +625,11 @@ impl Ctx<'_> {
                 self.text(s, "-", &st, pp.x + ld.x, baseline);
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-                let baseline = baseline - o.rise;
+                let (baseline, exact) = (baseline - o.rise, exact - o.rise);
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                         let (media, adjust) = (media.clone(), *adjust);
-                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, exact - h, *w, *h);
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
@@ -1058,7 +1062,9 @@ impl Ctx<'_> {
             for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {
                 s.push_transform(&tr);
             }
+            let turned = std::mem::replace(&mut self.turned, true);
             self.items(s, &t.items);
+            self.turned = turned;
             for _ in 0..4 + clip.is_some() as usize {
                 s.pop();
             }
@@ -1074,7 +1080,7 @@ pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<
 /// Renders selected 0-based `pages` (`None` = all pages) of `layout` as a PDF.
 pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: Option<&[usize]>) -> Result<Vec<u8>, String> {
     let mut pdf = Document::new();
-    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new() };
+    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), turned: false };
     let indices: Vec<usize> = match pages {
         Some(list) => list.iter().copied().filter(|&i| i < layout.pages.len()).collect(),
         None => (0..layout.pages.len()).collect(),
@@ -1125,7 +1131,9 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             s.push_transform(&Transform::from_translate(page.w, 0.0));
             s.push_transform(&Transform::from_rotate(90.0));
         }
+        ctx.turned = page.vertical;
         ctx.items(&mut s, &page.items);
+        ctx.turned = false;
         if page.vertical {
             s.pop();
             s.pop();

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use quire_place::snap_points;
 use quire_model::symbols;
 use quire_model::*;
 
@@ -12,6 +13,8 @@ use crate::table::{Fit, InnerRow, RowOut, compound, relief, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
+/// Whether text fits on a page has no tolerance: heights are whole numbers of 1/4096 pt.
+const SNUG: f32 = 0.5 / 4096.0;
 
 /// What the previous paragraph left for spacing decisions.
 #[derive(Clone, Default)]
@@ -235,7 +238,12 @@ fn legacy(doc: &Document) -> bool {
 /// Before Word 2013 (`compatMode < 15`), a paragraph's last line checks float overlap using its
 /// effective space after (unless suppressed by contextual spacing or HTML auto-spacing rules).
 fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_last: bool, style_after: Option<&Arc<str>>) -> f32 {
-    if !legacy(doc) || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto && pl.label.is_none()) {
+    if legacy(doc) { space_after(doc, pl, next, in_cell_last, style_after) } else { 0.0 }
+}
+
+/// A paragraph's space after, unless contextual or HTML auto spacing drops it.
+fn space_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_last: bool, style_after: Option<&Arc<str>>) -> f32 {
+    if pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto && pl.label.is_none()) {
         return 0.0;
     }
     if pl.geom.contextual {
@@ -2686,7 +2694,7 @@ fn layout_unpaged_pass(
                 if cell_end || vanishes(p) && i + 1 < blocks.len() {
                     let pl = eng.para_layout(doc, p, width, None, page_info);
                     let lines = 0..pl.lines.len() as u32;
-                    items.push(Item::Para(ParaPlace { story, path, layout: pl, lines, x: 0.0, oy: y }));
+                    items.push(Item::Para(ParaPlace { story, path, layout: pl, lines, x: 0.0, oy: y, before: 0.0, after: 0.0 }));
                     continue;
                 }
                 // The end of a cell always shows, even when its last paragraph's mark is hidden (Word).
@@ -2816,7 +2824,8 @@ fn layout_unpaged_pass(
                 }
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
-                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
+                let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
+                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top, before: wrap_before, after }));
                 eng.joined = None;
                 y = bottom + join.bottom_pad;
                 if cut_short || y >= hf_limit - EPS {
@@ -3971,13 +3980,13 @@ impl<'a> Paginator<'a> {
                     }
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
-                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
+                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy, before: 0.0, after: 0.0 }));
                 }
                 Block::Para(para) if vanishes(para) && i + 1 < range.end => {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
-                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
+                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy, before: 0.0, after: 0.0 }));
                 }
                 Block::Para(para) => {
                     if let Some((joined, last)) = run_in(doc, &doc.body[..range.end], i, self.styles_have_frames) {
@@ -4480,7 +4489,8 @@ impl<'a> Paginator<'a> {
         let (w, h) = (pt(s.page_w), pt(s.page_h));
         let (ml, mr, mt, mb) = s.effective_margins(even, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
         let text_w = pt(s.page_w - ml - mr);
-        let (mut top, mut bottom) = (pt(mt), h - pt(mb));
+        let mut top = snap_points(pt(mt));
+        let mut bottom = top + snap_points(pt(s.page_h - mt - mb));
         let mut page = Page {
             w,
             h,
@@ -5515,7 +5525,7 @@ impl<'a> Paginator<'a> {
                 let mut ids = ids.clone();
                 ids.extend((0..k).flat_map(|i| Self::line_footnotes(&current, text, i)));
                 let last = &current.lines[k - 1];
-                let tolerance = if last.exact { 0.5 / 4096.0 } else { EPS };
+                let tolerance = SNUG;
                 y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(last) > self.bottom - self.notes_need(eng, &ids) + tolerance
             };
             // What follows a page break is on the next page anyway.
@@ -5675,6 +5685,9 @@ impl<'a> Paginator<'a> {
             }
         }
         let n0 = pl.lines.len();
+        self.y = snap_points(self.y);
+        // What's left of its space before under the paragraph above, if it doesn't start a page.
+        let kept_before = (!self.at_top).then(|| gap_before(self.prev.as_ref(), &pl) - gap_with(self.prev.as_ref(), &pl, 0.0));
         // Breaks opening the paragraph stand on bare lines: its space before, borders, label and
         // first-line indent go with the text after them (measured in Word).
         let lead = if self.pageless_w.is_none() { pl.lead } else { 0 };
@@ -5760,7 +5773,7 @@ impl<'a> Paginator<'a> {
                 !self.long_chain && self.keep_with_next(eng, para, &pl, &path, next, self.y + before, counter) == Kept::Moves
             } else {
                 let ids: Vec<u32> = if g.keep_lines { (0..n0).flat_map(|i| Self::line_footnotes(&pl, para, i)).collect() } else { Vec::new() };
-                self.y + need > self.bottom - self.notes_need(eng, &ids) + EPS && need <= page_h + EPS
+                self.y + need > self.bottom - self.notes_need(eng, &ids) + SNUG && need <= page_h + EPS
             };
             if over && !stays {
                 self.advance(eng, false);
@@ -5781,6 +5794,7 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
+        let own_before = if lead > 0 { 0.0 } else { kept_before.unwrap_or_else(|| (g.before - self.carry.as_ref().map_or(0.0, |c| c.after)).max(0.0)) };
         let above_gap = self.y;
         self.y += before;
         // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
@@ -6031,9 +6045,8 @@ impl<'a> Paginator<'a> {
                 let room = self.bottom - self.footnote_h - notes_h - extra;
                 // (The space before a line that is only a break needs no room: measured in Word.)
                 let line_top = if end == 0 && only_break(&pl, 0) { yy - before } else { yy };
-                // An exact fit stays, but even a 0.002 pt overrun can move the line to the
-                // next page (measured with a Calibri footer). Allow only float rounding here.
-                let tolerance = if pl.lines[end].exact { 0.5 / 4096.0 } else { 0.001 };
+                // One 1/4096 pt too many moves the line to the next page (measured in Word).
+                let tolerance = SNUG;
                 let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + tolerance && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
@@ -6196,7 +6209,9 @@ impl<'a> Paginator<'a> {
                 for it in std::mem::take(&mut floats) {
                     self.push(it);
                 }
-                self.push(Item::Para(ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy }));
+                let after = space_after(doc, &pl, next, false, None);
+                let place = ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy, before: own_before, after };
+                self.push(Item::Para(place.clone()));
                 if let Some(ln) = self.sect.line_numbers
                     && !pl.geom.suppress_line_numbers
                 {
@@ -6236,7 +6251,7 @@ impl<'a> Paginator<'a> {
                                 _ => cleared(),
                             };
                             let lx = (self.col_x + edge - dist - w).max(0.0);
-                            let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
+                            let baseline = place.baseline(li);
                             self.push(Item::Label { x: lx, baseline, text, style });
                         }
                     }

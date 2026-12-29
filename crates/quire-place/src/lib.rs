@@ -43,6 +43,11 @@ pub fn points(v: f64) -> f32 {
     fine(v) as f32 / 4096.0
 }
 
+/// Points rounded to 1/4096 pt.
+pub fn snap_points(pt: f32) -> f32 {
+    points(from_points(pt))
+}
+
 /// Points in dots.
 pub fn from_points(pt: f32) -> f64 {
     f64::from(pt) / DOT
