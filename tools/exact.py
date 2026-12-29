@@ -696,6 +696,8 @@ def compare_glyphs(A, B, causes, stats, marks):
             flow = flow if p.page != q.page else None
         if not near:
             rx = 0.0
+        # How far off the document is in all, in points; anything 2 pt off, lost or added counts as 2.
+        stats["off"] += 2 if p.page != q.page else min(2, max(abs(dx), abs(dy))) if moved else 0
         if p.page != q.page:
             hist[-1] += 1
             if not flow:
@@ -772,6 +774,7 @@ def compare_glyphs(A, B, causes, stats, marks):
             causes.add("extra glyph", "", g.page, seq, g.text, None, f"({g.x:.2f}, {g.y:.2f})")
     marks += [(None, g, ["extra"]) for g in only_b]
     stats["inexact"] += len(only_a) + len(only_b)
+    stats["off"] += 2 * (len(only_a) + len(only_b))
     return pairs
 
 
@@ -1198,6 +1201,7 @@ def compare_objects(n, pa, pb, pairs, causes, stats, marks, soft):
         )
         bad(None, q["box"], "extra")
     stats["objects_inexact"] += len(wrong)
+    stats["off"] += sum(min(2, far(a, b)) if a and b else 2 for a, b in wrong)
     stats["objects"] += sum(a is None for a, _ in wrong)  # so that the share can't pass 100%
 
 
@@ -1347,6 +1351,7 @@ def compare(word, quire, dpis=(150,), png=None):
                 "distance",
             )
         },
+        off=round(stats["off"], 2),
         layout=not shown,
         first=shown[0] if shown else None,
         causes=shown,
@@ -1572,10 +1577,11 @@ def paired(old, new, names=True):
             r["layout"],
             r["pages"][0] == r["pages"][1],
             -(r["inexact"] + r["objects_inexact"]),
+            -r["off"],
             -px(r),
         )
         if s(x) != s(y):
-            l = f"{k if names else 'a document'}: wrong {x['inexact'] + x['objects_inexact']} > {y['inexact'] + y['objects_inexact']}, pixels {px(x)} > {px(y)}"
+            l = f"{k if names else 'a document'}: wrong {x['inexact'] + x['objects_inexact']} > {y['inexact'] + y['objects_inexact']}, off {x['off']:.0f} > {y['off']:.0f} pt, pixels {px(x)} > {px(y)}"
             for t, f in (
                 ("exact", lambda r: r["exact"]),
                 ("layout exact", lambda r: r["layout"]),
