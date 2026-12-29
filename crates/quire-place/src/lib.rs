@@ -64,6 +64,15 @@ pub fn old_kern(kern: f64, size_pt: f64) -> i32 {
     round(kern * size_pt / 2048.0 / DOT)
 }
 
+/// What letter spacing (`w:spacing`, in twips) adds to a character's exact width and to its starting
+/// advance (rule 22). The first is a whole number of 1/4096 pt; the second rounds the twips
+/// themselves, halves away from zero. Spaced text has no ligatures: one glyph per character.
+pub fn letter_spacing(twips: f64) -> (f64, i32) {
+    let step = round(twips.abs() / TWIPS + 1e-9);
+    let step = if twips < 0.0 { -step } else { step };
+    (snap(twips / TWIPS), step)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
     /// Layout width in dots: the shaped advance at the nominal size.
@@ -413,6 +422,13 @@ mod tests {
         assert_eq!(shaped_advance(1139.0, 92), 51);
         // Tahoma "To" at 10 pt: 8.504 dots at the nominal size, 8.470 at the printed one.
         assert_eq!(old_kern(-209.0, 10.0), -9);
+    }
+
+    #[test]
+    fn letter_spacing_rounds_twice() {
+        let spacing = [18.0, -18.0, 1.0, -6.0, 0.0].map(letter_spacing);
+        assert_eq!(spacing.map(|s| s.1), [8, -8, 0, -3, 0]);
+        assert_eq!(spacing.map(|s| fine(s.0)), [3686, -3686, 205, -1229, 0]);
     }
 
     #[test]

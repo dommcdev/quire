@@ -119,6 +119,20 @@ Every document ends with an empty paragraph, which the first two predictions lef
 
 A bar counts only if all four edges are right. Seed 3's eight misses are the ends of bars in four lines where a letter is 1 or 2 dots off. Seed 2's led to the squeezed last lines of rule 3 and the averaged gap of double underlines; the final model has every bar of that set. This run also showed that rule 11 had been wrong for multiple spacing.
 
+## Letter spacing
+
+22. **Letter spacing** (`w:spacing`) · *confirmed*. Every character, spaces and the last one on a line included, gets `snap(spacing)` added to its exact width and the spacing in whole dots, halves away from zero, to its starting advance. So 18 twips add 3686/4096 pt to the one and 8 dots to the other, and −18 twips take 8 dots away. Line breaks, alignment and the correction then work as usual. Spacing turns ligatures off, so such a run follows rules 4 and 8 as if the setting weren't there: hinted widths without kerning, and an old `kern` table counts.
+
+Blind (`sblind.py`, −30 to 120 twips, also in mixed runs):
+
+| Set | Line breaks and baselines | Lines with every number equal | Without justified lines |
+| --- | --- | --- | --- |
+| Seed 8601, 120 documents, all kerned | 1,940 of 1,940 | 1,876 | |
+| Seed 8052, 240 documents, after the half-dot fix | 3,957 of 3,957 | 3,813 | |
+| Seed 8053, 240 documents, after the ligature fix; final model | 4,027 of 4,027 | 3,959 (98.3%) | 2,998 of 2,999 |
+
+The final model also has all 1,103 lines of the first trial set. What's left are the letters in justified lines under [Unexplained](#unexplained), as often as without spacing.
+
 ## Hinted widths
 
 Rule 4's widths for unkerned text come from the fonts' hinting programs, but almost all follow one line of arithmetic: `floor((round(64 × advance at em) + 34) / 64)`.
@@ -153,9 +167,8 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and 
 
 ## Unexplained
 
-- **Inside justified lines.** In about 1% of them two neighbouring letters share a dot differently. The correction is within 0.0005 dot of a tie there, and no way of rounding the shares explains all cases. The line's end is right.
+- **Inside justified lines.** In about 1% of them two neighbouring letters share a dot differently. The correction is within 0.0005 dot of a tie there, and no way of rounding the shares explains all cases, 1/4096 pt included. The line's end is right.
 - **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
-- **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
 - **Column edges on an exact half dot in mode 15** (1 in 12 for arbitrary twips): 13 of 19 are right, the others one dot off. No sum of rounded widths, spaces and margins gave more than 15. In older modes all 51 are right.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
 - **Other marks:** raised, lowered, superscript and subscript text under a line or highlight; thick, dotted, dashed, wavy and words-only underlines; character shading; marks across tabs. One trial line of each was printed: a line under superscript stays at the normal height, one under subscript is a separate, thinner bar, and a highlight covers the whole line's height.

@@ -80,7 +80,7 @@ Each run is either *placed* or *plain*. Plain runs keep exact advances; each gly
 | Latin, Greek, Cyrillic, horizontal | Placed |
 | Tabs in left-aligned lines | Placed, by the measured rule: each piece on its own |
 | Other tabs, inline objects | Text on each side is placed as its own piece, starting at its exact edge rounded to a dot |
-| Letter-spaced | Placed, with the trial rule in `word-text.md` (92% of lines exact) |
+| Letter-spaced | Placed, with `quire_place::letter_spacing` added to each character. Shape it without ligatures |
 | Underlined, struck, highlighted | Placed; dotted, dashed, thick and wavy lines keep today's patterns at the single line's place |
 | Scaled | Plain, with today's PDF correction |
 | Arabic, Hebrew, East Asian, Indic | Plain, whole clusters |

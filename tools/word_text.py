@@ -32,10 +32,15 @@ def line_metrics(hhea, os2, use_typo):
 
 class Run:
     """advances: for kerned or ligated text, each character's shaped design advance (0 inside a ligature).
-    old_kern: the kerning comes from an old `kern` table, all of it on the first letter of a pair."""
-    def __init__(s, text, face, size, advances=None, old_kern=False): s.text, s.face, s.size, s.advances, s.old_kern = text, face, size, advances, old_kern
+    old_kern: the kerning comes from an old `kern` table, all of it on the first letter of a pair.
+    spacing: letter spacing (w:spacing) in twips, added to every character."""
+    def __init__(s, text, face, size, advances=None, old_kern=False, spacing=0):
+        s.text, s.face, s.size, s.advances, s.old_kern = text, face, size, advances, old_kern; s.spacing = snap(spacing / 2.4)
+        s.step = int(math.copysign(rnd(abs(spacing) / 2.4 + 1e-9), spacing))      # halves away from zero
     def units(s, i): return s.advances[i] if s.advances else s.face.units(s.text[i])
-    def natives(s, i, em):
+    def exact(s, i): return s.units(i) * s.size / 2048 / DOT + s.spacing
+    def natives(s, i, em): return s.unspaced(i, em) + s.step
+    def unspaced(s, i, em):
         if s.old_kern: return s.face.native(s.text[i], em) + rnd((s.advances[i] - s.face.units(s.text[i])) * s.size / 2048 / DOT)     # scaled at the exact size, unlike shaped advances
         return rnd(s.advances[i] * em / 2048) if s.advances else s.face.native(s.text[i], em)
 
@@ -54,7 +59,7 @@ def wrap(runs, width_twips, squeeze=False):
     """[(start, end)] of the lines; the end includes trailing spaces.
     squeeze: justified text in compatibility mode 15, whose spaces may shrink to keep one more word."""
     text = "".join(r.text for r in runs)
-    w = [r.units(i) * r.size * 20 / 2048 for r in runs for i in range(len(r.text))]      # twips
+    w = [r.units(i) * r.size * 20 / 2048 + r.spacing * 2.4 for r in runs for i in range(len(r.text))]      # twips
     out = []; a = 0; bs = breaks(text)
     fit = lambda a, b: sum(w[a:a + len(text[a:b].rstrip(" "))]) <= width_twips + 2 / 1024
     while a < len(text):

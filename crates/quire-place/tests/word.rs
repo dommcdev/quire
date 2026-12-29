@@ -9,7 +9,9 @@ use quire_place::marks::{
     Bar, Underlined, double_strikethrough, double_underline, strikethrough, underline,
 };
 use quire_place::pages::{Paragraph, paginate};
-use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place, place_after_tab, snap};
+use quire_place::{
+    Align, Glyph, Line, LineBox, Spacing, dots, letter_spacing, pdf, place, place_after_tab, snap,
+};
 use std::path::Path;
 
 fn numbers<T: std::str::FromStr>(s: &str) -> Vec<T> {
@@ -368,7 +370,8 @@ fn check_pages(data: &str) -> [usize; 4] {
     score
 }
 
-/// Underlines, strikethrough and highlights that Word printed as the model said (`export_marks.py`).
+/// Underlines, strikethrough, highlights (`export_marks.py`) and letter-spaced lines
+/// (`export_spaced.py`) that Word printed as the model said.
 /// Returns how many rows there were.
 fn check_marks(data: &str) -> usize {
     let bars = |b: &[Bar]| b.iter().flat_map(|b| [b.top, b.height]).collect::<Vec<_>>();
@@ -426,6 +429,22 @@ fn check_marks(data: &str) -> usize {
                 out.insert(0, shift);
                 (out, numbers(f[3]))
             }
+            "W" => {
+                let glyphs: Vec<Glyph> = f[2]
+                    .split(' ')
+                    .map(numbers::<f64>)
+                    .map(|v| (v[0], v[1] as i32, v[2] == 1.0, letter_spacing(v[3])))
+                    .map(|(exact, native, space, more)| Glyph {
+                        exact: exact + more.0,
+                        native: native + more.1,
+                        space,
+                    })
+                    .collect();
+                let mut out = Vec::new();
+                let shift = place(&glyphs, &line(f[1]), &mut out);
+                out.insert(0, shift);
+                (out, numbers(f[3]))
+            }
             other => panic!("record {other}"),
         };
         assert_eq!(got, want, "{row}");
@@ -436,6 +455,11 @@ fn check_marks(data: &str) -> usize {
 #[test]
 fn stored_marks_match_word() {
     assert!(check_marks(include_str!("data/marks.tsv")) > 80);
+}
+
+#[test]
+fn stored_spaced_lines_match_word() {
+    assert!(check_marks(include_str!("data/spaced.tsv")) > 10);
 }
 
 #[test]
@@ -468,6 +492,10 @@ fn every_lab_case_matches_the_model() {
         check_calls(&read("calls.tsv"))
     );
     println!("marks equal to Word's: {}", check_marks(&read("marks.tsv")));
+    println!(
+        "spaced lines equal to Word's: {}",
+        check_marks(&read("spaced.tsv"))
+    );
     println!(
         "widths equal to Windows': {} and {}",
         check_widths(&read("dw3.tsv"), false),
