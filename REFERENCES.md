@@ -38,6 +38,21 @@ cargo build --release -p quire --features tooling
 target/release/quire --snap /tmp/quire.png --settle -- tests/compat/01-typography.docx
 ```
 
+### Exact comparison with Word
+
+`tools/exact.py` compares glyphs, sizes, positions, lines, shapes, images and colours, then every pixel, and names the first difference and its cause. `quire-cli compat` and `cmp.py` remain quick checks of text positions; only this tool can call a page exact.
+
+```sh
+export FONTCONFIG_FILE=$HOME/dev/projects/quire-corpus/fonts/reference.conf   # Word's own font files
+tools/exact.py tests/compat --dpi 150,600          # folder: NAME.word.pdf against this worktree's Quire
+tools/exact.py WORD.pdf QUIRE.pdf --png /tmp/opencode/ID   # two PDFs, with pictures of what differs
+tools/exact.py FOLDER --totals --json new.json     # --totals: no names, no text
+tools/exact.py --paired old.json new.json          # what a change did
+tools/test_exact.py                                # planted errors
+```
+
+The environment, what repeats in Word and the tolerance are in [docs/reference-environment.md](docs/reference-environment.md).
+
 See [fixture instructions](tests/compat/README.md) for Word and LibreOffice rendering. Generate new fixtures in a separate directory. Never replace stored Word references to make a test pass. For speed checks use `quire-cli bench` and compare the same input, fonts and build profile.
 
 ## Local compatibility lab
@@ -53,7 +68,7 @@ These paths are relative to the project’s parent directory. They are **outside
 | `../quire-corpus/web-tools/` | `fetch.py`, `word_refs.py`, `measure.py` for fresh batches. The coordinator keeps unseen files separate from fixers. |
 | `../quire-corpus/sweep/unseen-202612/` | Unseen validation set, December 2026. **Never open its files.** Record only totals, using the command in its README. Coordinator only. |
 | `../quire-corpus/sweep/blind-202512/` | Retired validation set. Its 11 failures have been opened. |
-| `~/.local/share/fonts/microsoft/`, `../quire-corpus/fonts/` | Word's fonts. The second folder holds the East Asian ones, kept out of the desktop's defaults; use them with `FONTCONFIG_FILE=../quire-corpus/fonts/fonts.conf`. On the gate's test machine both are in `~/quire-gate/fonts/microsoft/`. Never commit or publish them. |
+| `~/.local/share/fonts/microsoft/`, `../quire-corpus/fonts/` | Word's fonts. The second folder holds the East Asian ones, kept out of the desktop's defaults; use them with `FONTCONFIG_FILE=../quire-corpus/fonts/fonts.conf`. For exact comparisons use `reference.conf` instead: it also replaces the old Arial, Times New Roman and others from the `ttf-ms-fonts` package. On the gate's test machine both are in `~/quire-gate/fonts/microsoft/`. Never commit or publish them. |
 | `../quire-corpus/census/` | Feature count behind [docs/features.md](docs/features.md): sources, `scripts/`, per-document counts, results and failure notes. Start with its README. |
 | `/tmp/opencode/ID/` | Temporary files. This is a memory-backed filesystem; archive reproducible inputs before cleanup. |
 
