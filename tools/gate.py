@@ -198,7 +198,21 @@ class Gate:
         sys.path.insert(0, self.corpus + "/sweep")
         import environment
 
-        return environment.snapshot()
+        for left in (2, 1, 0):  # Word may need a moment to let go of its template
+            try:
+                return environment.snapshot()
+            except (subprocess.SubprocessError, ValueError) as e:
+                if not left:
+                    raise WrongEnvironment(f"can't read Word's side ({type(e).__name__})") from None
+                time.sleep(5)
+
+    @contextlib.contextmanager
+    def turn(self):
+        """This gate's turn with Word. Everything on that machine shares one lock."""
+        with open(self.corpus + "/swarm/locks/word.0", "w") as f:
+            with self.timed("waiting for Word"):
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield
 
     def export(self, folder):
         """Word's PDFs for the documents in a folder; the caller holds the lock."""
@@ -266,7 +280,8 @@ class Gate:
     def environment(self, record=False):
         """Raises unless everything is as recorded: Word, Windows, printer, fonts on both sides, and all references."""
         path, full = HERE + "/environment.json", self.state + "/environment-full.json"
-        snap = self.snapshot()
+        with self.turn():
+            snap = self.snapshot()
         now = dict(outside=self.outside(snap), inside=self.inside())
         if record:
             save(path, now)
@@ -303,14 +318,12 @@ class Gate:
         have = lambda k: any(os.path.exists(f"{store}/{k}{e}") for e in (".pdf", ".failed"))
         todo = list({k: d for d, k in key.items() if not have(k)}.items())
         for i in range(0, len(todo), BATCH):
-            with tempfile.TemporaryDirectory(prefix="gw-", dir=self.state) as t, open(self.corpus + "/swarm/locks/word.0", "w") as f:
+            with tempfile.TemporaryDirectory(prefix="gw-", dir=self.state) as t:
                 for k, d in todo[i : i + BATCH]:
                     shutil.copyfile(d, f"{t}/{k}{os.path.splitext(d)[1]}")
                 with open(t + "/word-render.alone", "w") as x:
                     x.writelines(k + os.path.splitext(d)[1] + "\n" for k, d in todo[i : i + BATCH] if d in alone)
-                with self.timed("waiting for Word"):
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                with self.timed("Word"):
+                with self.turn(), self.timed("Word"):
                     self.export(t)
                     if self.outside(self.snapshot()) != load(HERE + "/environment.json")["outside"]:
                         raise WrongEnvironment("Word's side changed during the export")
