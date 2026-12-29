@@ -96,18 +96,20 @@ fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
     Some(widths.into())
 }
 
-/// A paragraph's characters, for where Word cuts its text operations.
+/// A paragraph's characters on a page, for where Word cuts its text operations.
 struct Chars {
     chars: Vec<char>,
-    /// Where the runs that look alike start.
+    /// Where the runs that look alike start. What goes on from the page before starts one.
     runs: Vec<usize>,
 }
 
 impl Chars {
-    fn new(sh: &quire_layout::Shaped) -> Self {
+    fn new(pp: &ParaPlace) -> Self {
+        let sh = &pp.layout.shaped;
         let at = |byte: usize| sh.text[..byte].chars().count();
         let changes = sh.clusters.windows(2).filter(|w| w[0].style != w[1].style).map(|w| at(w[1].start as usize));
-        Self { runs: std::iter::once(0).chain(changes).collect(), chars: sh.text.chars().collect() }
+        let start = at(pp.layout.lines[pp.lines.start as usize].bytes.start as usize);
+        Self { runs: [0, start].into_iter().chain(changes).collect(), chars: sh.text.chars().collect() }
     }
 
     /// The glyphs each operation starts with, and their number.
@@ -772,7 +774,7 @@ impl Ctx<'_> {
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
         let pl = pp.layout.clone();
         let sh = &pl.shaped;
-        let mut printer = (!self.turned).then(|| (Printer::new(pp), Chars::new(sh)));
+        let mut printer = (!self.turned).then(|| (Printer::new(pp), Chars::new(pp)));
         for li in pp.lines.clone() {
             let li = li as usize;
             let line = &pl.lines[li];

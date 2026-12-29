@@ -17,6 +17,13 @@ fn measured(c: char) -> bool {
         && c != '\u{AD}'
 }
 
+/// Points in twips. Nearly always whole, but layout has them in 1/4096 pt: 18 twips are 7.5 dots, and a bit
+/// less would round down.
+fn twips(points: f32) -> f64 {
+    let twips = f64::from(points) * 20.0;
+    if (twips - twips.round()).abs() < 0.003 { twips.round() } else { twips }
+}
+
 impl DrawStyle {
     /// Whether its letters are printed by the measured rules: upright on the line, as wide as they are,
     /// without effects.
@@ -39,7 +46,7 @@ impl DrawStyle {
     /// and its starting width in dots. `own` is its width by itself in 2048ths of an em.
     fn glyph(&self, c: char, adv: f32, own: Option<i32>) -> Glyph {
         let size = f64::from(self.size);
-        let (more, step) = if self.letter_spacing == 0.0 { (0.0, 0) } else { quire_place::letter_spacing(f64::from(self.letter_spacing) * 20.0) };
+        let (more, step) = if self.letter_spacing == 0.0 { (0.0, 0) } else { quire_place::letter_spacing(twips(self.letter_spacing)) };
         // Nearly always a whole number, which points only come near.
         let design = (f64::from(adv) - f64::from(self.letter_spacing)) / size * 2048.0;
         let design = if (design - design.round()).abs() < 0.015 { design.round() } else { design };
@@ -316,5 +323,41 @@ impl<'a> Printer<'a> {
             done += printed.len();
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Engine, Item};
+
+    fn print(text: &str) -> PrintedLine {
+        let doc = Document { body: vec![Block::para(Paragraph::new(text, std::sync::Arc::default()))], ..Default::default() };
+        let layout = Engine::new().layout(&doc);
+        let place = layout.pages[0].items.iter().find_map(|i| if let Item::Para(p) = i { Some(p) } else { None }).unwrap();
+        Printer::new(place).line(0)
+    }
+
+    #[test]
+    fn letters_follow_one_another_on_whole_dots() {
+        let line = print("Word prints");
+        assert!(line.is_placed(0..11));
+        assert_eq!(line.glyphs.len(), 11);
+        for (a, b) in line.glyphs.iter().zip(&line.glyphs[1..]) {
+            assert_eq!(a.x + a.advance, b.x);
+        }
+        assert_eq!(line.edges[10], [line.glyphs[10].x, line.glyphs[10].x + line.glyphs[10].advance]);
+    }
+
+    #[test]
+    fn scripts_that_were_not_measured_keep_their_places() {
+        let line = print("a \u{5D0}");
+        assert!(!line.placed[2]);
+        assert!(print("\u{4E00}").glyphs.is_empty());
+    }
+
+    #[test]
+    fn letter_spacing_is_whole_twips_again() {
+        assert_eq!([0.9, -0.6, 3.9].map(|pt| twips(quire_place::snap_points(pt))), [18.0, -12.0, 78.0]);
     }
 }
