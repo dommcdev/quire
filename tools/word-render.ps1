@@ -47,6 +47,15 @@ function Start-Word {
     $w.AutomationSecurity = 3 # msoAutomationSecurityForceDisable: never run macros
     $w
 }
+# Word turns calls away while it is busy (RPC_E_CALL_REJECTED), which happens early in a session.
+function Invoke-Word($Call) {
+    for ($try = 1; ; $try++) {
+        try { return (& $Call) } catch {
+            if ($try -ge 20 -or "$_" -notmatch '0x80010001') { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
 function Stop-Word($w) {
     try { $w.Quit($false) } catch {} # it may have crashed
     [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($w) | Out-Null
@@ -73,13 +82,13 @@ try {
         try {
             # Open(FileName, ConfirmConversions, ReadOnly, AddToRecentFiles). Don't pass a dummy
             # PasswordDocument: Word then returns null for every unprotected file.
-            $Doc = $Word.Documents.Open($f.FullName, $false, $true, $false)
+            $Doc = Invoke-Word { $Word.Documents.Open($f.FullName, $false, $true, $false) }
             if ($null -eq $Doc) { throw "Word returned no document" }
             try {
                 # 17 = wdExportFormatPDF
-                $Doc.ExportAsFixedFormat($OutPdf, 17)
+                Invoke-Word { $Doc.ExportAsFixedFormat($OutPdf, 17) }
             } finally {
-                $Doc.Close($false)
+                Invoke-Word { $Doc.Close($false) }
             }
         } catch {
             Add-Content -Path $Failed -Value ("{0}`t{1}" -f $f.Name, ($_.Exception.Message -replace "\s+", " "))

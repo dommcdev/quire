@@ -248,6 +248,11 @@ class GateTest(unittest.TestCase):
         self.rule(leftovers=[entry | dict(differences=entry["differences"] * 3, cases=39)], done=True)
         self.submit(["sizes"], ok=False, says="the list may only shrink")
         self.git("reset", "-q", "--hard", "good")
+        # Counting in other cases doesn't start the list over: it needs a new confirmation.
+        self.regression_test()
+        gate.save(self.repo + "/rules/sizes.json", gate.load(self.repo + "/rules/sizes.json") | dict(cases=41))
+        self.submit(["sizes"], ok=False, says="last-dot isn't confirmed by someone else")
+        self.git("reset", "-q", "--hard", "good")
         # Another change can't make it grow either, though it names no such rule.
         self.put("crates/quire/src/quire.py", quire(round=True, off=1, every=10))
         self.rule("other", case=CASE.replace("WORDS", "OTHER"), fixes=["size"])

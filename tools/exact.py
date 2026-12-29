@@ -960,7 +960,28 @@ def objects(page):
 
 def nearest(a, b, dist, limit):
     """Greedy pairs of closest items: (pairs, left of a, left of b)."""
+    out = []
+    if len(a) * len(b) >= 4e6:  # too many to try every pair: first only what is within a point
+        box = lambda t: t["box"] if isinstance(t, dict) else t[0]
+        cell = lambda t: (math.floor(box(t)[0]), math.floor(box(t)[1]))
+        at = collections.defaultdict(list)
+        for j, y in enumerate(b):
+            at[cell(y)].append(j)
+        near = (
+            (i, j)
+            for i, x in enumerate(a)
+            for u in (-1, 0, 1)
+            for v in (-1, 0, 1)
+            for j in at.get((cell(x)[0] + u, cell(x)[1] + v), ())
+        )
+        c = sorted(t for i, j in near if (t := (dist(a[i], b[j]), i, j))[0] <= min(limit, 1))
+        out, a, b = greedy(a, b, c, limit)
     c = sorted((dist(x, y), i, j) for i, x in enumerate(a) for j, y in enumerate(b)) if len(a) * len(b) < 4e6 else []
+    more, a, b = greedy(a, b, c, limit)
+    return out + more, a, b
+
+
+def greedy(a, b, c, limit):
     ia, ib, out = set(), set(), []
     for d, i, j in c:
         if d > limit:

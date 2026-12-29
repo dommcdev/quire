@@ -149,9 +149,14 @@ def tally(m, results, tags):
     return left, stray
 
 
-def entry_hash(name, e):
-    """What a confirmation covers: everything but the counts, which can only shrink."""
-    return digest(json.dumps([name, {k: v for k, v in e.items() if k not in ("differences", "cases", "tests")}], sort_keys=True).encode())
+def entry_hash(name, e, basis=None):
+    """What a confirmation covers: the entry and the cases it was counted in, but not the counts, which can only shrink."""
+    return digest(json.dumps([name, basis, {k: v for k, v in e.items() if k not in ("differences", "cases", "tests")}], sort_keys=True).encode())
+
+
+def basis(m, generator):
+    """Which cases a rule's numbers come from. With others, every leftover has to be confirmed again."""
+    return [m["seed"], m["cases"], digest(generator)]
 
 
 def first(ds):
@@ -477,9 +482,9 @@ class Gate:
 
     # -- decisions
 
-    def confirmed(self, name, e, req):
+    def confirmed(self, name, e, req, on=None):
         """Has someone else confirmed exactly this entry?"""
-        h = entry_hash(name, e)
+        h = entry_hash(name, e, on)
         return any(
             c["hash"] == h and c["by"] != req["agent"] and not (c.get("session") and c["session"] == req.get("session"))
             for c in rows(self.state + "/confirmations.jsonl")
@@ -504,6 +509,10 @@ class Gate:
         old = {l["id"]: l for l in was["leftovers"]} if same else {}
         with open(wt + "/TODO.md") as f:
             todo = f.read()
+        with open(f"{wt}/rules/{name}.py", "rb") as f:
+            on = basis(m, f.read())
+        if was and was.get("done") and not same:
+            note(f"{name} is measured on other cases than before; its stored ones still count")
         for l in m["leftovers"]:
             i, (n, cs) = l["id"], left.get(l["id"], (0, set()))
             if n > l["differences"] or len(cs) > l["cases"]:
@@ -514,8 +523,8 @@ class Gate:
                 bad.append(f"{name}/{i}: test cases {missing} don't show it")
             if i not in todo:
                 bad.append(f"{name}/{i} isn't in TODO.md")
-            known = (was or {}).get("done") and any(entry_hash(name, l) == entry_hash(name, o) for o in was["leftovers"])
-            if not known and not self.confirmed(name, l, req):
+            known = i in old and entry_hash(name, l) == entry_hash(name, old[i])
+            if not known and not self.confirmed(name, l, req, on):
                 bad.append(f"{name}/{i} isn't confirmed by someone else yet (gate.py confirm)")
             if n:
                 note(f"left over: {name}/{i} ({l['cause']}), {n} differences in {len(cs)} of {m['cases']} own cases")
@@ -540,6 +549,8 @@ class Gate:
         n = min(max(m["cases"], FRESH[0]), FRESH[1])
         old = [x["seed"] for x in rows(log) if x["rule"] == name and x["generator"] == g and not x["ok"]]
         bad, sets = [], []
+        if earlier := sum(x["rule"] == name and x["generator"] != g and not x["ok"] for x in rows(log)):
+            append(self.state + "/notes.jsonl", dict(t=time.time(), rule=name, note=f"failed on fresh cases {earlier} times before its generator changed"))
         for seed in dict.fromkeys([*old, secrets.token_hex(8)]):
             x = self.make(wt, name, seed, n, "fresh")
             res = {k: r for k, (_, r) in self.measure(cli, x["items"]).items()}
@@ -990,8 +1001,9 @@ class Gate:
             sys.exit(f"no {i} in {path} on {branch}")
         if by == branch or os.path.basename(self.repo) == branch:
             sys.exit("the author can't confirm their own entry; confirm from another worktree")
-        append(self.state + "/confirmations.jsonl", dict(t=time.time(), by=by, session=os.environ.get("OPENCODE_SESSION_ID"), branch=branch, what=what, hash=entry_hash(name or "explained", e)))
-        print(json.dumps(e, indent=1)[:3000], f"\nconfirmed by {by}. Any change to it but the counts needs a new confirmation.")
+        on = basis(d, S.run("git", "show", f"{branch}:rules/{name}.py", cwd=self.repo).stdout.encode()) if name else None
+        append(self.state + "/confirmations.jsonl", dict(t=time.time(), by=by, session=os.environ.get("OPENCODE_SESSION_ID"), branch=branch, what=what, hash=entry_hash(name or "explained", e, on)))
+        print(json.dumps(e, indent=1)[:3000], f"\nconfirmed by {by}. Any change to it but the counts, or to the rule's cases, needs a new confirmation.")
 
     def status(self):
         exact, base = load(self.state + "/exact.json", {}), load(self.state + "/baseline.json", {})
@@ -1004,6 +1016,8 @@ class Gate:
         for p in sorted(glob.glob(self.repo + "/rules/*.json")):
             if (m := load(p)) and isinstance(m, dict) and "leftovers" in m:
                 print(f"rule {os.path.basename(p)[:-5]}: {'done' if m.get('done') else 'planned'}", *(f"\n  {l['id']} ({l['cause']}): {l['differences']} in {l['cases']} cases" for l in m["leftovers"]))
+        for r in rows(self.state + "/notes.jsonl")[-4:]:
+            print(f"look at {r['rule']}: {r['note']}")
         for r in rows(self.state + "/gate.jsonl")[-8:]:
             print(f"{'merged  ' if r['ok'] else 'rejected'} {r['agent']} {r['commit']} {r.get('secs', 0):.0f} s: {r['why'][:120]}")
 

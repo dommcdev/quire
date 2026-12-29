@@ -357,6 +357,24 @@ class Exact(unittest.TestCase):
         self.assertEqual(r["glyphs"], 7)
         self.assertTrue(r["exact"], r["causes"])
 
+    def test_thousands_of_objects(self):
+        def page(move):
+            d = pymupdf.open()
+            p = d.new_page()
+            s = p.new_shape()
+            for i in range(2500):
+                x, y = 50 + i % 50 * 8, 50 + i // 50 * 8 + (3 if i == move else 0)
+                s.draw_rect((x, y, x + 1, y + 1))
+                s.finish(fill=(0, 0, 0), color=None)
+            s.commit()
+            f = f"{self.tmp.name}/{move}.pdf"
+            d.save(f)
+            return f
+
+        self.assertTrue(exact.compare(page(-1), page(-2))["exact"])
+        r = exact.compare(page(-1), page(7))
+        self.assertEqual((r["exact"], r["objects_inexact"]), (False, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
