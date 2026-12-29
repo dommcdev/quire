@@ -1468,8 +1468,9 @@ impl Shaper {
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
                 let st = &styles[a.style as usize];
-                if st.kern && a.style == b.style && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
-                    let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
+                // Also where only the color, a line or the height changes (measured in Word).
+                if st.kern && (a.style == b.style || same_font(st, &styles[b.style as usize])) && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
+                    let kern = kern_after(st, &text, a.start as usize..b.start as usize);
                     clusters[i - 1].adv += kern * st.size * st.scale_x;
                 }
                 // Word's Arabic fonts are always kerned, also where only the color changes (measured in Word).
@@ -1918,7 +1919,7 @@ impl Shaper {
                     let count_of = cl.glyphs().count();
                     if let Some((em, _)) = over.filter(|(_, pair)| count_of == 0 && !pair) {
                         // (The rest of a ligature's letters.)
-                        x += scaled_advance(st, run.font_size(), em * run.font_size() + st.letter_spacing);
+                        x += scaled_advance(st, run.font_size(), (em + kern_after(st, text, r.clone())) * run.font_size() + st.letter_spacing);
                     }
                     // (Of a letter drawn in parts, É as E and its accent, one takes the room.)
                     let widest = cl.glyphs().map(|g| g.advance).fold(0.0, f32::max);
@@ -1929,7 +1930,7 @@ impl Shaper {
                             // glyph even when its cluster covers only the two bytes of lam.
                             Some((_, pair)) if g.advance == 0.0 && (pair || r.len() > 2 || count_of > 1) => 0.0,
                             Some(_) if roomy != Some(i) => 0.0,
-                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, text, r.clone()) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
                             None => borrowed_advance(st, g.advance) * squeeze,
                         };
                         let adv = scaled_advance(st, run.font_size(), adv);
@@ -2046,7 +2047,7 @@ impl Shaper {
                     .map(|cl| {
                         let r = char_range(text, cl.text_range());
                         let adv = own_advance(st, text, &r)
-                            .map_or_else(|| borrowed_advance(st, cl.advance()), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
+                            .map_or_else(|| borrowed_advance(st, cl.advance()), |(em, _)| (em + kern_after(st, text, r.clone()) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
                         let width = scaled_advance(st, size, adv);
                         visit(r.start, width * st.scale_x);
                         width
@@ -2577,9 +2578,17 @@ fn uses_ligatures(st: &DrawStyle) -> bool {
     st.ligatures && st.metrics.is_none_or(own)
 }
 
-/// The kerning between `letter` and the text after it (em) in the font a stand-in is drawn for.
-fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
-    match (letter.chars().next(), after.chars().next()) {
+/// Whether text in `a` and `b` is set in the same letters, however they're colored or lined.
+fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
+    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
+    of(a) == of(b)
+}
+
+/// The kerning between the letter at `r` in `text` and the one after it (em) in `st`'s font.
+fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
+    match (text[r.clone()].chars().next(), text[r.end..].chars().next()) {
+        // (Not inside a ligature.)
+        _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
         // (Before what a stand-in is condensed by.)
         (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
         _ => 0.0,
@@ -2787,7 +2796,7 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     } else {
         crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)
     };
-    let joined = st.metrics.filter(|_| st.ligatures).map_or(0.0, |key| crate::ligatures::wider(key, st.bold, st.italic, text, r.start));
+    let joined = st.metrics.filter(|_| st.ligatures).and_then(|key| crate::ligatures::wider(key, st.bold, st.italic, text, r.start)).unwrap_or(0.0);
     // (Before what a stand-in is condensed by.)
     Some(((em? + joined) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)), false))
 }

@@ -21,10 +21,11 @@ static FACES: LazyLock<HashMap<(&'static str, u8), Joined>> = LazyLock::new(|| {
     TABLE.lines().filter_map(face).collect()
 });
 
-/// What the letter at `at` in `text` is wider by (em) as the last of a ligature of the font of this key.
-pub(crate) fn wider(key: &str, bold: bool, italic: bool, text: &str, at: usize) -> f32 {
+/// What the letter at `at` in `text` is wider by (em) as the last of a ligature of the font of this
+/// key, or `None` if it's another letter of one.
+pub(crate) fn wider(key: &str, bold: bool, italic: bool, text: &str, at: usize) -> Option<f32> {
     let face = crate::word_fonts::made_from(key, bold, italic).and_then(|i| FACES.get(&(key, i)));
-    let Some(all) = face else { return 0.0 };
+    let Some(all) = face else { return Some(0.0) };
     // From the first letter that could be in one with this: a letter is only in one ligature.
     let member = |c: char| all.iter().any(|(l, _)| l.contains(c));
     let mut from = text[..at].char_indices().rev().take_while(|(_, c)| member(*c)).last().map_or(at, |(i, _)| i);
@@ -33,9 +34,9 @@ pub(crate) fn wider(key: &str, bold: bool, italic: bool, text: &str, at: usize) 
         let next = from + longest.map_or(text[from..].chars().next().map_or(1, char::len_utf8), |(l, _)| l.len());
         let last = text[at..].chars().next().map_or(1, char::len_utf8) + at;
         if next == last {
-            return longest.map_or(0.0, |(_, w)| *w);
+            return Some(longest.map_or(0.0, |(_, w)| *w));
         }
         from = next;
     }
-    0.0
+    None
 }
