@@ -70,7 +70,7 @@ Pause new layout rules and get the parts everything else depends on right. This 
 - **Architecture:** keep Quire and rebuild how it measures and places text, in this order. The [Word measurements](docs/research/word-text.md) allow a smaller change than the [review](docs/research/architecture-audit.md) proposed.
   1. **Fonts:** layout is the same whether the real font or a substitute is installed. It asks what Word's font is, never which font draws it.
   2. **Precision:** line measurements as fine as Word's, without rounding to printer dots.
-  3. **Placement:** a separate last step puts whole lines on Word's 600 dpi grid. The PDF and the screen share it, and it never feeds back into line breaks.
+  3. **Placement:** a separate last step puts whole lines on Word's 600 dpi grid. The PDF and the screen share it, and it never feeds back into line breaks. The PDF has it, and the four plain pages are exact at 150 and 600 dpi; the screen has the baselines so far.
   4. **Pages and tables:** move to the same units, then retest old rules that may have hidden these errors.
 
   If plain pages still aren't exact after step 3, stop and reconsider the larger replacement.
