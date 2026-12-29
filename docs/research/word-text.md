@@ -104,6 +104,7 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 depend on th
 - **Exact heights 102, 126 or 150 twips past a multiple of 300.** The baseline is one dot lower than predicted: always for the first two, and for some neighbours of the third. Heights in whole or half points are never 102 or 126, and match in 442 of 449 lines, so Word's own settings rarely show it. Of other heights, about 1 in 30 is off by a dot, where the line's top or bottom is within 0.002 dot of a half.
 - **Multiple and "at least" spacing.** About 1 line in 200 sits one dot off, also with a top or bottom within 0.01 dot of a half.
 - **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
+- **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
 - **Page scale** for paper other than Letter, Legal and A4.
 - **Squeezing at the limit.** One line was squeezed at 50.02% of the stretch.
@@ -117,4 +118,4 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 depend on th
 - **Per run:** nominal size, and em in dots for the device.
 - **The correction runs over a line**, across runs and fonts, after alignment is known. It can't be done per run or cached per word.
 - **How much it matters:** a printed glyph starts at most 2.9 dots (0.35 pt) from its exact position, 0.5 dots in the median. Drawing exact advances therefore misses most glyphs by more than 0.02 pt.
-- **Hinted advances:** the rule and small table below.
+- **Hinted advances:** the rule and small table [above](#hinted-widths).

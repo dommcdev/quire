@@ -21,7 +21,7 @@ Advances depend only on the line's width and indents, so they stay valid when a 
 
 **This removes:**
 
-- `printed_transform` and `expanded_text` (`quire-pdf/src/lib.rs`), once scaled and spaced text are measured. Until then they apply only to such text.
+- `printed_transform` and `expanded_text` (`quire-pdf/src/lib.rs`), once scaled text is measured. Until then they apply only to scaled text.
 - The 0.75 pt slack in `build_frags` (`para.rs:2265`). Fragments break on style and direction only.
 - Shaping in `text_across` and `frag_marked`.
 
@@ -65,7 +65,8 @@ Each run is either *placed* or *plain*. Plain runs keep exact advances; each gly
 | Latin, Greek, Cyrillic, horizontal | Placed |
 | Tabs in left-aligned lines | Placed, by the measured rule: each piece on its own |
 | Other tabs, inline objects | Text on each side is placed as its own piece, starting at its exact edge rounded to a dot |
-| Letter-spaced or scaled | Plain, with today's PDF correction |
+| Letter-spaced | Placed, with the trial rule in `word-text.md` (92% of lines exact) |
+| Scaled | Plain, with today's PDF correction |
 | Arabic, Hebrew, East Asian, Indic | Plain, whole clusters |
 | Vertical text, equations, ruby | As today |
 
