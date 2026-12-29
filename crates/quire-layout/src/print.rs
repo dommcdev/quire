@@ -66,13 +66,18 @@ impl DrawStyle {
 
     /// The printed advances of `text` standing by itself, whose letters have these widths in layout.
     pub fn printed_advances(&self, text: &str, letters: &[(Range<usize>, f32)]) -> Option<Vec<i32>> {
-        if !self.printable() || !text.chars().all(measured) {
+        if !self.prints(text) {
             return None;
         }
         let glyphs: Vec<Glyph> = letters.iter().map(|(r, adv)| Some(self.glyph(text[r.clone()].chars().next()?, *adv, self.own_width(text, r.clone())))).collect::<Option<_>>()?;
         let mut out = Vec::new();
         quire_place::place_after_tab(&glyphs, 0.0, Side::Left, &mut out);
         Some(out)
+    }
+
+    /// Whether `text` standing by itself is printed by the measured rules.
+    pub fn prints(&self, text: &str) -> bool {
+        !text.is_empty() && text.chars().all(measured) && self.printable()
     }
 
     /// Its entry in a PDF font's widths for `c`, if Word's font has a known width for it.

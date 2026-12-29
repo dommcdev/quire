@@ -398,7 +398,7 @@ impl Ctx<'_> {
 
     /// `step`: each letter takes this many dots.
     fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, step: Option<i32>) -> bool {
-        if text.is_empty() || !st.printable() {
+        if !st.prints(text) {
             return false;
         }
         let runs = self.engine.shaper.glyph_runs(text, st);

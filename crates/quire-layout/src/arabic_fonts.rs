@@ -20,7 +20,7 @@ const OTHERS: &str = "٠١٢٣٤٥٦٧٨٩،؛؟ـ";
 pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Option<(f32, bool)> {
     let mut chars = text[at.clone()].chars();
     let c = chars.next()?;
-    if !chars.all(is_mark) {
+    if !('\u{600}'..='\u{6FF}').contains(&c) || !chars.all(is_mark) {
         return None;
     }
     let mut faces = TABLE.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('|'))?.split('|');

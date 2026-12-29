@@ -2794,8 +2794,8 @@ impl DrawStyle {
     /// With `glyph_runs`, whose advances have both, it's what placing letters on a printer's grid
     /// needs: `quire_place::linear_advance` makes it the width at an em in dots.
     pub fn own_width(&self, text: &str, at: std::ops::Range<usize>) -> Option<i32> {
-        let plain = DrawStyle { ligatures: false, ..self.clone() };
-        let (em, _) = own_advance(&plain, text, &at)?;
+        let plain = if self.ligatures { &DrawStyle { ligatures: false, ..self.clone() } } else { self };
+        let (em, _) = own_advance(plain, text, &at)?;
         let condensed = self.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, self.family));
         Some((em * condensed * 2048.0).round() as i32)
     }

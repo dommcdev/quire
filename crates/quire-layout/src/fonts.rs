@@ -110,6 +110,8 @@ impl Default for FontSystem {
 impl FontSystem {
     pub fn new() -> FontSystem {
         let mut fcx = FontContext::new();
+        // Parley forgets a font after 128 texts without it. This finds the file again while it's in use.
+        fcx.source_cache.make_shared();
         for bytes in BUNDLED {
             fcx.collection
                 .register_fonts(Blob::new(Arc::new(*bytes)), None);
