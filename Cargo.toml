@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "app"]
+exclude = ["vendor"]
 default-members = ["app"]
 
 [workspace.package]
@@ -33,6 +34,8 @@ rustc-hash = "2"
 unicode-segmentation = "1"
 
 [patch.crates-io]
+# krilla 0.8.2 with a small patch for Word's own PDF numbers: see vendor/README.md.
+krilla = { path = "vendor/krilla" }
 winit = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
