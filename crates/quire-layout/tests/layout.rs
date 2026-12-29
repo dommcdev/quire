@@ -5124,9 +5124,10 @@ fn missing_arial_narrow_condenses_the_fallback_without_changing_line_height() {
     let arial = first_line(&eng.layout(&d));
     single(&mut d, "Arial Narrow", 24);
     let fallback = first_line(&eng.layout(&d));
-    assert!((fallback.height - arial.height).abs() < 0.01);
+    // Arial Narrow's own line (measured in Word) and widths, not those of what draws it.
+    assert!((fallback.height - 2350.0 / 2048.0 * 12.0).abs() < 0.01);
     let width = |line: &LineBox| line.right - line.left;
-    assert!((width(&fallback) - 0.82 * width(&arial)).abs() < 0.01);
+    assert!((width(&fallback) / width(&arial) - 0.82).abs() < 0.001);
 
     let props = CharProps { scale: Some(125), ..Default::default() };
     let (style, _) = eng.shaper.draw_style(&d, None, &props);

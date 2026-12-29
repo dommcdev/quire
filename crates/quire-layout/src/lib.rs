@@ -14,6 +14,7 @@ pub mod fonts;
 mod bidi;
 mod flow;
 mod kashida;
+mod ligatures;
 mod linked;
 pub mod geom;
 mod greek_cyrillic;
@@ -42,6 +43,7 @@ mod table;
 mod warp;
 mod warp_presets;
 mod windows_tables;
+mod word_fonts;
 
 use std::ops::Range;
 use std::sync::Arc;

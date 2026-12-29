@@ -2,6 +2,8 @@
 //! `quire-cli convert IN OUT` — open IN and save OUT (format from extension).
 //! `quire-cli text FILE` — print plain text.
 //! `quire-cli dump FILE` — print each page's laid-out body items (for layout debugging).
+//! `quire-cli positions [--accept]` — for each `IN<TAB>OUT` line on stdin, write the laid-out numbers of IN to OUT, without
+//!   its text: what `tools/font_setups.py` compares.
 //! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
 //! `quire-cli compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE]` — pixel-diff compatibility harness.
 //! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]` — OOXML corpus audit & validator.
@@ -94,6 +96,37 @@ fn dump(path: &str) {
     }
 }
 
+/// The laid-out numbers of `items`: each paragraph's lines, and in them each cluster's place in the
+/// text, left edge and advance.
+fn positions(items: &[Item], out: &mut String) {
+    use std::fmt::Write;
+    for it in items {
+        match it {
+            Item::Para(pp) => {
+                let pl = &pp.layout;
+                for l in &pl.lines[pp.lines.start as usize..pp.lines.end as usize] {
+                    let base = pp.oy + l.top + l.baseline;
+                    write!(out, "L {:.4} {:.4} {:.4} {:.4} {:.4}", pp.x, base, l.height, l.ascent, l.descent).unwrap();
+                    for k in l.clusters.clone().map(|k| k as usize) {
+                        let c = &pl.shaped.clusters[k];
+                        let style = &pl.shaped.styles[c.style as usize];
+                        write!(out, "|{} {:.4} {:.4} {:.4} {}", c.start, pl.xs[k], pl.advs[k], style.shift, style.font_name().replace(' ', "_")).unwrap();
+                    }
+                    out.push('\n');
+                }
+            }
+            Item::Label { x, baseline, .. } => writeln!(out, "T {x:.4} {baseline:.4}").unwrap(),
+            Item::Image { x, y, w, h, .. } => writeln!(out, "I {x:.4} {y:.4} {w:.4} {h:.4}").unwrap(),
+            Item::Shape { x, y, w, h, text, .. } => {
+                writeln!(out, "S {x:.4} {y:.4} {w:.4} {h:.4}").unwrap();
+                text.iter().for_each(|t| positions(&t.items, out));
+            }
+            Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } | Item::Line { x, y, w, h, .. } => writeln!(out, "R {x:.4} {y:.4} {w:.4} {h:.4}").unwrap(),
+            Item::Clip(_) => {}
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -145,6 +178,31 @@ fn main() {
                 }
             }
         }
+        Some("positions") => {
+            let accept = args.iter().any(|a| a == "--accept");
+            let mut eng = Engine::new();
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let Some((src, to)) = line.split_once('\t') else { continue };
+                let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut doc = open(src);
+                    if accept {
+                        doc.resolve_changes(None, true);
+                    }
+                    eng.clear_cache();
+                    let mut out = String::new();
+                    for p in &eng.layout(&doc).pages {
+                        out.push_str("P\n");
+                        positions(&p.items, &mut out);
+                        positions(&p.hf_items, &mut out);
+                    }
+                    out
+                }));
+                match made {
+                    Ok(out) => std::fs::write(to, out).expect("write"),
+                    Err(_) => eng = Engine::new(),
+                }
+            }
+        }
         Some("fixtures") => {
             let dir = args.get(1).map(Path::new).unwrap_or_else(|| Path::new("tests/compat"));
             compat::generate_fixtures(dir);
@@ -181,7 +239,7 @@ fn main() {
             eprintln!("Wrote {} tracked change{} to {}", n, if n == 1 { "" } else { "s" }, args[3]);
         }
         Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | dump FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | dump FILE | positions [--accept] | pdf IN OUT.pdf | fixtures DIR | compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
     }
 }
 

@@ -1,0 +1,44 @@
+aptos|0|ff+0 fi+0 fl+0
+aptos|1|ff+1 fi+0 fl+1
+aptos|2|ff+1 fi+0 fl+0
+aptos|3|ff+1 fi+0 fl+0
+aptos black|0|ff+0 fi+0 fl+0
+aptos black|2|ff+27 fi+0 fl+0
+aptos display|0|ff+16 fi+1 fl+1
+aptos display|1|ff+25 fi+0 fl+0
+aptos display|2|ff+3 fi+1 fl+1
+aptos display|3|ff+8 fi+0 fl+0
+aptos extrabold|0|ff+0 fi+0 fl+0
+aptos extrabold|2|ff+1 fi+0 fl+0
+aptos light|0|ff+0 fi+0 fl+0
+aptos light|2|ff+0 fi+0 fl+0
+aptos narrow|0|ff-1 fi-1 fl-1
+aptos narrow|1|ff+0 fi+0 fl+0
+aptos narrow|2|ff-1 fi+0 fl-1
+aptos narrow|3|ff-1 fi+0 fl+0
+aptos semibold|0|ff-1 fi+0 fl+0
+aptos semibold|2|ff+0 fi+0 fl+0
+aptos serif|0|ff-43 ffi-83 ffl-75 fi-41 fl-33
+aptos serif|1|ff-70 ffi-139 ffl-132 fi-71 fl-62
+aptos serif|2|ff-58 ffi-69 ffl-75 fi-23 fl-28
+aptos serif|3|ff-111 ffi-149 ffl-149 fi-65 fl-64
+calibri|0|fb-11 ff-55 ffb-65 ffh-65 ffi-66 ffj-86 ffk-66 ffl-66 fft-104 ffì-66 ffí-66 ffî-66 ffï-47 ffĩ-47 ffī-47 ffĭ-47 ffį-66 ffı-66 fh-10 fi-11 fj-31 fk-11 fl-11 ft-50 fì-11 fí-11 fî-11 fï+8 fĩ+8 fī+8 fĭ+8 fį-11 fı-11 fĵ-31 fĺ-11 fļ-11 fľ-10 fť-34 tf-57 ti-15 tt-73 ttf-130 tti-89 ttì-89 ttí-89 ttî-89 ttï-89 ttĩ-89 ttī-89 ttĭ-89 ttį-89 ttı-89 tì-15 tí-15 tî-15 tï-15 tĩ-15 tī-15 tĭ-15 tį-15 tı-15
+calibri|1|fb-17 ff-66 ffb-82 ffh-82 ffi-81 ffj-101 ffk-82 ffl-81 fft-120 ffì-81 ffí-81 ffî-81 ffï-63 ffĩ-63 ffī-63 ffĭ-63 ffį-81 ffı-81 fh-17 fi-16 fj-36 fk-18 fl-16 ft-56 fì-16 fí-16 fî-16 fï+2 fĩ+2 fī+2 fĭ+2 fį-16 fı-16 fĵ-36 fĺ-16 fļ-16 fľ-17 fť-43 tf-62 ti-14 tt-76 ttf-138 tti-91 ttì-91 ttí-91 ttî-91 ttï-91 ttĩ-91 ttī-91 ttĭ-91 ttį-91 ttı-91 tì-14 tí-14 tî-14 tï-14 tĩ-14 tī-14 tĭ-14 tį-14 tı-14
+calibri|2|fb-10 ff-55 ffb-65 ffh-66 ffi-66 ffj-85 ffk-66 ffl-66 fft-113 ffì-66 ffí-66 ffî-66 ffï-47 ffĩ-47 ffī-47 ffĭ-47 ffį-66 ffı-66 fh-11 fi-11 fj-31 fk-11 fl-11 ft-59 fì-11 fí-11 fî-11 fï+8 fĩ+8 fī+8 fĭ+8 fį-11 fı-11 fĵ-31 fĺ-11 fļ-11 fľ-10 fť-43 tf-57 ti-15 tt-73 ttf-130 tti-89 ttì-89 ttí-89 ttî-89 ttï-89 ttĩ-89 ttī-89 ttĭ-89 ttį-89 ttı-89 tì-15 tí-15 tî-15 tï-15 tĩ-15 tī-15 tĭ-15 tį-15 tı-15
+calibri|3|fb-16 ff-66 ffb-81 ffh-83 ffi-81 ffj-100 ffk-82 ffl-81 fft-129 ffì-81 ffí-81 ffî-81 ffï-63 ffĩ-63 ffī-63 ffĭ-63 ffį-81 ffı-81 fh-17 fi-16 fj-36 fk-18 fl-16 ft-65 fì-16 fí-16 fî-16 fï+2 fĩ+2 fī+2 fĭ+2 fį-16 fı-16 fĵ-36 fĺ-16 fļ-16 fľ-17 fť-52 tf-62 ti-14 tt-76 ttf-138 tti-91 ttì-91 ttí-91 ttî-91 ttï-91 ttĩ-91 ttī-91 ttĭ-91 ttį-91 ttı-91 tì-14 tí-14 tî-14 tï-14 tĩ-14 tī-14 tĭ-14 tį-14 tı-14
+calibri light|0|fb-8 ff-49 ffb-56 ffh-56 ffi-56 ffj-75 ffk-56 ffl-56 fft-95 ffì-56 ffí-56 ffî-56 ffï-37 ffĩ-37 ffī-37 ffĭ-37 ffį-56 ffı-56 fh-7 fi-7 fj-26 fk-8 fl-7 ft-47 fì-7 fí-7 fî-7 fï+11 fĩ+11 fī+11 fĭ+11 fį-7 fı-7 fĵ-26 fĺ-7 fļ-7 fľ-7 fť-28 tf-54 ti-16 tt-72 ttf-126 tti-89 ttì-89 ttí-89 ttî-89 ttï-89 ttĩ-89 ttī-89 ttĭ-89 ttį-89 ttı-89 tì-16 tí-16 tî-16 tï-16 tĩ-16 tī-16 tĭ-16 tį-16 tı-16
+calibri light|2|fb-7 ff-49 ffb-56 ffh-56 ffi-56 ffj-75 ffk-56 ffl-56 fft-104 ffì-56 ffí-56 ffî-56 ffï-37 ffĩ-37 ffī-37 ffĭ-37 ffį-56 ffı-56 fh-7 fi-7 fj-26 fk-8 fl-7 ft-56 fì-7 fí-7 fî-7 fï+11 fĩ+11 fī+11 fĭ+11 fį-7 fı-7 fĵ-26 fĺ-7 fļ-7 fľ-7 fť-37 tf-54 ti-16 tt-72 ttf-126 tti-89 ttì-89 ttí-89 ttî-89 ttï-89 ttĩ-89 ttī-89 ttĭ-89 ttį-89 ttı-89 tì-16 tí-16 tî-16 tï-16 tĩ-16 tī-16 tĭ-16 tį-16 tı-16
+palatino linotype|0|fb+15 ff-31 ffb-16 ffh-30 ffi-76 ffk-54 ffl-66 fh+1 fi-39 fj+12 fk-23 fl-33 tt-63 tz-129
+palatino linotype|1|fb-158 ff-211 ffb-325 ffh-359 ffi-388 ffk-353 ffl-388 fh-192 fi-221 fj-163 fk-186 fl-221 tt-65 tz-123
+palatino linotype|2|fb+27 ff-23 ffb+17 ffh-12 ffi-75 ffk-9 ffl-41 fh+26 fi-57 fj-60 fk+22 fl-22 tt-126 tz-165
+palatino linotype|3|fb+70 ff-52 ffb+30 ffh+30 ffi-99 ffk-31 ffl-154 fh+71 fi-113 fj-76 fk+10 fl-113 tt-164 tz-188
+yu gothic|0|ff-83 ffi-104 ffl-104 fi-1 fl-1
+yu gothic|1|ff-70 ffi-70 ffl-72 fi+2 fl+0
+yu gothic light|0|ff-49 ffi-49 ffl-49 fi+0 fl+4
+yu gothic medium|0|ff-58 ffi-59 ffl-59 fi+0 fl+0
+yu gothic ui|0|ff-8 ffi-134 ffl-134 fi-36 fl-36
+yu gothic ui|1|ff-31 ffi-89 ffl-89 fi-51 fl-51
+yu gothic ui light|0|ff-115 ffi-226 ffl-176 fi-111 fl-61
+yu gothic ui semibold|0|ff-31 ffi-89 ffl-89 fi-51 fl-51
+yu gothic ui semilight|0|ff-142 ffi-249 ffl-226 fi-119 fl-84
+yu mincho|0|ff-84 ffi-172 ffl-150 fi-88 fl-66

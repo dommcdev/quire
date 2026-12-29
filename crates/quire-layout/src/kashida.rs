@@ -90,7 +90,7 @@ fn join(text: &str, at: usize) -> Option<Join> {
 
 /// The least a join is lengthened by in the style, from Word 2013 on and before.
 fn unit(st: &DrawStyle) -> [f32; 2] {
-    let name = st.metrics.unwrap_or(st.family).to_ascii_lowercase();
+    let name = st.font_name().to_ascii_lowercase();
     let em = match name.as_str() {
         // Word inserts the face's full tatweel (5.94 pt at 13 pt) in legacy Persian text.
         "b nazanin" if st.bold => [0.457, 0.457],
