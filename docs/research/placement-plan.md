@@ -27,18 +27,19 @@ Advances depend only on the line's width and indents, so they stay valid when a 
 
 ## Units
 
-**Use `i32` in 1/1024 twip for widths and heights.** A half-point size times a 2048-unit font's advance is always a whole number of them, so sums are exact. All 12,014 blind lines come out the same with integers. The range is ±1,456 inches; use `i64` for sums over a document.
+**Use `i32` in 1/1024 twip for widths** and `i32` in 1/4096 pt for heights and vertical positions, as Word does. Keep them apart: 1 pt is 20,480 of the first and 4,096 of the second. A half-point size times a 2048-unit font's advance is always a whole number of them, so sums are exact. All 12,014 blind lines come out the same with integers. The range is ±1,456 inches; use `i64` for sums over a document.
 
 | Now `f32` points | Becomes |
 | --- | --- |
 | `Cluster.adv`, `gap`, `squeeze`, `reach`; `xs`, `advs`; line widths | `i32` 1/1024 twip |
-| `LineBox` heights; the page cursor in `flow.rs`; table row heights | `i32` 1/1024 twip |
-| Indents, tabs, margins, spacing | the model's twips × 1024 |
+| `LineBox` heights; the page cursor in `flow.rs`; table row heights | `i32` 1/4096 pt, each line rounded once |
+| Indents, tabs, side margins | the model's twips × 1024 |
+| Top and bottom margins, paragraph spacing | twips × 204.8, rounded |
 | Drawings, equations, hit-test results | `f32` points, converted at the edge |
 
 Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn't measured; round each advance to the nearest unit.
 
-**Tolerances:** `TEXT_FIT_EPS` becomes 2 units, which is what Word allows. The 0.01 and 0.001 pt page-fit tolerances go in step 4, each tested on its own. The 0.01 pt comparisons in `build_frags` become "not equal".
+**Tolerances:** `TEXT_FIT_EPS` becomes 2 units, which is what Word allows. The 0.01 and 0.001 pt page-fit tolerances go too: Word has none, and `quire_place::pages::paginate` shows the rule. Test each on its own. The 0.01 pt comparisons in `build_frags` become "not equal".
 
 ## PDF
 
@@ -109,5 +110,5 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 
 - **Rules tuned to unrounded output** will shift at steps 3 and 4. Expect tests to fail that were never exact.
 - **Tables, frames and columns** may round their left edge differently from margins. Only margins and indents are measured.
-- **Page breaks** weren't part of the measurements.
-- **Remaining model errors:** about 0.5% of baselines by one dot, mostly at exact heights nobody types by hand, and 1–2% of justified lines by one dot between two letters.
+- **Page breaks** are measured for plain text only. Footnotes, tables, floating objects, `contextualSpacing` and the document grid aren't.
+- **Remaining model errors:** 1–2% of justified lines by one dot between two letters.

@@ -2,7 +2,7 @@
 
 Where Word puts each glyph and baseline in its PDF, measured in December 2026. [`crates/quire-place`](../../crates/quire-place/src/lib.rs) implements it, and [`tools/word_text.py`](../../tools/word_text.py) is the same model in Python. The generators, Word's PDFs and all checks are in `quire-corpus/sweep/phase2-text/` (first study) and `phase2-place/` (corrections and the Rust comparison).
 
-**Reference:** Word 16.0.20729 (en-US), Windows 26300, PDFs exported by Word itself (`ExportAsFixedFormat`) with Microsoft Print to PDF as the printer, 600 dpi, Windows' own font files. Fonts: Arial, Times New Roman, Calibri and Aptos in all four styles; Verdana, Cambria, Tahoma and Courier New regular. ASCII text, 8–36 pt. Other printers, screens and scripts weren't measured, nor were page breaks.
+**Reference:** Word 16.0.20729 (en-US), Windows 26300, PDFs exported by Word itself (`ExportAsFixedFormat`) with Microsoft Print to PDF as the printer, 600 dpi, Windows' own font files. Fonts: Arial, Times New Roman, Calibri and Aptos in all four styles; Verdana, Cambria, Tahoma and Courier New regular. ASCII text, 8–36 pt. Other printers, screens and scripts weren't measured.
 
 ## Match on unseen text
 
@@ -19,17 +19,29 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 
 **Rust against the model:** equal in every number for all 12,014 lines (583,229 glyphs) of the blind runs and 28,489 recorded calls from the other checks. Its 5,615 tabbed pieces equal Word's. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
 
+**Page breaks** (`pblind.py`): random documents of one to seven-line paragraphs with random spacing, widow control, keep lines, keep with next and page breaks before, in modes 11, 12, 14 and 15.
+
+| Blind run | Page breaks | Documents with every line on the right page | Baselines |
+| --- | --- | --- | --- |
+| Seed 1, 150 documents, first model | 547 of 562 | 141 | 8,235 of 8,237 |
+| Seed 2, 250 documents, after the keep with next fix for old modes | 965 of 965 before the closing line | 248 | 13,576 of 13,587 |
+| Seed 3, 350 documents, after the closing line (rule 17) | 1,338 of 1,339 | 349 | 19,488 of 19,496 |
+| Seed 4, 300 documents, after the two-line fix | 1,162 of 1,162 | 300 | 16,534 of 16,542 |
+| Seed 5, 300 documents, final model | 1,153 of 1,153 | 300 | 16,447 of 16,448 |
+
+The final model has every page break of all five seeds and 74,520 of their 74,521 baselines. It also has all 12,014 baselines of the older blind runs, which had 37 misses, and all 2,792 with exact heights, which had 330. The remaining line is one dot off, with two parts within 0.0004 dot of a half.
+
 ## Units
 
 | Unit | Used for |
 | --- | --- |
 | 1/2048 em × nominal size, exact | Layout widths and heights |
-| 1/1024 twip | Line fitting, line heights |
-| 1/786432 inch (1/8192 of a 96 dpi pixel) | Positions, just before they become dots |
+| 1/1024 twip | Line fitting |
+| 1/4096 pt | Line heights, paragraph spacing, page heights and vertical positions; every position, just before it becomes dots |
 | Dot: 1/600 inch = 2.4 twips = 0.12 pt | Everything printed: font size, advances, line positions |
 | 1/3000 inch = 0.024 pt | Numbers in the PDF |
 
-`round` is half up. `dots(v)` rounds to 1/786432 inch, then to a dot. This is why exact half dots go down for some twips (18 and 54 of every 60) and up for others (6, 30, 42).
+`round` is half up. `snap(v)` rounds to 1/4096 pt, and `dots(v)` rounds that to a dot. This is why exact half dots go down for some twips (18 and 54 of every 60) and up for others (6, 30, 42).
 
 **Two layers.** Line breaks and line heights use exact widths at the nominal size. Glyph positions are then rebuilt in whole dots at the rounded font size and pulled back towards the exact ones. Printed widths never change line breaks.
 
@@ -50,7 +62,7 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 
 10. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
 11. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
-12. **Line spacing** · *confirmed*, except some exact heights (see Unexplained). Heights stay exact and add up unrounded down the page.
+12. **Line spacing** · *confirmed*. Each line's height is `snap(ascent + descent + extra)`, rounded once as a whole. Tops add up in 1/4096 pt down the page: height, `snap(space before)` and `snap(space after)`.
 
     | Setting | Ascent (with gap) and descent |
     | --- | --- |
@@ -58,12 +70,25 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
     | Multiple above 1 | As they are; the extra goes below |
     | Multiple below 1 | Both multiplied |
     | At least | The extra goes above; it rounds separately from the font's own ascent |
-    | Exact | The height is rounded to 1/786432 inch. A fifth of it, rounded down, is below the baseline |
+    | Exact | A fifth of the height in 1/4096 pt, rounded down, is below the baseline |
 
 13. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
-14. **Baseline** · *confirmed*. With `t = dots(top)`, `a = dots(before) + dots(added space) + dots(ascent + gap)`, `d = dots(descent)`, `H` the exact height and `below` the extra plus space after:
-    - Something below: `t + max(a, dots(H + below) − d − dots(below))`, where `H` leaves out the extra.
-    - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If `a + d > dots(H)`, there's no space before and the descent has the smaller fraction or an equal one, `d` is one less.
+14. **Baseline** · *confirmed*. With `t = dots(top)`, `d = dots(descent)`, `below = dots(extra + space after)` and `H` the height with space before and after:
+    - Something below (`below > 0`): `t + a`, where `a = dots(before + added space) + dots(ascent + gap)`. The whole dots of the parts may miss the height's: with `off = dots(H) − below − d − a`, the line moves down a dot if `off ≥ 1` and up a dot if `off ≤ −2`, never more.
+    - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If the parts make more dots than `H`, space before and added space both round to 0, and the descent has the smaller fraction or an equal one, `d` is one less.
+
+## Pages
+
+`quire_place::pages::paginate` does all of this.
+
+15. **What fits** · *confirmed, all modes*. A line stays if `top + snap(before) + snap(ascent + descent)` is within the text area's height, with no tolerance: one unit of 1/4096 pt too many moves it. Space that "at least" adds above counts. The extra of multiple spacing and space after don't, so they may hang into the margin.
+16. **The first line on a page** · *confirmed*. Its space before is dropped after an automatic break, in every mode. Before "page break before", or a page break that starts the paragraph, mode 15 drops it, while modes 11, 12 and 14 keep it. A page break inside or at the end of the previous paragraph, or in one of its own, counts as automatic. On the document's first page it stays. What is dropped is the space left after rule 13, and it still rounds: the top becomes the text area's minus that space, and rule 14 runs with it.
+17. **Where a page may end** · *confirmed*. Take the last line that fits, then go back to the last place that respects all settings:
+    - Not after a paragraph with keep with next; not inside one with keep lines.
+    - With widow control, at least two of the paragraph's lines on each side. For a paragraph that began on an earlier page, only its lines on this page count.
+    - In modes 11, 12 and 14, not inside a paragraph with keep with next either, if all of it fitted. It moves whole.
+    - If no place is left, give up keep with next, then keep lines, then widow control.
+    - A last paragraph with keep with next acts as if an empty line in the document's default paragraph style followed. If that line doesn't fit, with its space before, the kept paragraphs move.
 
 ## Hinted widths
 
@@ -84,7 +109,7 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 
 ## PDF numbers
 
-- **Page coordinates** · *likely*. `u = round(round16(dot × S))` in 1/3000 inch, where `round16` rounds to 1/16, then `u × 0.024` in five significant digits. `S = 5 × h/(h − 4)`, with `h` the page size in 0.01 mm. Letter's height needs `h = 27900` instead of 27940. The numbers differ from exact dots by up to about 5 units over a page.
+- **Page coordinates** · *likely*. `u = round(round16(dot × S))` in 1/3000 inch, where `round16` rounds to 1/16, then `u × 0.024` in five significant digits. `S = 5 × h/(h − 4)`, with `h` the page size in 0.01 mm. Letter's height needs `h = 27900` instead of 27940, and A4 needs `S = 5 + 4.7288/7016` down and `5 + 4.728/4961` across. The numbers differ from exact dots by up to about 5 units over a page.
 - **`TJ`** · *confirmed*. In single precision, sum the font's `/Widths` / 1000 and the printed advances / font size separately. When they differ by 0.003 or more, write `trunc(difference × 1000 + 0.5)` and reset both sums. Rounded `/Widths` explain most numbers; they aren't spacing.
 - **`/Widths`** · *confirmed*. Classic GDI widths (`GetCharWidth32`) at an em of 1000. They equal the design widths rounded, except for 86 of 30,775 measured characters, such as Calibri `i` and `l` (230, not 229) and Verdana `i` and `l` (272, not 274). `quire_place::pdf::width` has them.
 - **`Tc`** · *likely*. If the first seven advances all differ from `/Widths` by the same amount within 0.01 pt, that amount is written as `Tc` and the rest as `TJ`.
@@ -95,13 +120,11 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 
 ## Compatibility modes
 
-One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 and the cuts every 256 characters depend on the mode.
+One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and the cuts every 256 characters depend on the mode.
 
 ## Unexplained
 
 - **Inside justified lines.** In about 1% of them two neighbouring letters share a dot differently. The correction is within 0.0005 dot of a tie there, and no way of rounding the shares explains all cases. The line's end is right.
-- **Exact heights 102, 126 or 150 twips past a multiple of 300.** The baseline is one dot lower than predicted: always for the first two, and for some neighbours of the third. Heights in whole or half points are never 102 or 126, and match in 442 of 449 lines, so Word's own settings rarely show it. Of other heights, about 1 in 30 is off by a dot, where the line's top or bottom is within 0.002 dot of a half.
-- **Multiple and "at least" spacing.** About 1 line in 200 sits one dot off, also with a top or bottom within 0.01 dot of a half.
 - **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
 - **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
@@ -111,7 +134,7 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 and the cuts
 ## What a layout engine needs
 
 - **Two results per line.** Exact widths decide breaks, heights and alignment space. Device positions come from a separate step that knows the resolution. Don't feed printed widths back into layout.
-- **Units.** Exact font units × size in 64-bit floats, or integers of at least 1/1024 twip. A 32-bit float in points is too coarse for the ties above. Line tops must add up unrounded over the whole page.
+- **Units.** Exact font units × size in 64-bit floats, or integers of at least 1/1024 twip. A 32-bit float in points is too coarse for the ties above. Line heights are whole numbers of 1/4096 pt and add up exactly over the page.
 - **Per glyph:** ID, character cluster, exact shaped advance, whole-dot advance.
 - **Per line:** exact top, space before, ascent with gap, descent, extra and space after, kept apart; the exact width; printed start and baseline in dots; and whether it was squeezed or justified.
 - **Per run:** nominal size, and em in dots for the device.

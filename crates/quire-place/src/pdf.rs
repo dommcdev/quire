@@ -36,9 +36,22 @@ impl Scale {
 impl Page {
     pub fn new(width_twips: f64, height_twips: f64) -> Self {
         let [width, height] = [width_twips, height_twips].map(|v| super::round(v / super::TWIPS));
-        // Letter's height was measured; the rule that gives it isn't known.
-        let down = if height == 6600 { Scale::Double((5 * 27900) as f64 / 27896.0) } else { Scale::new(height) };
-        Self { height, across: Scale::new(width), down }
+        // Letter's and A4's were measured; the rule that gives them isn't known.
+        let across = if width == 4961 {
+            Scale::Double(5.0 + 4.728 / 4961.0)
+        } else {
+            Scale::new(width)
+        };
+        let down = match height {
+            6600 => Scale::Double((5 * 27900) as f64 / 27896.0),
+            7016 => Scale::Double(5.0 + 4.7288 / 7016.0),
+            _ => Scale::new(height),
+        };
+        Self {
+            height,
+            across,
+            down,
+        }
     }
 
     pub fn x(&self, dot: i32) -> String {
@@ -66,7 +79,11 @@ pub fn number(v: f64, digits: i32) -> String {
     if carried < places(v) {
         s = format!("{v:.carried$}");
     }
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').into() } else { s }
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').into()
+    } else {
+        s
+    }
 }
 
 /// Where hinting moves a width of `/Widths` to the other side of a half, or further: family, bold,
@@ -103,9 +120,21 @@ static WIDTHS: &[(&str, bool, bool, &str, i32)] = &[
 
 /// A glyph's entry in `/Widths`: what Windows' GDI gives at an em of 1000. `advance` is its design
 /// width in Word's font.
-pub fn width(family: &str, bold: bool, italic: bool, c: char, advance: i32, units_per_em: i32) -> i32 {
-    let measured = |w: &&(&str, bool, bool, &str, i32)| (w.1, w.2) == (bold, italic) && w.0.eq_ignore_ascii_case(family) && w.3.contains(c);
-    WIDTHS.iter().find(measured).map_or_else(|| (advance * 2000 + units_per_em).div_euclid(2 * units_per_em), |w| w.4)
+pub fn width(
+    family: &str,
+    bold: bool,
+    italic: bool,
+    c: char,
+    advance: i32,
+    units_per_em: i32,
+) -> i32 {
+    let measured = |w: &&(&str, bool, bool, &str, i32)| {
+        (w.1, w.2) == (bold, italic) && w.0.eq_ignore_ascii_case(family) && w.3.contains(c)
+    };
+    WIDTHS.iter().find(measured).map_or_else(
+        || (advance * 2000 + units_per_em).div_euclid(2 * units_per_em),
+        |w| w.4,
+    )
 }
 
 /// A printed advance or font size in points, as Word calculates with it.
@@ -115,7 +144,9 @@ pub fn points_f32(dots: i32) -> f32 {
 
 /// The font size as written: 11 pt is 11.04.
 pub fn font_size(em: i32) -> f32 {
-    number(f64::from(em) * super::DOT, 5).parse().unwrap_or_default()
+    number(f64::from(em) * super::DOT, 5)
+        .parse()
+        .unwrap_or_default()
 }
 
 /// Where Word starts a new text operation in `line` of a paragraph, as indices into the paragraph's
@@ -123,7 +154,12 @@ pub fn font_size(em: i32) -> f32 {
 ///
 /// `runs` holds where the paragraph's runs start, neighbours that look the same joined. `mode15` is
 /// Word's compatibility mode.
-pub fn operations(paragraph: &[char], line: Range<usize>, runs: &[usize], mode15: bool) -> Vec<usize> {
+pub fn operations(
+    paragraph: &[char],
+    line: Range<usize>,
+    runs: &[usize],
+    mode15: bool,
+) -> Vec<usize> {
     let mut starts = Vec::new();
     let (mut run, mut part) = (0, line.start);
     for i in line.clone() {
@@ -166,7 +202,11 @@ pub fn text_op(widths: &[i32], advances: &[i32], em: i32, adjust: &mut Vec<i32>)
     let inner = advances.len().saturating_sub(1);
     let off = |k: usize| points_f32(advances[k]) - widths[k] as f32 / 1000.0 * size;
     let same = inner > 0 && (0..inner.min(7)).all(|k| (off(k) - off(0)).abs() < 0.01);
-    let spacing = if same && off(0).abs() > 1e-5 { off(0) } else { 0.0 };
+    let spacing = if same && off(0).abs() > 1e-5 {
+        off(0)
+    } else {
+        0.0
+    };
     let (mut font, mut printed) = (0f32, 0f32);
     for k in 0..inner {
         font += widths[k] as f32 / 1000.0 + spacing / size;

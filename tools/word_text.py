@@ -89,32 +89,36 @@ def advances(ideals, natives):
         out += d; k = j
     return out
 
-U = 2457.6                                                    # layout unit: 1/1024 twip, per dot
-V = 786432 / 600                                              # positions go through 1/8192 of 1/96 inch on their way to dots
-def unit(v): return rnd(v * U) / U
-def dots(v): return rnd(rnd(v * V) / V)
+V = 4096 * DOT                                                # 1/4096 pt, per dot: every height and position is a whole number of these
+def units(v): return rnd(v * V + 1e-7)
+def snap(v): return units(v) / V
+def dots(v): return rnd(units(v) / V)
 
 class Box:
     """One line's vertical parts in dots: space before, ascent (with the font's line gap and `lead`), descent, extra below.
-    lead: the part of the ascent that "at least" spacing added."""
+    lead: the part of the ascent that "at least" spacing added. The next line's top is this one's plus `height` and snap(space after).
+    fit: what has to fit on the page."""
     def __init__(s, before, asc, desc, extra=0, lead=0):
-        s.before, s.asc, s.desc, s.extra, s.lead = before, asc, desc, extra, lead; s.height = before + asc + desc + extra
+        s.before, s.asc, s.desc, s.extra, s.lead = snap(before), asc, desc, extra, lead
+        s.fit = s.before + snap(asc + desc); s.height = s.before + snap(asc + desc + extra)
 
 def line_box(asc, desc, gap, rule="auto", line=240, before=0):
     """asc, desc, gap: exact, in dots, the largest on the line; line: w:line; before: space above in dots."""
     a = asc + gap
-    if rule == "exact": H = rnd(line / 2.4 * V); d = H // 5; return Box(before, (H - d) / V, d / V)         # a fifth below the baseline, rounded down
+    if rule == "exact": H = units(line / 2.4); d = H // 5; return Box(before, (H - d) / V, d / V)   # a fifth below the baseline, rounded down
     if rule == "atLeast": b = max(a, line / 2.4 - desc); return Box(before, b, desc, 0, b - a)     # extra goes above
     k = line / 240
-    if k <= 1: return Box(before, unit(asc * k) + unit(gap * k), unit(desc * k))       # everything shrinks
-    return Box(before, a, desc, unit(asc * k) + unit(gap * k) + unit(desc * k) - a - desc)   # extra goes below
+    if k <= 1: return Box(before, a * k, desc * k)       # everything shrinks
+    return Box(before, a, desc, (a + desc) * (k - 1))   # extra goes below
 
 def baseline(top, box, after=0):
     """Whole-dot baseline of a line whose exact top is `top`; `after`: exact paragraph space below it."""
     t = dots(top); d = dots(box.desc); a = dots(box.before) + dots(box.asc); below = box.extra + after
-    H = box.height + after
-    if below: return t + max(dots(box.before) + dots(box.lead) + dots(box.asc - box.lead), dots(H) - d - dots(below))
-    if a + d > dots(H) and not box.before and box.desc % 1 < box.asc % 1 + 2 / V: d -= 1       # one dot too many; a tie cuts the descent
+    H = box.height + snap(after)
+    if dots(below):                                                   # the parts' whole dots may miss the height's; one dot of it moves the line
+        a = dots(box.before + box.lead) + dots(box.asc - box.lead); off = dots(H) - dots(below) - d - a
+        return t + a + (off > 0) - (off < -1)
+    if a + d > dots(H) and not dots(box.before) and not dots(box.lead) and box.desc % 1 < box.asc % 1 + 1 / V: d -= 1       # one dot too many; a tie cuts the descent
     return min(t + dots(H), dots(top + H)) - d
 
 def fit_end(dx, k, end, justified):
@@ -142,6 +146,44 @@ def place(ideals, natives, text, width, align="left", last=False, mode=15, end=N
     dx = fit_end(advances(u, v), k, end, False); free = end - sum(dx[:k])
     return {"right": free, "center": free // 2}.get(align, 0), dx
 
+# ---- pages -------------------------------------------------------------------------------------------------------
+class Par:
+    """A paragraph for `paginate`: its lines' boxes without space before, and spacing in dots."""
+    def __init__(s, boxes, before=0, after=0, widow=True, keep_lines=False, keep_next=False, page_break=False):
+        s.boxes, s.before, s.after, s.widow, s.keep_lines, s.keep_next, s.page_break = boxes, before, after, widow, keep_lines, keep_next, page_break
+
+def paginate(pars, area, mode=15, normal=None):
+    """[(page, exact baseline top, box, after)] per line, tops relative to the text area's; area: its exact height in dots.
+    normal: an empty paragraph in the document's default style. Word wants room for it below a last paragraph with keep with next."""
+    ghost = bool(normal and pars and pars[-1].keep_next)
+    if ghost: pars = pars + [normal]
+    L = []; prev = 0                                                  # (paragraph, line, net space before, space after)
+    for p in pars:
+        n = len(p.boxes)
+        for l in range(n): L.append((p, l, snap(max(p.before - prev, 0)) if l == 0 else 0, snap(p.after) if l == n - 1 else 0))
+        prev = p.after
+    def legal(j, level, full):                                        # may a page end before line j, if line `full` didn't fit?
+        p, l, *_ = L[j]; n = len(p.boxes)
+        if l == 0: return level > 0 or not L[j - 1][0].keep_next or p.page_break
+        if mode < 15 and not level and p.keep_next and L[full][0] is not p: return False     # moves whole to stay with the next
+        return level > 2 or (level > 1 or not p.keep_lines) and (not p.widow or min(l, j - start) >= 2 and n - l >= 2)   # two lines on each page
+    out = []; start = 0; page = 0; area = snap(area) + 1e-9
+    while start < len(L):
+        top = 0.0; j = start; res = []
+        while j < len(L):
+            p, l, b, a = L[j]; box = p.boxes[l]
+            if j > start and l == 0 and p.page_break: break
+            if j == start and page and not (mode < 15 and l == 0 and p.page_break): top -= b      # dropped, but it still rounds
+            x = Box(b, box.asc, box.desc, box.extra, box.lead)
+            if j > start and top + x.fit > area: break
+            res.append((page, top, x, a)); top += x.height + a; j += 1
+        if j < len(L) and not (L[j][1] == 0 and L[j][0].page_break):
+            for level in range(4):
+                c = [q for q in range(start + 1, j + 1) if legal(q, level, j)]
+                if c: j = c[-1]; break
+        out += res[:j - start]; start = j; page += 1
+    return out[:-1] if ghost else out
+
 # ---- PDF ---------------------------------------------------------------------------------------------------------
 class Page:
     """Whole dots -> the numbers in the PDF."""
@@ -149,7 +191,9 @@ class Page:
         s.w, s.h = rnd(wtw / 2.4), rnd(htw / 2.4)
         H = lambda n: rnd(n * 2540 / 600)                    # the page in 0.01 mm
         s.sx = f32(5 * H(s.w) / (H(s.w) - 4)); s.sy = f32(5 * H(s.h) / (H(s.h) - 4))
-        if s.h == 6600: s.sy = 5 * 27900 / 27896             # measured on Letter; the general rule is not known
+        if s.h == 6600: s.sy = 5 * 27900 / 27896             # measured: Letter and A4; the general rule is not known
+        if s.h == 7016: s.sy = 5 + 4.7288 / 7016
+        if s.w == 4961: s.sx = 5 + 4.728 / 4961
     @staticmethod
     def units(d, scale):
         return math.floor(math.floor(float((f32(d) if isinstance(scale, f32) else d) * scale * 16) + .5) / 16 + .5)      # 1/3000 inch

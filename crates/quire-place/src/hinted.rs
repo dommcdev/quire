@@ -23,12 +23,19 @@ static WIDTHS: &[u8] = include_bytes!("hinted_widths.bin");
 impl Face {
     /// `None` if the face follows the rule at every size, or wasn't measured.
     pub fn find(family: &str, bold: bool, italic: bool) -> Option<&'static Self> {
-        FACES.iter().find(|f| f.bold == bold && f.italic == italic && f.family.eq_ignore_ascii_case(family))
+        FACES
+            .iter()
+            .find(|f| f.bold == bold && f.italic == italic && f.family.eq_ignore_ascii_case(family))
     }
 
     /// Dots to add to the rule's width.
     fn exception(&self, c: char, em: i32) -> i32 {
-        let Ok(i) = self.chars.binary_search_by_key(&(c as u32), |&(c, _)| c.into()) else { return 0 };
+        let Ok(i) = self
+            .chars
+            .binary_search_by_key(&(c as u32), |&(c, _)| c.into())
+        else {
+            return 0;
+        };
         let mut at = self.chars[i].1 as usize;
         let mut next = || {
             let (mut n, mut shift) = (0, 0);
@@ -66,11 +73,21 @@ impl Face {
 
 /// The starting advance of `c` in dots at `em` dots. `advance` is its design width in Word's font,
 /// out of `units_per_em`. `face` is that font's, from [`Face::find`].
-pub fn starting_advance(face: Option<&Face>, c: char, advance: i32, units_per_em: i32, em: i32) -> i32 {
+pub fn starting_advance(
+    face: Option<&Face>,
+    c: char,
+    advance: i32,
+    units_per_em: i32,
+    em: i32,
+) -> i32 {
     // Widths round to 1/64 dot, then to a dot: up from 30/64 while the font is hinted.
     let whole = 2 * i64::from(units_per_em);
     let sixty_fourths = (i64::from(advance) * i64::from(em) * 128 + whole / 2).div_euclid(whole);
-    let bias = if face.is_some_and(|f| em >= f.unhinted_from) { 32 } else { 34 };
+    let bias = if face.is_some_and(|f| em >= f.unhinted_from) {
+        32
+    } else {
+        34
+    };
     ((sixty_fourths + bias) >> 6) as i32 + face.map_or(0, |f| f.exception(c, em))
 }
 
@@ -85,13 +102,23 @@ mod tests {
     #[test]
     fn the_rule_rounds_up_from_30_of_64() {
         // 48.471 and 48.438 dots
-        assert_eq!((width("Tahoma", false, 'T', 1196, 83), width("Unknown", false, 'x', 775, 128)), (49, 48));
+        assert_eq!(
+            (
+                width("Tahoma", false, 'T', 1196, 83),
+                width("Unknown", false, 'x', 775, 128)
+            ),
+            (49, 48)
+        );
     }
 
     #[test]
     fn measured_exceptions() {
         for (family, bold, c, advance, em, dots) in MEASURED {
-            assert_eq!(width(family, bold, c, advance, em), dots, "{family} {c} at {em}");
+            assert_eq!(
+                width(family, bold, c, advance, em),
+                dots,
+                "{family} {c} at {em}"
+            );
         }
     }
 
@@ -101,7 +128,11 @@ mod tests {
             assert!(f.chars.is_sorted_by(|a, b| a.0 < b.0));
             for &(c, _) in f.chars {
                 let c = char::from_u32(c.into()).unwrap();
-                assert!((8..=1000).any(|em| f.exception(c, em) != 0), "{} {c}", f.family);
+                assert!(
+                    (8..=1000).any(|em| f.exception(c, em) != 0),
+                    "{} {c}",
+                    f.family
+                );
                 assert_eq!((f.exception(c, 7), f.exception(c, 1001)), (0, 0));
             }
         }
