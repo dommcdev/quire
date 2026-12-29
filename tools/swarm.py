@@ -27,6 +27,8 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+import references
+
 CORPUS = os.environ.get(
     "QUIRE_CORPUS", os.path.expanduser("~/dev/projects/quire-corpus")
 )
@@ -547,7 +549,8 @@ def cmd_roundtrip(a):
 
 
 def cmd_word(a):
-    q, cache = STATE + "/word-queue", STATE + "/word-cache"
+    # Results from another build of Word are never reused.
+    q, cache = STATE + "/word-queue", STATE + "/word-cache/" + references.current()["word"]
     os.makedirs(q, exist_ok=True), os.makedirs(cache, exist_ok=True)
     keys = {}
     for f in a.files:

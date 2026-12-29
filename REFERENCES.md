@@ -63,6 +63,8 @@ These paths are relative to the project’s parent directory. They are **outside
 | --- | --- |
 | `../quire-corpus/sweep/` | `sweep.py`, `boundary.py`, `ledger.py`, `gen/`, `regress/`, Word cache, Python environment, `RUN.md` and `AGENT.md` |
 | `../quire-corpus/swarm/` | `baseline.json`, `base-cli`, `gate.jsonl`, `claim.py`, `found.md` (measured leads), `probes/` and the shared locks |
+| `../quire-corpus/gate/` | State of the new gate, `tools/gate.py`. Authors don't open `fresh.jsonl` or `made/`. |
+| `../quire-corpus/lo-references-20261217/`, `unusable.json` | The references from before the refresh, and the documents that can't be exact references |
 | `../quire-swarm/P*/` | Independent fixer worktrees. Check status before reuse. `gate/` belongs to the submission tool. |
 | `../quire-corpus/lo/`, `web/` | LibreOffice fixtures and sampled web documents. Use aggregate reports for evaluation. Only inspect explicitly assigned visible cases. |
 | `../quire-corpus/web-tools/` | `fetch.py`, `word_refs.py`, `measure.py` for fresh batches. The coordinator keeps unseen files separate from fixers. |
@@ -96,7 +98,7 @@ OUT=$(mktemp -d /tmp/opencode/quire-run.XXXXXX)
 
 ## Submit a compatibility fix
 
-**Paused for layout fixes since 28 December 2026.** The gate's pass rule is being replaced; see [TODO.md](TODO.md). The steps below describe the old workflow.
+**Paused for layout fixes since 28 December 2026.** The gate's pass rule is being replaced; see [TODO.md](TODO.md). The new gate, `tools/gate.py`, is ready for review: see [docs/gate.md](docs/gate.md) for submitting and [rules/README.md](rules/README.md) for writing a rule's cases. The steps below describe the old workflow.
 
 1. In a clean assigned worktree, `git merge swarm/main`. Claim one cause with `python3 "$LAB/swarm/claim.py" ID "cause"`. Keep agents on distinct questions, normally at most four at once.
 2. Write a **new** focused test file under `crates/quire-layout/tests/` or `crates/quire-formats/tests/` using synthetic content and Word’s numbers. Run `cargo test -p quire-layout --test TEST_NAME` or the equivalent for formats. Keep the editor and PDF consistent.

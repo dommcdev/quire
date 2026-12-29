@@ -1,0 +1,26 @@
+{
+ "outside": {
+  "word": "16.0.20729.20116",
+  "windows": "26300.10251",
+  "locale": "en-US",
+  "interface": "en-US",
+  "normal_template": "e03ea28c1e3938dd6ac61cddd25d8c3270b59cff51f04b35bc960d26c4e2cc6c",
+  "printer": {
+   "device": "Microsoft Print to PDF",
+   "driver": "Microsoft Print To PDF",
+   "ticket": "b924db57d946988e09a0bfa6d05b482ff0cda80f64e14abc8eaf42a824b820fe"
+  },
+  "windows_fonts": "d22d4e5aefd2898c452bddc2bb0e038bb16abe2d1dc8fee58f9a5879197c0c1d"
+ },
+ "inside": {
+  "reference_fonts": {
+   "files": 122,
+   "sha256": "5841bee292e668521731078ab2fbe184beadd94f5e0cf61897569bc0400b8087"
+  },
+  "substitute_fonts": {
+   "files": 40,
+   "sha256": "c4b7e8ece172ab62423ab779a971be538aa7c2625b2f16b7169788b855a12f4b"
+  },
+  "comparison": "44481b87725b"
+ }
+}
