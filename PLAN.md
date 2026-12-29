@@ -11,8 +11,10 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 5. **Measure Word, then write the code.** Don't guess rules or tune to individual documents.
 6. **Common features first.** Rare ones matter too, but come later.
 7. **Build a solid foundation before adding layout rules.** Take the time to research, observe Word, build good tools and settle the architecture, even if that means going back a few steps.
-8. **Quire comes first, the spec later.** Derive the spec from the finished code and its measurements.
-9. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
+8. **Old tweaks may break.** When a measured rule replaces a workaround, remove the workaround, even if some documents look worse for a while. Note what got worse and why. Numbers measured in Word still count.
+9. **Quire comes first, the spec later.** Derive the spec from the finished code and its measurements.
+10. **Stay current on Rune.** It moves fast and Quire has no users yet, so update the pinned revision often. Check that layout and PDF output don't change.
+11. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
 
 ## Why we restarted · 28 December 2026
 

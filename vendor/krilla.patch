@@ -1,0 +1,253 @@
+diff --git a/vendor/krilla/Cargo.toml b/vendor/krilla/Cargo.toml
+index 9895fed..c13fc40 100644
+--- a/vendor/krilla/Cargo.toml
++++ b/vendor/krilla/Cargo.toml
+@@ -163,3 +163,7 @@ version = "0.8.0"
+ 
+ [dev-dependencies.pretty_assertions]
+ version = "1.4.1"
++
++# Cargo shows warnings of crates in the repository.
++[lints.rust]
++deprecated = "allow"
+diff --git a/vendor/krilla/src/content.rs b/vendor/krilla/src/content.rs
+index dd5b1cb..4f874bb 100644
+--- a/vendor/krilla/src/content.rs
++++ b/vendor/krilla/src/content.rs
+@@ -543,8 +543,10 @@ impl ContentBuilder {
+             .rd_builder
+             .register_resource(sc.register_font_identifier(font_identifier));
+         self.content.set_font(font_name.to_pdf_name(), size);
++        let placed = glyphs.first().and_then(|g| g.placed());
++        let up = if placed.is_some() { 1.0 } else { -1.0 };
+         self.content.set_text_matrix(
+-            Transform::from_row(1.0, 0.0, 0.0, -1.0, *cur_x, cur_y).to_pdf_transform(),
++            Transform::from_row(1.0, 0.0, 0.0, up, *cur_x, cur_y).to_pdf_transform(),
+         );
+ 
+         for glyph in glyphs {
+@@ -559,6 +561,11 @@ impl ContentBuilder {
+             }
+         }
+ 
++        if let Some(placed) = placed {
++            self.encode_placed_glyphs(cur_x, pdf_font, size, context_color, glyphs, placed.spacing);
++            return;
++        }
++
+         // If it's just a single glyph and without an x_offset, there is no need for individual
+         // positioning, so we can use `Tj` instead of `TJ`. The reason we're doing this is because
+         // Acrobat's copy-paste is a bit buggy if `/ActualText` is used at the end of a line, but
+@@ -579,6 +586,50 @@ impl ContentBuilder {
+         );
+     }
+ 
++    /// Encode glyphs with the numbers they bring along.
++    fn encode_placed_glyphs(
++        &mut self,
++        cur_x: &mut f32,
++        pdf_font: &dyn PdfFont,
++        size: f32,
++        context_color: rgb::Color,
++        glyphs: &[impl Glyph],
++        spacing: f32,
++    ) {
++        if spacing != 0.0 {
++            self.content.set_char_spacing(spacing);
++        }
++
++        self.scratch.clear();
++        let encoded = &mut self.scratch;
++        let mut positioned = self.content.show_positioned();
++        let mut items = positioned.items();
++
++        for (i, glyph) in glyphs.iter().enumerate() {
++            pdf_font
++                .get_gid(ColoredGlyph::new(glyph.glyph_id(), context_color))
++                .unwrap()
++                .encode_into(encoded);
++            *cur_x += glyph.x_advance(size);
++
++            let adjustment = glyph.placed().map_or(0, |p| p.adjustment);
++            if adjustment != 0 || i + 1 == glyphs.len() {
++                items.show(Str(encoded));
++                encoded.clear();
++            }
++            if adjustment != 0 {
++                items.adjust(adjustment as f32);
++            }
++        }
++
++        items.finish();
++        positioned.finish();
++
++        if spacing != 0.0 {
++            self.content.set_char_spacing(0.0);
++        }
++    }
++
+     fn encode_single_glyph(
+         &mut self,
+         cur_x: &mut f32,
+diff --git a/vendor/krilla/src/page.rs b/vendor/krilla/src/page.rs
+index e132577..b29ab45 100644
+--- a/vendor/krilla/src/page.rs
++++ b/vendor/krilla/src/page.rs
+@@ -6,7 +6,7 @@ use std::ops::DerefMut;
+ 
+ use pdf_writer::types::TabOrder;
+ use pdf_writer::writers::NumberTree;
+-use pdf_writer::{Chunk, Finish, Ref, TextStr};
++use pdf_writer::{Chunk, Finish, Name, Ref, TextStr};
+ 
+ use crate::chunk_container::ChunkContainer;
+ use crate::configure::validate::VersionedFeature;
+@@ -40,6 +40,8 @@ pub struct PageSettings {
+     trim_box: Option<Rect>,
+     /// The actual content boundaries
+     art_box: Option<Rect>,
++    /// Whether the page is a transparency group.
++    rgb_group: bool,
+ }
+ 
+ impl PageSettings {
+@@ -79,6 +81,13 @@ impl PageSettings {
+         self
+     }
+ 
++    /// Make the page a transparency group in DeviceRGB, as Word does. Renderers mix the edges of
++    /// shapes a little differently inside one.
++    pub fn with_rgb_group(mut self, rgb_group: bool) -> PageSettings {
++        self.rgb_group = rgb_group;
++        self
++    }
++
+     /// The current media box.
+     pub(crate) fn media_box(&self) -> Option<Rect> {
+         self.media_box
+@@ -174,6 +183,7 @@ impl Default for PageSettings {
+             bleed_box: None,
+             trim_box: None,
+             art_box: None,
++            rgb_group: false,
+         }
+     }
+ }
+@@ -441,6 +451,14 @@ impl InternalPage {
+             page.art_box(art_box.to_pdf_rect());
+         }
+ 
++        if self.page_settings.rgb_group {
++            let mut group = page.group();
++            group
++                .transparency()
++                .insert(Name(b"CS"))
++                .primitive(Name(b"DeviceRGB"));
++        }
++
+         if let Some(struct_parent) = self.struct_parent {
+             page.struct_parents(struct_parent);
+         }
+diff --git a/vendor/krilla/src/text/cid.rs b/vendor/krilla/src/text/cid.rs
+index 2c52127..41930f4 100644
+--- a/vendor/krilla/src/text/cid.rs
++++ b/vendor/krilla/src/text/cid.rs
+@@ -283,7 +283,15 @@ impl CIDFont {
+         }
+ 
+         // IN CID fonts, a upem value of 1000 is assumed for all fonts, so we need to convert.
+-        let to_pdf_units = |v: f32| v / self.font.units_per_em() * self.units_per_em();
++        let to_pdf_units = |v: f32| {
++            let v = v / self.font.units_per_em() * self.units_per_em();
++            // Replaced widths are whole numbers.
++            if self.font.has_replaced_widths() {
++                v.round()
++            } else {
++                v
++            }
++        };
+ 
+         let mut first = 0;
+         let mut width_writer = cid.widths();
+diff --git a/vendor/krilla/src/text/font.rs b/vendor/krilla/src/text/font.rs
+index 3d3ad7b..acf607f 100644
+--- a/vendor/krilla/src/text/font.rs
++++ b/vendor/krilla/src/text/font.rs
+@@ -37,6 +37,15 @@ impl Font {
+         Self::new_variable(data, index, &[])
+     }
+ 
++    /// Like [`Font::new`], but with other advance widths in the PDF: in 1/1000 em, by glyph ID.
++    /// Glyphs past the end keep the font's own.
++    pub fn new_with_widths(data: Data, index: u32, widths: Arc<[u16]>) -> Option<Self> {
++        let mut font_info = FontInfo::new(data.as_ref(), index, &[])?;
++        font_info.widths = Some(widths);
++
++        Font::new_with_info(data, Arc::new(font_info))
++    }
++
+     /// Like [`Font::new`], creates a new font from some data, but allows you to specify
+     /// variation coordinates in case the font is variable.
+     pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
+@@ -149,8 +158,17 @@ impl Font {
+         self.0.font_data.clone()
+     }
+ 
++    pub(crate) fn has_replaced_widths(&self) -> bool {
++        self.0.font_info.widths.is_some()
++    }
++
+     #[inline]
+     pub(crate) fn advance_width(&self, glyph_id: GlyphId) -> Option<f32> {
++        let widths = self.0.font_info.widths.as_deref().unwrap_or_default();
++        if let Some(&width) = widths.get(glyph_id.to_u32() as usize) {
++            return Some(width as f32 / 1000.0 * self.units_per_em());
++        }
++
+         self.glyph_metrics().advance_width(glyph_id.to_skrifa())
+     }
+ }
+@@ -230,6 +248,7 @@ pub(crate) struct FontInfo {
+     has_cff: bool,
+     has_cff2: bool,
+     stretch: FiniteF32,
++    widths: Option<Arc<[u16]>>,
+ }
+ 
+ struct Repr {
+@@ -333,6 +352,7 @@ impl FontInfo {
+             stretch,
+             italic_angle,
+             global_bbox,
++            widths: None,
+         })
+     }
+ 
+diff --git a/vendor/krilla/src/text/glyph/mod.rs b/vendor/krilla/src/text/glyph/mod.rs
+index 83d3f55..e585122 100644
+--- a/vendor/krilla/src/text/glyph/mod.rs
++++ b/vendor/krilla/src/text/glyph/mod.rs
+@@ -103,6 +103,23 @@ pub trait Glyph {
+     /// A location identifying the glyph. If set, `krilla` will automatically call
+     /// `set_location` before processing the glyph.
+     fn location(&self) -> Option<crate::surface::Location>;
++    /// The numbers to write if the glyph's place is already final. All glyphs drawn together must
++    /// agree on whether they have them.
++    ///
++    /// The start point of such glyphs is written as it is, in a coordinate system whose y axis
++    /// points up. Offsets are ignored. The advance only matters where a run has to be interrupted.
++    fn placed(&self) -> Option<Placed> {
++        None
++    }
++}
++
++/// The final numbers of a glyph.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Placed {
++    /// The number after the glyph in the `TJ` array, or 0 for none.
++    pub adjustment: i32,
++    /// The run's character spacing (`Tc`).
++    pub spacing: f32,
+ }
+ 
+ /// A glyph type that implements `Glyph`.

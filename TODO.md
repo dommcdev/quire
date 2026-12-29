@@ -10,16 +10,17 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 
 - [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
 - [x] Record the reference environment and test that Word's exports repeat. See [docs/reference-environment.md](docs/reference-environment.md).
-- [x] Turn off Word and Windows updates, and export the 17 December references again, keeping the old copies. 87 of 1,730 had changed.
+- [x] Turn off Word and Windows updates (`updates-off.ps1` in the lab; `updates-on.ps1` undoes it).
+- [x] Export the 1,730 LibreOffice references of 17 December again, keeping the old copies. 87 had changed.
 - [ ] Check whether the 904 web references change when documents with missing fonts get their own Word session.
 - [x] Build and validate the exact comparison tool: `tools/exact.py`.
 - [x] Build the new merge gate: [docs/gate.md](docs/gate.md).
 - [ ] Review it and switch over. Don't submit layout fixes until then.
-- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: the last letters of justified lines, a few exact heights, hinted widths.
+- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; letter spacing, scaled text and other scripts.
 - [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
   - [ ] Fonts: same layout with real fonts and substitutes. Today 9 layout tests fail with the real fonts, 11 with the East Asian ones.
   - [ ] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen.
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md). Pages drawn straight from the rules, without Quire's layout, already match Word pixel for pixel in all four fonts. Next: connect it to layout, after the font work.
   - [ ] Pages and tables: same units.
 - [ ] Recheck old rules that may only hide the errors fixed above.
 - [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.

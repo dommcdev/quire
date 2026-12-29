@@ -1,6 +1,8 @@
 //! PDF export: draws the laid-out pages (the same display list the screen draws) with embedded,
 //! subset fonts, so the PDF matches what you see.
 
+pub mod placed;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

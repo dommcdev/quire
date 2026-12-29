@@ -1,7 +1,7 @@
 """Standalone model of how Word 16 sets plain text and writes it to PDF.
 
 Units: layout in 600 dpi printer dots ("dots", 1 dot = 2.4 twips = 0.12 pt), PDF space in 1/3000 inch.
-No Word, PDF or lab code in here; the lab in quire-corpus/sweep/phase2-text compares it with Word.
+No Word, PDF or lab code in here. crates/quire-place is the same model in Rust, and quire-corpus/sweep/phase2-place compares both with Word.
 """
 import math, re
 import numpy as np
@@ -12,6 +12,10 @@ CAP = 1023               # a correction window never ends past this many dots
 SCALE = 1 + 1 / 12800    # layout position -> dots, inside a window
 
 def rnd(v): return math.floor(v + .5)
+def add(vs):
+    t = 0.0                                              # plain additions; Python's sum() corrects rounding errors
+    for v in vs: t += v
+    return t
 def em_dots(size): return rnd(size / DOT + 1e-9)
 
 # ---- fonts -------------------------------------------------------------------------------------------------------
@@ -27,10 +31,13 @@ def line_metrics(hhea, os2, use_typo):
     return a, d, max(0, hhea[2] - (a + d - hhea[0] - hhea[1]))
 
 class Run:
-    """advances: for kerned or ligated text, each character's shaped design advance (0 inside a ligature)."""
-    def __init__(s, text, face, size, advances=None): s.text, s.face, s.size, s.advances = text, face, size, advances
+    """advances: for kerned or ligated text, each character's shaped design advance (0 inside a ligature).
+    old_kern: the kerning comes from an old `kern` table, all of it on the first letter of a pair."""
+    def __init__(s, text, face, size, advances=None, old_kern=False): s.text, s.face, s.size, s.advances, s.old_kern = text, face, size, advances, old_kern
     def units(s, i): return s.advances[i] if s.advances else s.face.units(s.text[i])
-    def natives(s, i, em): return rnd(s.advances[i] * em / 2048) if s.advances else s.face.native(s.text[i], em)
+    def natives(s, i, em):
+        if s.old_kern: return s.face.native(s.text[i], em) + rnd((s.advances[i] - s.face.units(s.text[i])) * s.size / 2048 / DOT)     # scaled at the exact size, unlike shaped advances
+        return rnd(s.advances[i] * em / 2048) if s.advances else s.face.native(s.text[i], em)
 
 # ---- lines -------------------------------------------------------------------------------------------------------
 def ideal(face, size, ch): return face.units(ch) * size / 2048 / DOT
@@ -66,9 +73,8 @@ def wrap(runs, width_twips, squeeze=False):
     return out
 
 # ---- advances ----------------------------------------------------------------------------------------------------
-def advances(ideals, natives, end=None):
-    """Whole-dot advances of one line's glyphs from their layout widths and native widths, both in dots.
-    end: where the last glyph must end, if that is fixed."""
+def advances(ideals, natives):
+    """Whole-dot advances of one line's glyphs from their layout widths and native widths, both in dots."""
     out = []; k = 0; n = len(ideals)
     while k < n:
         x = 0.0; j = k
@@ -76,9 +82,8 @@ def advances(ideals, natives, end=None):
         d = list(natives[k:j]); x = 0.0; p = 0
         for m in range(len(d)):
             x += ideals[k + m]; p += d[m]
-            e = p - rnd(x * SCALE); fix = abs(e) >= 2
-            if end is not None and k + m == n - 1: g = p - (end - sum(out)); fix = fix or abs(g) >= 2; e = g
-            if m and fix and e:
+            e = p - rnd(x * SCALE)
+            if m and abs(e) >= 2:
                 c = 1 if e > 0 else -1; d[m - 1] -= c; p -= c; e -= c
             if m == len(d) - 1: d[m] -= e
         out += d; k = j
@@ -90,15 +95,16 @@ def unit(v): return rnd(v * U) / U
 def dots(v): return rnd(rnd(v * V) / V)
 
 class Box:
-    """One line's vertical parts in dots: space before, ascent (with the font's line gap), descent, extra below."""
-    def __init__(s, before, asc, desc, extra=0):
-        s.before, s.asc, s.desc, s.extra = before, asc, desc, extra; s.height = before + asc + desc + extra
+    """One line's vertical parts in dots: space before, ascent (with the font's line gap and `lead`), descent, extra below.
+    lead: the part of the ascent that "at least" spacing added."""
+    def __init__(s, before, asc, desc, extra=0, lead=0):
+        s.before, s.asc, s.desc, s.extra, s.lead = before, asc, desc, extra, lead; s.height = before + asc + desc + extra
 
 def line_box(asc, desc, gap, rule="auto", line=240, before=0):
     """asc, desc, gap: exact, in dots, the largest on the line; line: w:line; before: space above in dots."""
     a = asc + gap
-    if rule == "exact": H = rnd(line / 2.4 * V) / V; return Box(before, H * .8, H * .2)   # 80% above the baseline
-    if rule == "atLeast": return Box(before, max(a, line / 2.4 - desc), desc)         # extra goes above
+    if rule == "exact": H = rnd(line / 2.4 * V); d = H // 5; return Box(before, (H - d) / V, d / V)         # a fifth below the baseline, rounded down
+    if rule == "atLeast": b = max(a, line / 2.4 - desc); return Box(before, b, desc, 0, b - a)     # extra goes above
     k = line / 240
     if k <= 1: return Box(before, unit(asc * k) + unit(gap * k), unit(desc * k))       # everything shrinks
     return Box(before, a, desc, unit(asc * k) + unit(gap * k) + unit(desc * k) - a - desc)   # extra goes below
@@ -107,9 +113,18 @@ def baseline(top, box, after=0):
     """Whole-dot baseline of a line whose exact top is `top`; `after`: exact paragraph space below it."""
     t = dots(top); d = dots(box.desc); a = dots(box.before) + dots(box.asc); below = box.extra + after
     H = box.height + after
-    if below: return t + max(a, dots(H) - d - dots(below))
-    if a + d > dots(H) and box.desc % 1 < box.asc % 1: d -= 1                          # one dot too many
+    if below: return t + max(dots(box.before) + dots(box.lead) + dots(box.asc - box.lead), dots(H) - d - dots(below))
+    if a + d > dots(H) and not box.before and box.desc % 1 < box.asc % 1 + 2 / V: d -= 1       # one dot too many; a tie cuts the descent
     return min(t + dots(H), dots(top + H)) - d
+
+def fit_end(dx, k, end, justified):
+    """The last visible glyph (k - 1) of a justified line ends on the margin; that of other lines may not pass it.
+    Trailing spaces took part in the correction and hang."""
+    g = sum(dx[:k]) - end
+    if k and (justified and g or g > 0):
+        if k > 1 and abs(g) >= 2: c = 1 if g > 0 else -1; dx[k - 2] -= c; g -= c
+        dx[k - 1] -= g
+    return dx
 
 def place(ideals, natives, text, width, align="left", last=False, mode=15, end=None):
     """(shift in dots, advances) of one line. width: exact text width in dots; end: its whole-dot
@@ -119,12 +134,12 @@ def place(ideals, natives, text, width, align="left", last=False, mode=15, end=N
     if align == "both" and not last:
         s = [i for i in range(k) if text[i] == " "]
         if s:
-            free = width - sum(u[:k]); total = sum(u[i] for i in s)
+            free = width - add(u[:k]); total = add(u[i] for i in s)
             # From mode 15 on spaces grow in proportion to their widths, up to half; what's left is shared equally.
             part = min(free / total, .5) if mode >= 15 else 0
             for i in s: e = u[i] * part + (free - part * total) / len(s); u[i] += e; v[i] += rnd(e * SCALE)
-            return 0, advances(u[:k], v[:k], end) + v[k:]                  # ends on the margin; trailing spaces hang
-    dx = advances(u, v); free = end - sum(dx[:k])
+            return 0, fit_end(advances(u, v), k, end, True)
+    dx = fit_end(advances(u, v), k, end, False); free = end - sum(dx[:k])
     return {"right": free, "center": free // 2}.get(align, 0), dx
 
 # ---- PDF ---------------------------------------------------------------------------------------------------------

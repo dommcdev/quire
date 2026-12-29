@@ -1,6 +1,6 @@
 # How Word positions plain text
 
-Where Word puts each glyph and baseline in its PDF, measured in December 2026. [`tools/word_text.py`](../../tools/word_text.py) implements it. The generators, Word's PDFs and all checks are in `quire-corpus/sweep/phase2-text/`.
+Where Word puts each glyph and baseline in its PDF, measured in December 2026. [`crates/quire-place`](../../crates/quire-place/src/lib.rs) implements it, and [`tools/word_text.py`](../../tools/word_text.py) is the same model in Python. The generators, Word's PDFs and all checks are in `quire-corpus/sweep/phase2-text/` (first study) and `phase2-place/` (corrections and the Rust comparison).
 
 **Reference:** Word 16.0.20729 (en-US), Windows 26300, PDFs exported by Word itself (`ExportAsFixedFormat`) with Microsoft Print to PDF as the printer, 600 dpi, Windows' own font files. Fonts: Arial, Times New Roman, Calibri and Aptos in all four styles; Verdana, Cambria, Tahoma and Courier New regular. ASCII text, 8–36 pt. Other printers, screens and scripts weren't measured, nor were page breaks.
 
@@ -12,8 +12,12 @@ Predictions were saved before Word printed the documents: random text, fonts, st
 | --- | --- | --- | --- | --- |
 | Seed 7001, 100 documents | 1,605 of 1,605 | 1,601 of 1,605 (99.8%) | 74,938 of 75,175 (99.7%) | 1,470 of 1,605 (91.6%) |
 | Seed 7002, 180 documents, after two fixes | 2,822 of 2,822 | 2,817 of 2,822 (99.8%) | 130,816 of 130,912 (99.93%) | 2,781 of 2,822 (98.5%) |
+| Seed 8001, 240 documents, after the line-end and spacing fixes | 3,754 of 3,754 | 3,735 of 3,754 (99.5%) | 179,427 of 179,601 (99.90%) | 3,720 of 3,754 (99.1%) |
+| Seed 8102, 150 documents, after the Tahoma fix | 2,301 of 2,301 | 2,283 of 2,301 (99.2%) | 118,882 of 119,185 (99.7%) | 2,264 of 2,301 (98.4%) |
 
-A glyph counts only if the number in the PDF is identical. In seed 7002, 37 of the 41 inexact lines are justified, and all 5 wrong baselines are off by one dot in documents with mixed spacing. A third blind run by the coordinator (seed 9417, 60 documents) matched 968 of 968 line breaks, 966 of 968 baselines and 46,415 of 46,491 glyphs. The fixes between the first two runs were how margins on half dots round, and where indented centred and right-aligned lines end.
+A glyph counts only if the number in the PDF is identical, and an exact line has every horizontal number right. The later seeds are harder on purpose: half their lines are justified, exact heights are any number of twips, and in seed 8102 every paragraph is kerned and 42% are Tahoma. In seed 8001, 1,358 of 1,390 lines from justified documents are exact (97.7%, from about 93%). In seed 8102 all 280 Tahoma lines that aren't justified are exact, and 665 of 684 that are. A blind run by the coordinator with the first model (seed 9417, 60 documents) matched 968 of 968 line breaks, 966 of 968 baselines and 46,415 of 46,491 glyphs.
+
+**Rust against the model:** equal in every number for all 12,014 lines (583,229 glyphs) of the blind runs and 28,489 recorded calls from the other checks. Its 5,615 tabbed pieces equal Word's. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
 
 ## Units
 
@@ -34,49 +38,73 @@ A glyph counts only if the number in the PDF is identical. In seed 7002, 37 of t
 1. **Font size** · *confirmed*. `em = round(size / 0.12)` dots, so 11 pt prints as 92 dots, 11.04 pt.
 2. **Line fitting** · *confirmed*. Words fit while the exact width without trailing spaces is ≤ the line width + 2/1024 twip. Lines may end after a space or after a hyphen between letters.
 3. **Squeezed spaces** · *confirmed*. In justified text of mode 15 one more word stays if the spaces shrink by at most a quarter, and by at most half of what each would stretch without that word. Modes 11, 12 and 14 never squeeze Latin text.
-4. **Starting advances** · *confirmed*. Without kerning and ligatures: the advance of DirectWrite's `GetGdiCompatibleGlyphMetrics` with natural widths, at `em` pixels. With either on: `round(shaped advance at em)`, kerning included.
+4. **Starting advances** · *confirmed*. Without kerning and ligatures: the advance of DirectWrite's `GetGdiCompatibleGlyphMetrics` with natural widths, at `em` pixels (see [Hinted widths](#hinted-widths)). With either on: `round(shaped advance at em)`, kerning included.
 5. **Correction** · *confirmed*. Go through the line in windows. A window takes glyphs while `R(X) ≤ 1023`, where X is the exact width from the window's start and `R(X) = round(X × (1 + 1/12800))`. At each glyph, if the printed width differs from `R(X)` by 2 dots or more, change the glyph before it by one dot. The window's last glyph takes what's left, so every window ends on `R(X)`. Runs, fonts and sizes don't interrupt windows.
-6. **Line start** · *confirmed*. `dots(margin) + dots(indent)`, rounded separately. The line's printed end is `dots(text width) − dots(indent)`. Right-aligned lines start at that end minus the printed width without trailing spaces; centred ones at half of it, rounded down.
-7. **Justification** · *likely*. Free width is shared equally among the spaces. In mode 15, spaces that kerning made unequal first grow in proportion to their widths, up to half. Each share is added to the space's exact width, and `round(share × (1 + 1/12800))` to its starting advance. The last visible glyph ends exactly on the margin.
-8. **Kerning** · *confirmed for OpenType `kern`*. All eight fonts match HarfBuzz's `kern`, `liga`, `clig` and `calt`. With ligatures on, a font that has only an old `kern` table (Tahoma) isn't kerned. With ligatures off it is, the whole amount on the first letter.
+6. **Line start** · *confirmed*. `dots(margin) + dots(indent)`, rounded separately. The line's printed end is `dots(text width) − dots(indent)`. Right-aligned lines start at that end minus the printed width without trailing spaces; centred ones at half of it, rounded down. If the printed line passes that end, its last visible glyphs take the difference as in rule 7.
+7. **Justification** · *likely*. Free width is shared equally among the spaces. In mode 15, spaces that kerning made unequal first grow in proportion to their widths, up to half. Each share is added to the space's exact width, and `round(share × (1 + 1/12800))` to its starting advance. The correction runs over the whole line, trailing spaces included. Then the last visible glyph is moved to end exactly on the margin: if it's off by 2 dots or more, the glyph before it takes one and it takes the rest.
+8. **Kerning** · *confirmed for OpenType `kern`*. All eight fonts match HarfBuzz's `kern`, `liga`, `clig` and `calt`. With ligatures on, a font that has only an old `kern` table (Tahoma) isn't kerned. With ligatures off it is, the whole amount on the first letter: its starting advance is the unkerned one of rule 4 plus `round(kern at the nominal size)`.
+
+9. **Tabs** · *confirmed for left-aligned lines that don't wrap*. A tab ends a piece of text, and the correction starts afresh after it. The next piece starts at `dots(margin) + dots(tab stop)`, minus its printed width at a right tab, or half of that rounded down at a centred one. The same holds for default stops. All 2,863 tabbed pieces of the first set start where predicted, and all 2,752 of a second, unseen set (6 fonts, 8–16 pt); every number inside them matches too. Decimal and bar tabs, pieces too wide for their stop and tabs in justified lines weren't measured.
 
 ## Vertical
 
-9. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
-10. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
-11. **Line spacing** · *confirmed*, except some exact heights (see Unexplained). Heights stay exact and add up unrounded down the page.
+10. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
+11. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
+12. **Line spacing** · *confirmed*, except some exact heights (see Unexplained). Heights stay exact and add up unrounded down the page.
 
     | Setting | Ascent (with gap) and descent |
     | --- | --- |
     | Single | As they are |
     | Multiple above 1 | As they are; the extra goes below |
     | Multiple below 1 | Both multiplied |
-    | At least | The extra goes above |
-    | Exact | 80% of the height above the baseline, 20% below |
+    | At least | The extra goes above; it rounds separately from the font's own ascent |
+    | Exact | The height is rounded to 1/786432 inch. A fifth of it, rounded down, is below the baseline |
 
-12. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
-13. **Baseline** · *confirmed*. With `t = dots(top)`, `a = dots(before) + dots(ascent + gap)`, `d = dots(descent)`, `H` the exact height and `below` the extra plus space after:
+13. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
+14. **Baseline** · *confirmed*. With `t = dots(top)`, `a = dots(before) + dots(added space) + dots(ascent + gap)`, `d = dots(descent)`, `H` the exact height and `below` the extra plus space after:
     - Something below: `t + max(a, dots(H + below) − d − dots(below))`, where `H` leaves out the extra.
-    - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If `a + d > dots(H)` and the descent has the smaller fraction, `d` is one less.
+    - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If `a + d > dots(H)`, there's no space before and the descent has the smaller fraction or an equal one, `d` is one less.
+
+## Hinted widths
+
+Rule 4's widths for unkerned text come from the fonts' hinting programs, but almost all follow one line of arithmetic: `floor((round(64 × advance at em) + 34) / 64)`.
+
+**Measured** on Windows for 60 faces of 18 families, about 550 characters each (Latin, Greek and Cyrillic), at every em from 8 to 1000 dots. At Word's half-point sizes from 6 to 72 pt the rule, with the switch for large sizes below, is right for 4,392,109 of 4,397,379 widths (99.88%).
+
+- **Faces that differ:** all four styles of Arial and Times New Roman, Verdana regular, Georgia italic and bold italic, Comic Sans, Palatino Linotype's styles and Franklin Gothic: 0.1–2% of their widths, nearly always by one dot. In Aptos one letter (ŀ) differs.
+- **No difference** at these sizes in Calibri, Cambria, Courier New, Tahoma, Trebuchet, Segoe UI, Consolas, Candara, Constantia or Corbel, apart from 6 widths of rare characters.
+- **Large sizes:** some fonts stop hinting: from em 401 (48 pt) in Franklin Gothic and three Palatino styles, from em 801 (96 pt) in Cambria, Segoe UI, Candara and Palatino. From there `34` in the rule becomes `32`, without exceptions.
+- **Effect:** with the rule alone, 0.2% of glyphs and 3.8% of unkerned blind lines print differently.
+
+**The table:** `quire_place::hinted` has all 41,543 exceptions from em 8 to 1000, for 45 faces. It takes 34 KB (11 KB deflated) plus 13 KB for the characters' index, and holds only numbers measured on Windows, so it works with substitute fonts. Rule and table together equal all 32,831,559 measured widths. `tools/gen-hinted-widths.py` packs it from the lab's `dw4.tsv`, which Windows takes about four minutes to produce.
+
+**FreeType can't replace the table.** Versions 35 and 40 of its interpreter were tried with two hinting targets, plain and with 6 or 16 times the horizontal resolution, on six faces. The best setting for each face reproduced at most 71% of the exceptions, and those that found many also got 90 or more plain widths wrong. Its version 40 [ignores horizontal hinting](https://freetype.org/freetype2/docs/hinting/subpixel-hinting.html) by design, and version 35 lacks ClearType's horizontal oversampling. It would also need Word's own font files.
+
+Fonts that weren't measured get the rule alone. OpenType fonts with PostScript outlines are among them.
 
 ## PDF numbers
 
 - **Page coordinates** · *likely*. `u = round(round16(dot × S))` in 1/3000 inch, where `round16` rounds to 1/16, then `u × 0.024` in five significant digits. `S = 5 × h/(h − 4)`, with `h` the page size in 0.01 mm. Letter's height needs `h = 27900` instead of 27940. The numbers differ from exact dots by up to about 5 units over a page.
 - **`TJ`** · *confirmed*. In single precision, sum the font's `/Widths` / 1000 and the printed advances / font size separately. When they differ by 0.003 or more, write `trunc(difference × 1000 + 0.5)` and reset both sums. Rounded `/Widths` explain most numbers; they aren't spacing.
+- **`/Widths`** · *confirmed*. Classic GDI widths (`GetCharWidth32`) at an em of 1000. They equal the design widths rounded, except for 86 of 30,775 measured characters, such as Calibri `i` and `l` (230, not 229) and Verdana `i` and `l` (272, not 274). `quire_place::pdf::width` has them.
 - **`Tc`** · *likely*. If the first seven advances all differ from `/Widths` by the same amount within 0.01 pt, that amount is written as `Tc` and the rest as `TJ`.
-- **Operations** · *likely*. A new one starts at each run, before and after a hyphen inside a word, and in long lines after 125, 250 and 256 glyphs, repeating every 256. Some lines split elsewhere for no known reason. Splits don't move glyphs, so the checks take them from Word's PDF.
+- **Operations** · *confirmed*. Each starts with fresh rounding, so where a line is cut affects its numbers. Cuts are at each run (runs that look the same are joined), before and after a hyphen inside a word, every 256 characters of a run in mode 15, and every 125 glyphs after the line's start or the last such cut. A space on one of the last two stands alone. This gives every cut in 6,576 of 6,593 blind lines. The paragraph mark is a space of its own.
+- **Page group** · *confirmed*. Every page is a transparency group in DeviceRGB. Without it, renderers give most letters' edges a shade up to 2 of 255 different.
+
+**All of this together is exact:** a page each of plain Arial, Times New Roman, Calibri and Aptos, placed by `quire_place` and written by the patched krilla without Quire's layout, has no differing pixel from Word's at 150 and 600 dpi, at 8, 9.5, 10.5, 11, 12 and 13 pt. Outlines, subsets, colour and drawing order don't stand in the way. `crates/quire-pdf/examples/placed_pages.rs` draws them and `pages.sh` in the lab compares.
 
 ## Compatibility modes
 
-One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 depend on the mode.
+One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 and the cuts every 256 characters depend on the mode.
 
 ## Unexplained
 
-- **End of justified lines.** In about 7% of them the last two letters share a dot differently than predicted. The line's end is right. A few left-aligned lines (2 of about 2,250) show the same before their trailing space.
-- **Multiple and mixed spacing.** 5 of about 2,270 lines of multiple spacing sit one dot lower than predicted, all with a top within 0.01 dot of a half. The 5 baselines of seed 7002 weren't traced.
-- **Exact heights on half dots.** All 91 lines at 12.3 and 16.5 pt are off by one dot, while all 99 at 9.9 and 18.9 pt are right. Only heights 6 twips past a multiple of 12 are affected.
-- **Hinted advances.** `floor(advance at em + 0.54)` equals DirectWrite's in 99.5% of glyphs, and 96% of lines then come out the same. The rest is hinting in Arial and Times New Roman; their font programs decide it. FreeType doesn't reproduce it as tried.
-- **Tahoma's old `kern` table** in justified lines, and a hyphen before a kerned letter: a dot or two off.
+- **Inside justified lines.** In about 1% of them two neighbouring letters share a dot differently. The correction is within 0.0005 dot of a tie there, and no way of rounding the shares explains all cases. The line's end is right.
+- **Exact heights 102, 126 or 150 twips past a multiple of 300.** The baseline is one dot lower than predicted: always for the first two, and for some neighbours of the third. Heights in whole or half points are never 102 or 126, and match in 442 of 449 lines, so Word's own settings rarely show it. Of other heights, about 1 in 30 is off by a dot, where the line's top or bottom is within 0.002 dot of a half.
+- **Multiple and "at least" spacing.** About 1 line in 200 sits one dot off, also with a top or bottom within 0.01 dot of a half.
+- **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
+- **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
+- **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
 - **Page scale** for paper other than Letter, Legal and A4.
 - **Squeezing at the limit.** One line was squeezed at 50.02% of the stretch.
 
@@ -89,4 +117,4 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3 and 7 depend on th
 - **Per run:** nominal size, and em in dots for the device.
 - **The correction runs over a line**, across runs and fonts, after alignment is known. It can't be done per run or cached per word.
 - **How much it matters:** a printed glyph starts at most 2.9 dots (0.35 pt) from its exact position, 0.5 dots in the median. Drawing exact advances therefore misses most glyphs by more than 0.02 pt.
-- **Hinted advances need a decision:** ship a table measured on Windows, reproduce the hinting, or accept linear widths for the 0.5%.
+- **Hinted advances:** the rule and small table [above](#hinted-widths).
