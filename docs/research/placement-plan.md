@@ -17,7 +17,7 @@ Layout decides lines, heights and pages from exact widths, as now. Placement the
 
 Advances depend only on the line's width and indents, so they stay valid when a paragraph moves. **Baselines depend on where the line lands on the page**, so `ParaPlace` gets one `i32` per line when pages are built, and the text edge as `dots(column left)`.
 
-**The display list** then hands out glyph runs: font, em, first position, glyphs with advances, and the text for copying. PDF and screen draw those and never shape. `Frag` stays for underlines, highlights and borders, with edges from the same dots.
+**The display list** then hands out glyph runs: font, em, first position, glyphs with advances, and the text for copying. PDF and screen draw those and never shape. `Frag` stays for borders. Underlines, strikethrough and highlights are bars in whole dots from `quire_place::marks`, with the text's own coordinates; they need each run's `post`, `OS/2` and `VDMX` values.
 
 **This removes:**
 
@@ -48,6 +48,7 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 - **krilla writes them** with the patch in `vendor/`, through `quire_pdf::placed`. Four plain pages at six sizes have no differing pixel from Word's. Ordinary text can stay on the old path in the same file. A font used by both needs the same whole `/Widths`.
 - **Page group:** turn on `with_rgb_group` for every page once text is placed. It changes the shade of nearly every letter's edge, so compare old and new output without it.
 - **Page scale:** the coordinates include Word's scale, slightly over 5 units a dot. Letter, Legal and A4 are measured. For other sizes the general formula may be off by one unit of 0.024 pt.
+- **Underlines, strikethrough and highlights:** filled rectangles, left and bottom edges from `pdf::Page` like text. Highlights before the text, the others after it.
 - **Shapes and borders** keep today's coordinates until measured. Text may sit up to 0.12 pt from them.
 
 ## Screen
@@ -80,9 +81,12 @@ Each run is either *placed* or *plain*. Plain runs keep exact advances; each gly
 | Tabs in left-aligned lines | Placed, by the measured rule: each piece on its own |
 | Other tabs, inline objects | Text on each side is placed as its own piece, starting at its exact edge rounded to a dot |
 | Letter-spaced | Placed, with the trial rule in `word-text.md` (92% of lines exact) |
+| Underlined, struck, highlighted | Placed; dotted, dashed, thick and wavy lines keep today's patterns at the single line's place |
 | Scaled | Plain, with today's PDF correction |
 | Arabic, Hebrew, East Asian, Indic | Plain, whole clusters |
 | Vertical text, equations, ruby | As today |
+
+**Line heights with several fonts** need the tallest single run as well as the largest ascent and descent (`LineBox::new`).
 
 One unmeasured run makes its line's justification plain.
 

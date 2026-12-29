@@ -8,6 +8,7 @@
 //! Exact positions are `f64` dots (1 dot = 2.4 twips = 0.12 pt); printed ones are `i32` dots.
 
 pub mod hinted;
+pub mod marks;
 pub mod pages;
 pub mod pdf;
 
@@ -87,7 +88,7 @@ pub struct Line {
     /// The same in whole dots: `dots(text area) - dots(indents)`.
     pub end: i32,
     pub align: Align,
-    /// The paragraph's last line, which isn't justified.
+    /// The paragraph's last line, which isn't stretched.
     pub last: bool,
     /// Compatibility mode 15: justified spaces of unequal width grow in proportion first.
     pub mode15: bool,
@@ -100,8 +101,10 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
     let spaces = glyphs[..shown].iter().filter(|g| g.space);
     let count = spaces.clone().count();
-    if line.align == Align::Justify && !line.last && count > 0 {
-        let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+    let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+    // A last line too is squeezed when that keeps a word on it.
+    let fitted = !line.last || line.mode15 && free < 0.0;
+    if line.align == Align::Justify && fitted && count > 0 {
         let total = spaces.fold(0.0, |t, g| t + g.exact);
         let part = if line.mode15 {
             (free / total).min(0.5)
@@ -217,9 +220,10 @@ pub struct LineBox {
 }
 
 impl LineBox {
-    /// `ascent`, `descent` and `gap`: the largest on the line, exact, in dots (rules 10 to 12).
-    pub fn new(ascent: f64, descent: f64, gap: f64, spacing: Spacing, before: f64) -> Self {
-        let a = ascent + gap;
+    /// `ascent` and `descent`: the largest on the line, exact, in dots, the ascent with the font's
+    /// line gap (rules 10 to 12). `tallest`: the largest sum of the two in a single run, which is
+    /// less than theirs when they come from different runs.
+    pub fn new(ascent: f64, descent: f64, tallest: f64, spacing: Spacing, before: f64) -> Self {
         let part = |ascent, descent| Self {
             before: snap(before),
             ascent,
@@ -234,20 +238,22 @@ impl LineBox {
                 part((height - below) as f64 / FINE, below as f64 / FINE)
             }
             Spacing::AtLeast(line) => {
-                let taller = a.max(line / TWIPS - descent);
+                let taller = ascent.max(line / TWIPS - descent);
                 Self {
-                    lead: taller - a,
+                    lead: taller - ascent,
                     ..part(taller, descent)
                 }
             }
             Spacing::Multiple(line) => {
+                // The multiple counts the tallest run alone.
                 let k = line / 240.0;
+                let more = tallest * (k - 1.0);
                 if k <= 1.0 {
-                    part(a * k, descent * k)
+                    part(ascent + descent + more - descent * k, descent * k)
                 } else {
                     Self {
-                        extra: (a + descent) * (k - 1.0),
-                        ..part(a, descent)
+                        extra: more,
+                        ..part(ascent, descent)
                     }
                 }
             }

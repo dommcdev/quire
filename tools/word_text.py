@@ -102,14 +102,16 @@ class Box:
         s.before, s.asc, s.desc, s.extra, s.lead = snap(before), asc, desc, extra, lead
         s.fit = s.before + snap(asc + desc); s.height = s.before + snap(asc + desc + extra)
 
-def line_box(asc, desc, gap, rule="auto", line=240, before=0):
-    """asc, desc, gap: exact, in dots, the largest on the line; line: w:line; before: space above in dots."""
+def line_box(asc, desc, gap, rule="auto", line=240, before=0, tall=None):
+    """asc, desc, gap: exact, in dots, the largest on the line; line: w:line; before: space above in dots;
+    tall: asc + gap + desc of the tallest single run, less than their sum when the largest come from different runs."""
     a = asc + gap
     if rule == "exact": H = units(line / 2.4); d = H // 5; return Box(before, (H - d) / V, d / V)   # a fifth below the baseline, rounded down
     if rule == "atLeast": b = max(a, line / 2.4 - desc); return Box(before, b, desc, 0, b - a)     # extra goes above
     k = line / 240
-    if k <= 1: return Box(before, a * k, desc * k)       # everything shrinks
-    return Box(before, a, desc, (a + desc) * (k - 1))   # extra goes below
+    more = (tall or a + desc) * (k - 1)                                 # the multiple counts the tallest run alone
+    if k <= 1: return Box(before, a + desc + more - desc * k, desc * k)  # everything shrinks
+    return Box(before, a, desc, more)                                   # extra goes below
 
 def baseline(top, box, after=0):
     """Whole-dot baseline of a line whose exact top is `top`; `after`: exact paragraph space below it."""
@@ -135,7 +137,7 @@ def place(ideals, natives, text, width, align="left", last=False, mode=15, end=N
     width, which is dots(text area) - dots(indent)."""
     end = dots(width) if end is None else end
     k = len(text.rstrip(" ")); u = list(ideals); v = list(natives)
-    if align == "both" and not last:
+    if align == "both" and (not last or mode >= 15 and add(u[:k]) > width):      # a last line can be squeezed too
         s = [i for i in range(k) if text[i] == " "]
         if s:
             free = width - add(u[:k]); total = add(u[i] for i in s)
@@ -188,6 +190,34 @@ def column(margin, cols, k):
     """(left edge, width) of column k in whole dots. cols: [(width, space after)] in twips; equal columns are
     floor((text width - spaces) / n) wide."""
     return dots(tw(margin) + add(tw(w + s) for w, s in cols[:k])), dots(cols[k][0] / 2.4)
+
+# ---- lines behind text ---------------------------------------------------------------------------------------------
+def underline(parts, double=False):
+    """[(top below the baseline, height)] in dots. parts: (post.underlinePosition as a positive number and
+    underlineThickness in 1/2048 em, em, Windows' descent at em, printed width with trailing spaces) of every run it goes under.
+    Each run's own line, height and gap, averaged by width."""
+    P = []
+    for up, th, em, d, w in parts:
+        h = max(1, rnd(th * em / 2048)); p = rnd(up * em / 2048)
+        if not double: P.append((min(p, d - h), h, w)); continue
+        t = (h + 1) // 2; a = (p + 1) // 2; b = max(p + h // 2, a + t + 8); over = max(0, b + t - d); a -= over; b -= over     # 8 dots apart, above the descent
+        if a < 0: a = 0; t = min(t, (d - 8) // 2); b = d - t
+        P.append((a, t, b - a - t, w))
+    W = sum(q[-1] for q in P); m = [rnd(sum(q[i] * q[-1] for q in P) / W) if W else P[0][i] for i in range(len(P[0]) - 1)]
+    return [(m[0], m[1])] + ([(m[0] + m[1] + m[2], m[1])] if double else [])
+
+def strike(position, size, em, double=False):
+    """The same for strikethrough, from OS/2 yStrikeoutPosition and yStrikeoutSize. One per run."""
+    h = max(1, rnd(size * em / 2048)); p = -rnd(position * em / 2048)
+    return [(p - h, h), (p + h, h)] if double else [(p, h)]
+
+def highlight(top, box, y, after=0):
+    """(top, bottom) in dots of the highlight in a line whose baseline is y: its text's height, without the space before,
+    below and that "at least" adds, in the same whole-dot parts as `baseline`."""
+    t = dots(top); p = dots(box.before + box.lead); a = dots(box.asc - box.lead); d = dots(box.desc); below = dots(box.extra + after)
+    H = box.height + snap(after); end = dots(top + H)
+    up = min(t + p - (not below and t + dots(H) > end), y - a) if p else t
+    return up, max(y + d, end - below + (dots(H) < p + a + d + below)) if below else end
 
 # ---- PDF ---------------------------------------------------------------------------------------------------------
 class Page:

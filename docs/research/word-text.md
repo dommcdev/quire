@@ -17,7 +17,7 @@ Predictions were saved before Word printed the documents: random text, fonts, st
 
 A glyph counts only if the number in the PDF is identical, and an exact line has every horizontal number right. The later seeds are harder on purpose: half their lines are justified, exact heights are any number of twips, and in seed 8102 every paragraph is kerned and 42% are Tahoma. In seed 8001, 1,358 of 1,390 lines from justified documents are exact (97.7%, from about 93%). In seed 8102 all 280 Tahoma lines that aren't justified are exact, and 665 of 684 that are. A blind run by the coordinator with the first model (seed 9417, 60 documents) matched 968 of 968 line breaks, 966 of 968 baselines and 46,415 of 46,491 glyphs.
 
-**Rust against the model:** equal in every number for all 12,014 lines (583,229 glyphs) of the blind runs and 28,489 recorded calls from the other checks. Its 5,615 tabbed pieces equal Word's. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
+**Rust against the model:** equal in every number for all 14,186 lines (689,679 glyphs) of the blind runs, 13,935 of which equal Word's in every number, and for 28,491 recorded calls from the other checks. Its 5,615 tabbed pieces equal Word's. `crates/quire-place/tests/data/` has 55 of the lines with Word's numbers. For the full check, set `QUIRE_PLACE_DATA` to the lab's `out/` folder.
 
 **Page breaks** (`pblind.py`): random documents of one to seven-line paragraphs with random spacing, widow control, keep lines, keep with next and page breaks before, in modes 11, 12, 14 and 15.
 
@@ -29,7 +29,7 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 | Seed 4, 300 documents, after the two-line fix | 1,162 of 1,162 | 300 | 16,534 of 16,542 |
 | Seed 5, 300 documents, final model | 1,153 of 1,153 | 300 | 16,447 of 16,448 |
 
-Every document ends with an empty paragraph, which the first two predictions left out; both misses in seed 2 come from that. The final model has every page break of all five seeds and 74,520 of their 74,521 baselines. It also has all 12,014 baselines of the older blind runs, which had 37 misses, and all 2,792 with exact heights, which had 330. The remaining line is one dot off, with two parts within 0.0004 dot of a half.
+Every document ends with an empty paragraph, which the first two predictions left out; both misses in seed 2 come from that. The final model has every page break of all five seeds and 74,520 of their 74,521 baselines (seed 4's eight misses went with rule 11's correction). It also has all 14,186 baselines of the older blind runs, which had 37 misses, and all 2,792 with exact heights, which had 330. The remaining line is one dot off, with two parts within 0.0004 dot of a half.
 
 ## Units
 
@@ -49,7 +49,7 @@ Every document ends with an empty paragraph, which the first two predictions lef
 
 1. **Font size** · *confirmed*. `em = round(size / 0.12)` dots, so 11 pt prints as 92 dots, 11.04 pt.
 2. **Line fitting** · *confirmed*. Words fit while the exact width without trailing spaces is ≤ the line width + 2/1024 twip. Lines may end after a space or after a hyphen between letters.
-3. **Squeezed spaces** · *confirmed*. In justified text of mode 15 one more word stays if the spaces shrink by at most a quarter, and by at most half of what each would stretch without that word. Modes 11, 12 and 14 never squeeze Latin text.
+3. **Squeezed spaces** · *confirmed*. In justified text of mode 15 one more word stays if the spaces shrink by at most a quarter, and by at most half of what each would stretch without that word. This holds for the paragraph's last line too, which is otherwise not justified. Modes 11, 12 and 14 never squeeze Latin text.
 4. **Starting advances** · *confirmed*. Without kerning and ligatures: the advance of DirectWrite's `GetGdiCompatibleGlyphMetrics` with natural widths, at `em` pixels (see [Hinted widths](#hinted-widths)). With either on: `round(shaped advance at em)`, kerning included.
 5. **Correction** · *confirmed*. Go through the line in windows. A window takes glyphs while `R(X) ≤ 1023`, where X is the exact width from the window's start and `R(X) = round(X × (1 + 1/12800))`. At each glyph, if the printed width differs from `R(X)` by 2 dots or more, change the glyph before it by one dot. The window's last glyph takes what's left, so every window ends on `R(X)`. Runs, fonts and sizes don't interrupt windows.
 6. **Line start** · *confirmed*. `dots(margin) + dots(indent)`, rounded separately. The line's printed end is `dots(text width) − dots(indent)`. Right-aligned lines start at that end minus the printed width without trailing spaces; centred ones at half of it, rounded down. If the printed line passes that end, its last visible glyphs take the difference as in rule 7.
@@ -61,14 +61,14 @@ Every document ends with an empty paragraph, which the first two predictions lef
 ## Vertical
 
 10. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
-11. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`.
+11. **Mixed lines** · *confirmed*. The largest `ascent + gap` plus the largest `descent`, which may come from different runs. Multiple spacing counts only the tallest single run: with `tallest` the largest sum of the two in one run, it adds `tallest × (multiple − 1)`.
 12. **Line spacing** · *confirmed*. Each line's height is `snap(ascent + descent + extra)`, rounded once as a whole. Tops add up in 1/4096 pt down the page: height, `snap(space before)` and `snap(space after)`.
 
     | Setting | Ascent (with gap) and descent |
     | --- | --- |
     | Single | As they are |
     | Multiple above 1 | As they are; the extra goes below |
-    | Multiple below 1 | Both multiplied |
+    | Multiple below 1 | The descent is multiplied; the ascent is what's left of the height |
     | At least | The extra goes above; it rounds separately from the font's own ascent |
     | Exact | A fifth of the height in 1/4096 pt, rounded down, is below the baseline |
 
@@ -92,6 +92,32 @@ Every document ends with an empty paragraph, which the first two predictions lef
 ## Columns
 
 18. **Text edges in columns** · *confirmed, except half dots in mode 15*. A column's left edge is `dots(snap(margin) + Σ snap(width + space))` over the columns before it, and its printed width `dots(width)`. Equal columns are `floor((text width − spaces) / count)` twips wide. Indents and alignment then work as in rule 6, from these two numbers. Blind (`eblind.py`, seed 501, 40 documents with 2 to 4 columns): 1,748 of 1,756 line starts, all 1,240 in modes 11 to 14.
+
+## Underlines, strikethrough and highlights
+
+`quire_place::marks` has these. All positions are whole dots relative to the printed baseline, down is positive, and `scaled(v) = round(v × em / 2048)` for a font value in 1/2048 em. All are *confirmed*.
+
+19. **Underlines.** One run alone: height `h = max(1, scaled(post.underlineThickness))`, top `p = scaled(−post.underlinePosition)`, but not past Windows' descent `D`: `min(p, D − h)`.
+    - **`D`** is the descent in the font's `VDMX` table for that em, or `scaled(usWinDescent)` if the table doesn't list it. Table entries for charset 0 are skipped, which matters for Tahoma.
+    - **Double:** two bars of `h2 = ⌊(h + 1) / 2⌋`, at `a = ⌊(p + 1) / 2⌋` and `b = max(p + ⌊h / 2⌋, a + h2 + 8)`. If the lower one passes `D`, both move up by the excess. If that puts the upper one above the baseline, it goes to 0, `h2` is at most `⌊(D − 8) / 2⌋`, and the lower one ends on `D`.
+    - **Several runs:** neighbouring underlined runs share one line. Its top and height (and a double line's gap) are the runs' own, averaged by printed width and rounded. Here trailing spaces count.
+20. **Strikethrough.** Height `h = max(1, scaled(yStrikeoutSize))`, top `−scaled(yStrikeoutPosition)`. Double: two bars of the same height, `h` higher and `h` lower. Each run has its own; neighbours with equal bars are joined.
+21. **Highlights** cover the line's text height, the same for every run on the line, without space before, space after, the extra of multiple spacing or the space "at least" adds. With rule 14's `t`, `d`, `H` and `below`, `p = dots(before + added space)`, `a = dots(ascent + gap)`, `e = dots(top + H)` and the baseline `y`:
+    - Top: `t` if `p = 0`, otherwise `min(t + p, y − a)`. If nothing is below and `t + dots(H) > e`, `t + p` is one less.
+    - Bottom: `e` if nothing is below, otherwise `max(y + d, e − below)`. If the parts make more dots than `H`, `e − below` is one more.
+
+**Ends:** where the covered text starts and ends in print. Trailing spaces are never covered, on last lines either.
+
+**In the PDF** each bar is a filled rectangle whose left and bottom edges have the same numbers as text at those dots (all 5,350 checked). Highlights are drawn before the text, the others after it.
+
+**Blind** (`lblind.py`): random runs of mixed fonts, sizes, spacing, alignment and modes. The last two sets include eight faces no rule was found on (Georgia, Segoe UI, Consolas and Trebuchet MS).
+
+| Set | Baselines | Underlines | Double | Strikethrough, single and double | Highlights |
+| --- | --- | --- | --- | --- | --- |
+| Seed 2, 200 documents | 3,431 of 3,431 | 2,225 of 2,227 | 1,445 of 1,450 | 3,330 of 3,333 | 1,771 of 1,774 |
+| Seed 3, 300 documents, final model | 5,228 of 5,228 | 3,395 of 3,398 | 2,092 of 2,092 | 5,014 of 5,017 | 2,824 of 2,826 |
+
+A bar counts only if all four edges are right. Seed 3's eight misses are the ends of bars in four lines where a letter is 1 or 2 dots off. Seed 2's led to the squeezed last lines of rule 3 and the averaged gap of double underlines; the final model has every bar of that set. This run also showed that rule 11 had been wrong for multiple spacing.
 
 ## Hinted widths
 
@@ -132,6 +158,7 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and 
 - **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
 - **Column edges on an exact half dot in mode 15** (1 in 12 for arbitrary twips): 13 of 19 are right, the others one dot off. No sum of rounded widths, spaces and margins gave more than 15. In older modes all 51 are right.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
+- **Other marks:** raised, lowered, superscript and subscript text under a line or highlight; thick, dotted, dashed, wavy and words-only underlines; character shading; marks across tabs. One trial line of each was printed: a line under superscript stays at the normal height, one under subscript is a separate, thinner bar, and a highlight covers the whole line's height.
 - **Page scale** for paper other than Letter, Legal and A4.
 - **Squeezing at the limit.** One line was squeezed at 50.02% of the stretch.
 

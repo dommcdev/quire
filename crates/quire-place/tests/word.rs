@@ -5,6 +5,9 @@
 //! every stored case.
 
 use quire_place::hinted::{Face, starting_advance};
+use quire_place::marks::{
+    Bar, Underlined, double_strikethrough, double_underline, strikethrough, underline,
+};
 use quire_place::pages::{Paragraph, paginate};
 use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place, place_after_tab, snap};
 use std::path::Path;
@@ -37,18 +40,24 @@ fn line(s: &str) -> Line {
     }
 }
 
+fn spacing(rule: &str, line: f64) -> Spacing {
+    match rule {
+        "auto" => Spacing::Multiple(line),
+        "atLeast" => Spacing::AtLeast(line),
+        "exact" => Spacing::Exact(line),
+        other => panic!("rule {other}"),
+    }
+}
+
 /// `rule line ascent descent gap before`, then whatever follows.
 fn line_box(s: &str) -> (LineBox, Vec<f64>) {
     let (rule, rest) = s.split_once(' ').unwrap();
     let v = numbers::<f64>(rest);
-    let spacing = match rule {
-        "auto" => Spacing::Multiple(v[0]),
-        "atLeast" => Spacing::AtLeast(v[0]),
-        "exact" => Spacing::Exact(v[0]),
-        other => panic!("rule {other}"),
-    };
     (
-        LineBox::new(v[1], v[2], v[3], spacing, v[4]),
+        {
+            let ascent = v[1] + v[3];
+            LineBox::new(ascent, v[2], ascent + v[2], spacing(rule, v[0]), v[4])
+        },
         v[5..].to_vec(),
     )
 }
@@ -359,6 +368,76 @@ fn check_pages(data: &str) -> [usize; 4] {
     score
 }
 
+/// Underlines, strikethrough and highlights that Word printed as the model said (`export_marks.py`).
+/// Returns how many rows there were.
+fn check_marks(data: &str) -> usize {
+    let bars = |b: &[Bar]| b.iter().flat_map(|b| [b.top, b.height]).collect::<Vec<_>>();
+    for row in data.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        let (got, want) = match f[0] {
+            "H" | "Y" => {
+                let (rule, rest) = f[1].split_once(' ').unwrap();
+                let v = numbers::<f64>(rest);
+                let shape = LineBox::new(v[1], v[2], v[3], spacing(rule, v[0]), v[4]);
+                let at = numbers::<f64>(f[2]);
+                let y = shape.baseline(at[0], at[1]);
+                let (top, bottom) = shape.highlight(at[0], y, at[1]);
+                let want = numbers::<i32>(f[3]);
+                ([y, top, bottom][..want.len()].to_vec(), want)
+            }
+            "U" | "D" => {
+                let runs: Vec<Underlined> = f[1]
+                    .split(';')
+                    .map(numbers::<f64>)
+                    .map(|v| Underlined {
+                        position: v[0],
+                        thickness: v[1],
+                        em: v[2] as i32,
+                        descent: v[3] as i32,
+                        width: v[4] as i32,
+                    })
+                    .collect();
+                let got = match f[0] {
+                    "U" => bars(&[underline(&runs)]),
+                    _ => bars(&double_underline(&runs)),
+                };
+                (got, numbers(f[2]))
+            }
+            "S" | "T" => {
+                let v = numbers::<f64>(f[1]);
+                let got = match f[0] {
+                    "S" => bars(&[strikethrough(v[0], v[1], v[2] as i32)]),
+                    _ => bars(&double_strikethrough(v[0], v[1], v[2] as i32)),
+                };
+                (got, numbers(f[2]))
+            }
+            "X" => {
+                let glyphs: Vec<Glyph> = f[2]
+                    .split(' ')
+                    .map(numbers::<f64>)
+                    .map(|v| Glyph {
+                        exact: v[0],
+                        native: v[1] as i32,
+                        space: v[2] == 1.0,
+                    })
+                    .collect();
+                let mut out = Vec::new();
+                let shift = place(&glyphs, &line(f[1]), &mut out);
+                out.insert(0, shift);
+                (out, numbers(f[3]))
+            }
+            other => panic!("record {other}"),
+        };
+        assert_eq!(got, want, "{row}");
+    }
+    data.lines().count()
+}
+
+#[test]
+fn stored_marks_match_word() {
+    assert!(check_marks(include_str!("data/marks.tsv")) > 80);
+}
+
 #[test]
 fn stored_pages_match_word() {
     let [lines, baselines, documents, right] = check_pages(include_str!("data/pages.tsv"));
@@ -388,6 +467,7 @@ fn every_lab_case_matches_the_model() {
         "calls equal to the model: {}",
         check_calls(&read("calls.tsv"))
     );
+    println!("marks equal to Word's: {}", check_marks(&read("marks.tsv")));
     println!(
         "widths equal to Windows': {} and {}",
         check_widths(&read("dw3.tsv"), false),
