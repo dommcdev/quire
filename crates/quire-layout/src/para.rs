@@ -343,6 +343,14 @@ impl TabLeaderPlace {
     }
 }
 
+/// A tab, and the place its text starts at, ends at or is centred on.
+#[derive(Clone, Copy, Debug)]
+pub struct TabPlace {
+    pub cluster: u32,
+    pub stop: f32,
+    pub side: quire_place::Align,
+}
+
 #[derive(Clone, Debug)]
 pub struct ParaLayout {
     pub shaped: Arc<Shaped>,
@@ -357,6 +365,8 @@ pub struct ParaLayout {
     pub frags: Vec<Frag>,
     pub objs: Vec<ObjPlace>,
     pub leaders: Vec<TabLeaderPlace>,
+    /// Where tabs took the text after them.
+    pub tabs: Vec<TabPlace>,
     /// Drawn on line `lead`.
     pub label: Option<(Label, f32)>,
     /// Lines holding the page and column breaks that open a paragraph with text after them: the
@@ -868,6 +878,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
     };
     let mut tab_leaders: Vec<(usize, TabLeader)> = Vec::new();
+    let mut tabs: Vec<TabPlace> = Vec::new();
     let mut lines: Vec<LineBox> = Vec::new();
     let mut full_right = (width - geom.right).max(geom.left + 1.0);
     if geom.char_grid > 0.0 {
@@ -1177,6 +1188,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             break;
                         }
                         let adv = (target - x).max(0);
+                        let (stop, side) = match align {
+                            TabAlign::Right if target >= x && target == stop - seg => (stop, quire_place::Align::Right),
+                            TabAlign::Center if target >= x && target == stop - seg / 2 => (stop, quire_place::Align::Center),
+                            _ => (x + adv, quire_place::Align::Left),
+                        };
+                        tabs.push(TabPlace { cluster: j as u32, stop: in_points(stop), side });
                         xs[j] = x;
                         advs[j] = adv;
                         if leader != TabLeader::None {
@@ -1958,7 +1975,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
     }
-    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, lead, height: top }
+    // (The last try at each.)
+    tabs.reverse();
+    tabs.sort_by_key(|t| t.cluster);
+    tabs.dedup_by_key(|t| t.cluster);
+    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top }
 }
 
 #[cfg(test)]

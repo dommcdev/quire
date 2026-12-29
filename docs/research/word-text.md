@@ -158,14 +158,14 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 - **`TJ`** · *confirmed*. In single precision, sum the font's `/Widths` / 1000 and the printed advances / font size separately. When they differ by 0.003 or more, write `trunc(difference × 1000 + 0.5)` and reset both sums. Rounded `/Widths` explain most numbers; they aren't spacing.
 - **`/Widths`** · *confirmed*. Classic GDI widths (`GetCharWidth32`) at an em of 1000. They equal the design widths rounded, except for 86 of 30,775 measured characters, such as Calibri `i` and `l` (230, not 229) and Verdana `i` and `l` (272, not 274). `quire_place::pdf::width` has them.
 - **`Tc`** · *likely*. If the first seven advances all differ from `/Widths` by the same amount within 0.01 pt, that amount is written as `Tc` and the rest as `TJ`.
-- **Operations** · *confirmed*. Each starts with fresh rounding, so where a line is cut affects its numbers. Cuts are at each run (runs that look the same are joined), before and after a hyphen inside a word, every 256 characters of a run in mode 15, and every 125 glyphs after the line's start or the last such cut. A space on one of the last two stands alone. This gives every cut in 6,576 of 6,593 blind lines. The paragraph mark is a space of its own.
+- **Operations** · *confirmed*. Each starts with fresh rounding, so where a line is cut affects its numbers. Cuts are at each run (runs that look the same are joined), before and after a hyphen inside a word, every 256 characters of a run (512 in modes 11 to 14), and every 125 glyphs after the line's start or the last such cut. A space on one of the last two stands alone. This gives every cut in 6,583 of 6,593 blind lines. The other ten have one more, after a space inside a run, for no reason found. The paragraph mark is a space of its own.
 - **Page group** · *confirmed*. Every page is a transparency group in DeviceRGB. Without it, renderers give most letters' edges a shade up to 2 of 255 different.
 
 **All of this together is exact:** a page each of plain Arial, Times New Roman, Calibri and Aptos, placed by `quire_place` and written by the patched krilla without Quire's layout, has no differing pixel from Word's at 150 and 600 dpi, at 8, 9.5, 10.5, 11, 12 and 13 pt. Outlines, subsets, colour and drawing order don't stand in the way. `crates/quire-pdf/examples/placed_pages.rs` draws them and `pages.sh` in the lab compares.
 
 ## Compatibility modes
 
-One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and the cuts every 256 characters depend on the mode.
+One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and how often a long run is cut depend on the mode.
 
 ## Unexplained
 

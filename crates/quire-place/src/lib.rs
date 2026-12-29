@@ -143,7 +143,7 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
                 return (g.exact, g.native);
             }
             let more = g.exact * part + share;
-            (g.exact + more, g.native + round(more * SCALE))
+            (g.exact + more, g.native + stretch(more))
         });
         fit_end(out, shown, line.end, true);
         return 0;
@@ -199,8 +199,13 @@ fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32))
     }
 }
 
+/// What widening a space by `more` dots adds to its starting advance (rule 7).
+pub fn stretch(more: f64) -> i32 {
+    if more == 0.0 { 0 } else { round(more * SCALE) }
+}
+
 /// The last visible glyph of a justified line ends on the margin; no other line may pass it.
-fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
+pub fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
     let mut off = out[..shown].iter().sum::<i32>() - end;
     if shown == 0 || off == 0 || off < 0 && !justified {
         return;

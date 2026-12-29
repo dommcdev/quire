@@ -169,11 +169,11 @@ pub fn operations(
             part = i;
             starts.push(i);
         } else {
-            let whole = mode15 && (i - run).is_multiple_of(256);
+            let whole = (i - run).is_multiple_of(if mode15 { 256 } else { 512 });
             if whole {
                 part = i;
             }
-            // Every 256 characters of a run and every 125 glyphs of what's left. A space there
+            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left. A space there
             // stands alone.
             if whole || i > part && (i - part).is_multiple_of(125) {
                 starts.push(i);
@@ -182,10 +182,11 @@ pub fn operations(
                 }
             }
         }
-        // A hyphen inside a word stands alone too.
+        // A hyphen inside a word stands alone too, and the 125 start again after it.
         let letter = |c: Option<&char>| c.is_some_and(|c| !matches!(c, ' ' | '-'));
         if c == '-' && i > 0 && letter(paragraph.get(i - 1)) && letter(paragraph.get(i + 1)) {
             starts.extend([i, i + 1]);
+            part = i + 1;
         }
     }
     starts.sort_unstable();
