@@ -1,0 +1,147 @@
+//! Compares placed lines with the numbers in Word's PDFs and with `tools/word_text.py`.
+//!
+//! `data/lines.tsv` holds synthetic lines that Word and the model agree on; its format is described
+//! in the lab's `export.py`. Point `QUIRE_PLACE_DATA` at the lab's `out/` folder to check
+//! every stored case.
+
+use quire_place::{Align, Glyph, Line, LineBox, Spacing, dots, pdf, place};
+use std::path::Path;
+
+fn numbers<T: std::str::FromStr>(s: &str) -> Vec<T> {
+    s.split([' ', ',']).filter(|v| !v.is_empty()).map(|v| v.parse().unwrap_or_else(|_| panic!("number {v}"))).collect()
+}
+
+fn line(s: &str) -> Line {
+    let v: Vec<&str> = s.split(' ').collect();
+    let align = match v[0] {
+        "left" => Align::Left,
+        "center" => Align::Center,
+        "right" => Align::Right,
+        "both" => Align::Justify,
+        other => panic!("alignment {other}"),
+    };
+    Line { align, last: v[1] == "1", mode15: v[2] == "15", width: v[3].parse().unwrap(), end: v[4].parse().unwrap() }
+}
+
+/// `rule line ascent descent gap before`, then whatever follows.
+fn line_box(s: &str) -> (LineBox, Vec<f64>) {
+    let (rule, rest) = s.split_once(' ').unwrap();
+    let v = numbers::<f64>(rest);
+    let spacing = match rule {
+        "auto" => Spacing::Multiple(v[0]),
+        "atLeast" => Spacing::AtLeast(v[0]),
+        "exact" => Spacing::Exact(v[0]),
+        other => panic!("rule {other}"),
+    };
+    (LineBox::new(v[1], v[2], v[3], spacing, v[4]), v[5..].to_vec())
+}
+
+#[derive(Default, Debug, PartialEq)]
+struct Score {
+    lines: usize,
+    glyphs: usize,
+    baselines: usize,
+    exact: usize,
+}
+
+/// Every result must equal the model's; what equals Word's is counted.
+fn check_lines(data: &str) -> Score {
+    let mut score = Score::default();
+    let (mut out, mut adjust) = (Vec::new(), Vec::new());
+    for row in data.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        let p = numbers::<f64>(&f[0][2..]);
+        let page = pdf::Page::new(p[0], p[1]);
+        let text = f[3];
+        let mut widths = Vec::new();
+        let glyphs: Vec<Glyph> = f[4]
+            .split(' ')
+            .zip(text.chars())
+            .map(|(g, c)| {
+                let v: Vec<&str> = g.split(',').collect();
+                widths.push(v[2].parse().unwrap());
+                Glyph { exact: v[0].parse().unwrap(), native: v[1].parse().unwrap(), space: c == ' ' }
+            })
+            .collect();
+
+        let shift = place(&glyphs, &line(f[1]), &mut out);
+        let (shape, rest) = line_box(f[2]);
+        let baseline = shape.baseline(rest[1], rest[0]);
+        let model: Vec<&str> = f[8].split(' ').collect();
+        assert_eq!(out, numbers::<i32>(f[9]), "advances of {text:?}");
+        assert_eq!((shift.to_string().as_str(), baseline.to_string().as_str()), (model[0], model[1]), "{text:?}");
+        assert_eq!(page.y(baseline), model[2], "{text:?}");
+
+        let y_right = page.y(baseline) == f[6];
+        let mut right = y_right;
+        let (mut x, mut at) = (dots(p[2] / 2.4) + dots(p[3] / 2.4) + shift, 0);
+        for (word, model) in f[5].split(';').zip(f[10].split(';')) {
+            // Word: glyphs, em, x, Tc, adjustments. Model: x, Tc, adjustments.
+            let (w, m): (Vec<&str>, Vec<&str>) = (word.split(' ').collect(), model.split(' ').collect());
+            let n: usize = w[0].parse().unwrap();
+            let tc = pdf::text_op(&widths[at..at + n], &out[at..at + n], w[1].parse().unwrap(), &mut adjust);
+            assert_eq!((page.x(x).as_str(), &adjust), (m[0], &numbers(m[2])), "{text:?}");
+            assert_eq!(pdf::number(tc as f64, 3).parse::<f64>(), m[1].parse(), "{text:?}");
+            let spaced = n < 2 || pdf::number(tc as f64, 3).parse::<f64>() == w[3].parse();
+            right &= page.x(x) == w[2] && adjust == numbers::<i32>(w[4]) && spaced;
+            x += out[at..at + n].iter().sum::<i32>();
+            at += n;
+        }
+        score.lines += 1;
+        score.glyphs += glyphs.len();
+        score.baselines += y_right as usize;
+        score.exact += right as usize;
+    }
+    score
+}
+
+/// Single calls recorded while the lab's other checks ran against the model.
+fn check_calls(data: &str) -> usize {
+    let (mut out, mut adjust) = (Vec::new(), Vec::new());
+    for row in data.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        match f[0] {
+            "P" => {
+                let glyphs: Vec<Glyph> = numbers::<f64>(f[2])
+                    .into_iter()
+                    .zip(numbers::<i32>(f[3]))
+                    .zip(f[4].bytes())
+                    .map(|((exact, native), s)| Glyph { exact, native, space: s == b'1' })
+                    .collect();
+                let shift = place(&glyphs, &line(f[1]), &mut out);
+                assert_eq!((shift.to_string().as_str(), &out), (f[5], &numbers(f[6])), "{row}");
+            }
+            "B" => {
+                let (shape, at, want) = (line_box(f[1]).0, numbers::<f64>(f[2]), numbers::<f64>(f[3]));
+                assert_eq!((shape.baseline(at[0], at[1]) as f64, shape.height()), (want[0], want[1]), "{row}");
+            }
+            "T" => {
+                let tc = pdf::text_op(&numbers(f[1]), &numbers(f[2]), f[3].parse().unwrap(), &mut adjust);
+                assert_eq!(adjust, numbers::<i32>(f[5]), "{row}");
+                assert_eq!(pdf::number(tc as f64, 3).parse::<f64>(), f[4].parse(), "{row}");
+            }
+            "C" => {
+                let v = numbers::<f64>(f[1]);
+                let page = pdf::Page::new(v[0], v[1]);
+                assert_eq!(format!("{} {}", page.x(v[2] as i32), page.y(v[2] as i32)), f[2], "{row}");
+            }
+            other => panic!("record {other}"),
+        }
+    }
+    data.lines().count()
+}
+
+#[test]
+fn stored_lines_match_word() {
+    let score = check_lines(include_str!("data/lines.tsv"));
+    assert!(score.lines > 40);
+    assert_eq!((score.baselines, score.exact), (score.lines, score.lines));
+}
+
+#[test]
+fn every_lab_case_matches_the_model() {
+    let Ok(dir) = std::env::var("QUIRE_PLACE_DATA") else { return };
+    let read = |name| std::fs::read_to_string(Path::new(&dir).join(name)).unwrap();
+    println!("against Word: {:?}", check_lines(&read("lines.tsv")));
+    println!("calls equal to the model: {}", check_calls(&read("calls.tsv")));
+}

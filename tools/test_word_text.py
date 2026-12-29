@@ -1,4 +1,4 @@
-"""Numbers read from Word's PDFs. Run: python3 tools/test_word_text.py (needs numpy). The full comparison is in quire-corpus/sweep/phase2-text."""
+"""Numbers read from Word's PDFs. Run: python3 tools/test_word_text.py (needs numpy). The full comparison is in quire-corpus/sweep/phase2-place."""
 import unittest
 from word_text import DOT, Page, advances, baseline, dots, line_box, place, text_op
 
@@ -18,6 +18,14 @@ class WordText(unittest.TestCase):
     def test_multiple_spacing_leaves_the_first_baseline(self):
         self.assertEqual(baseline(600, box(CALIBRI, 18, "auto", 276)), 744)
         self.assertEqual(baseline(600, box(CALIBRI, 20, "auto", 180)), 719)      # below 1 the ascent shrinks
+
+    def test_exact_spacing_on_half_dots(self):
+        # 10.5 pt, 12.3 pt and 16.5 pt lines, top at 600: 80% of the height, and one dot of the descent goes to the ascent
+        for tw, y in ((210, 671), (246, 683), (330, 711)): self.assertEqual(baseline(600, box(ARIAL, 8, "exact", tw)), y)
+
+    def test_justified_line_ends_on_the_margin(self):
+        dx = place([21.3] * 10, [21] * 10, "aa aa aa  ", 200, "both")[1]
+        self.assertEqual(sum(dx[:8]), 200)
 
     def test_half_dots(self):
         self.assertEqual([dots(t / 2.4) - t // 2.4 for t in (6, 18, 30, 42, 54)], [1, 0, 1, 1, 0])

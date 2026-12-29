@@ -1,0 +1,286 @@
+//! Puts a finished line where Word prints it: glyph advances, line starts and baselines in whole
+//! dots of a 600 dpi printer.
+//!
+//! The rules and how they were measured are in `docs/research/word-text.md`; the numbered comments
+//! refer to its rules. `tools/word_text.py` is the same model in Python, and the order of every
+//! floating-point operation here follows it, because exact half dots are common.
+//!
+//! Exact positions are `f64` dots (1 dot = 2.4 twips = 0.12 pt); printed ones are `i32` dots.
+
+pub mod pdf;
+
+/// Points per dot.
+pub const DOT: f64 = 0.12;
+/// Twips per dot.
+pub const TWIPS: f64 = 2.4;
+
+/// A correction window never ends past this many dots.
+const CAP: i32 = 1023;
+/// From an exact width to dots, inside a window.
+const SCALE: f64 = 1.0 + 1.0 / 12800.0;
+/// 1/1024 twip, per dot: the unit of scaled line heights.
+const UNIT: f64 = 2457.6;
+/// 1/786432 inch (1/8192 of a 96 dpi pixel), per dot: positions pass through it on their way to dots.
+const FINE: f64 = 786432.0 / 600.0;
+
+fn round(v: f64) -> i32 {
+    (v + 0.5).floor() as i32
+}
+
+fn unit(v: f64) -> f64 {
+    round(v * UNIT) as f64 / UNIT
+}
+
+/// An exact position or height in whole dots.
+pub fn dots(v: f64) -> i32 {
+    round(round(v * FINE) as f64 / FINE)
+}
+
+/// The printed font size (rule 1).
+pub fn em_dots(size_pt: f64) -> i32 {
+    round(size_pt / DOT + 1e-9)
+}
+
+/// The exact width in dots of a design advance in 1/2048 em.
+pub fn exact(advance: f64, size_pt: f64) -> f64 {
+    advance * size_pt / 2048.0 / DOT
+}
+
+/// The starting advance of a glyph from a run with kerning or ligatures on: its shaped design
+/// advance at the printed size (rule 4).
+pub fn shaped_advance(advance: f64, em: i32) -> i32 {
+    round(advance * em as f64 / 2048.0)
+}
+
+/// What an old `kern` table adds to the starting advance of a pair's first glyph (rule 8). Unlike
+/// shaped advances it scales with the nominal size.
+pub fn old_kern(kern: f64, size_pt: f64) -> i32 {
+    round(kern * size_pt / 2048.0 / DOT)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    /// Layout width in dots: the shaped advance at the nominal size.
+    pub exact: f64,
+    /// Starting advance: the font's own width at the printed size.
+    pub native: i32,
+    pub space: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    /// Exact width of the text area minus indents, in dots.
+    pub width: f64,
+    /// The same in whole dots: `dots(text area) - dots(indents)`.
+    pub end: i32,
+    pub align: Align,
+    /// The paragraph's last line, which isn't justified.
+    pub last: bool,
+    /// Compatibility mode 15: justified spaces of unequal width grow in proportion first.
+    pub mode15: bool,
+}
+
+/// Writes the printed advance of every glyph to `out` and returns the dots between the line's
+/// left edge and its first glyph (rules 5 to 7). Trailing spaces are included and hang.
+pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
+    out.clear();
+    let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
+    let spaces = glyphs[..shown].iter().filter(|g| g.space);
+    let count = spaces.clone().count();
+    if line.align == Align::Justify && !line.last && count > 0 {
+        let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+        let total = spaces.fold(0.0, |t, g| t + g.exact);
+        let part = if line.mode15 { (free / total).min(0.5) } else { 0.0 };
+        let share = (free - part * total) / count as f64;
+        advances(glyphs.len(), out, |i| {
+            let g = glyphs[i];
+            if !g.space || i >= shown {
+                return (g.exact, g.native);
+            }
+            let more = g.exact * part + share;
+            (g.exact + more, g.native + round(more * SCALE))
+        });
+        fit_end(out, shown, line.end, true);
+        return 0;
+    }
+    advances(glyphs.len(), out, |i| (glyphs[i].exact, glyphs[i].native));
+    fit_end(out, shown, line.end, false);
+    let free = line.end - out[..shown].iter().sum::<i32>();
+    match line.align {
+        Align::Right => free,
+        Align::Center => free.div_euclid(2),
+        Align::Left | Align::Justify => 0,
+    }
+}
+
+/// Pulls starting advances back towards the exact widths, window by window (rule 5).
+fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32)) {
+    let mut start = 0;
+    while start < len {
+        let (mut x, mut printed) = (0.0, 0);
+        let mut i = start;
+        while i < len {
+            let (exact, native) = glyph(i);
+            let target = round((x + exact) * SCALE);
+            if i > start && target > CAP {
+                break;
+            }
+            x += exact;
+            printed += native;
+            out.push(native);
+            let off = printed - target;
+            if i > start && off.abs() >= 2 {
+                out[i - 1] -= off.signum();
+                printed -= off.signum();
+            }
+            i += 1;
+        }
+        out[i - 1] -= printed - round(x * SCALE);
+        start = i;
+    }
+}
+
+/// The last visible glyph of a justified line ends on the margin; no other line may pass it.
+fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
+    let mut off = out[..shown].iter().sum::<i32>() - end;
+    if shown == 0 || off == 0 || off < 0 && !justified {
+        return;
+    }
+    if shown > 1 && off.abs() >= 2 {
+        out[shown - 2] -= off.signum();
+        off -= off.signum();
+    }
+    out[shown - 1] -= off;
+}
+
+/// Line spacing, with `w:line` in twips, or in 1/240 of a line for `Multiple`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spacing {
+    Multiple(f64),
+    AtLeast(f64),
+    Exact(f64),
+}
+
+/// The vertical parts of a line, exact, in dots. They round separately, so they stay apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineBox {
+    /// Paragraph space above, on its first line.
+    pub before: f64,
+    /// Includes the font's line gap and `lead`.
+    pub ascent: f64,
+    /// The part of the ascent that "at least" spacing added.
+    pub lead: f64,
+    pub descent: f64,
+    /// What multiple spacing adds below.
+    pub extra: f64,
+}
+
+impl LineBox {
+    /// `ascent`, `descent` and `gap`: the largest on the line, exact, in dots (rules 9 to 11).
+    pub fn new(ascent: f64, descent: f64, gap: f64, spacing: Spacing, before: f64) -> Self {
+        let a = ascent + gap;
+        let part = |ascent, descent| Self { before, ascent, lead: 0.0, descent, extra: 0.0 };
+        match spacing {
+            Spacing::Exact(line) => {
+                let height = round(line / TWIPS * FINE);
+                let below = height.div_euclid(5);
+                part((height - below) as f64 / FINE, below as f64 / FINE)
+            }
+            Spacing::AtLeast(line) => {
+                let taller = a.max(line / TWIPS - descent);
+                Self { lead: taller - a, ..part(taller, descent) }
+            }
+            Spacing::Multiple(line) => {
+                let k = line / 240.0;
+                let (up, down) = (unit(ascent * k) + unit(gap * k), unit(descent * k));
+                if k <= 1.0 { part(up, down) } else { Self { extra: up + down - a - descent, ..part(a, descent) } }
+            }
+        }
+    }
+
+    /// The next line's top is this one's plus `height()` and any space after, never rounded.
+    pub fn height(&self) -> f64 {
+        self.before + self.ascent + self.descent + self.extra
+    }
+
+    /// The printed baseline of a line whose exact top is `top`, with paragraph space `after`
+    /// below it (rule 13).
+    pub fn baseline(&self, top: f64, after: f64) -> i32 {
+        let (t, before) = (dots(top), dots(self.before));
+        let mut descent = dots(self.descent);
+        let below = self.extra + after;
+        let height = self.height() + after;
+        if below != 0.0 {
+            let ascent = before + dots(self.lead) + dots(self.ascent - self.lead);
+            return t + ascent.max(dots(height) - descent - dots(below));
+        }
+        // One dot too many: the descent gives it up if its fraction is the smaller, or on a tie.
+        let one_over = before + dots(self.ascent) + descent > dots(height);
+        if one_over && self.before == 0.0 && self.descent % 1.0 < self.ascent % 1.0 + 2.0 / FINE {
+            descent -= 1;
+        }
+        (t + dots(height)).min(dots(top + height)) - descent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEFT: Line = Line { width: 200.0, end: 200, align: Align::Left, last: false, mode15: true };
+
+    fn run(text: &str, exact: f64, native: i32, line: Line) -> (i32, Vec<i32>) {
+        let glyphs: Vec<_> = text.chars().map(|c| Glyph { exact, native, space: c == ' ' }).collect();
+        let mut out = vec![7];
+        let shift = place(&glyphs, &line, &mut out);
+        (shift, out)
+    }
+
+    #[test]
+    fn empty_and_blank_lines() {
+        for align in [Align::Left, Align::Justify] {
+            assert_eq!(run("", 10.0, 10, Line { align, ..LEFT }), (0, vec![]));
+            assert_eq!(run("  ", 10.0, 10, Line { align, ..LEFT }), (0, vec![10, 10]));
+        }
+        assert_eq!(run("  ", 10.0, 10, Line { align: Align::Right, ..LEFT }).0, 200);
+    }
+
+    #[test]
+    fn alignment_uses_printed_widths() {
+        assert_eq!(run("aaaaaaaaaa", 10.4, 10, Line { align: Align::Center, ..LEFT }).0, 48);
+    }
+
+    #[test]
+    fn a_justified_line_ends_on_the_margin() {
+        let (_, dx) = run("aa aa aa  ", 21.3, 21, Line { align: Align::Justify, ..LEFT });
+        assert_eq!(dx[..8].iter().sum::<i32>(), 200);
+    }
+
+    #[test]
+    fn half_dots_round_by_their_twips() {
+        let up = |t: f64| dots(t / TWIPS) - (t / TWIPS) as i32;
+        assert_eq!([6.0, 18.0, 30.0, 42.0, 54.0].map(up), [1, 0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn starting_advances() {
+        assert_eq!((em_dots(11.0), em_dots(10.5)), (92, 88));
+        assert_eq!(shaped_advance(1139.0, 92), 51);
+        // Tahoma "To" at 10 pt: 8.504 dots at the nominal size, 8.470 at the printed one.
+        assert_eq!(old_kern(-209.0, 10.0), -9);
+    }
+
+    #[test]
+    fn numbers_as_word_writes_them() {
+        let five = |v| pdf::number(v, 5);
+        assert_eq!([five(0.0), five(72.024), five(545.952), five(9.99996), five(100.0)], ["0", "72.024", "545.95", "10", "100"]);
+    }
+}
