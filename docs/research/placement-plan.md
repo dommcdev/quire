@@ -52,8 +52,11 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 ## Screen
 
 - **Zoom:** draw at `dots × 0.12 × zoom`, never rounding to screen pixels per glyph. Letters keep the PDF's proportions at every zoom.
-- **Rune needs no patch.** Give each letter its own `SpanStyle::letter_spacing`: the printed advance less the font's own, with `kern`, `liga`, `clig` and `calt` off. Rune then draws every letter at its printed place, one text element per line.
-- **Next Rune update:** use `El::glyph_run` (added in `7005ae376a`) with `unhinted(false).subpixel_y(false)`, and the same font file as ordinary text. Its defaults draw letters differently. It takes glyph IDs, so ligatures work too.
+- **Use `El::glyph_run`** with `unhinted(false).subpixel_y(false)`, and the same font file as ordinary text. Its defaults draw letters differently. It takes glyph IDs and positions, so ligatures work too. The pinned Rune has it since 29 December 2026.
+- **Already used** for vowel marks and spaced Arabic (`placed_letters` in `crates/quire-rune`), which Rune's own shaper gets wrong. It asks layout for the PDF's glyphs again; once `ParaLayout` stores them, that second shaping and its cache can go.
+- **Baseline:** ordinary text rounds its ascent to whole screen pixels and then the position; `glyph_run` rounds once. So the two can be one screen pixel apart (at 100% they agreed in the test). Switch whole lines, or round the ascent the same way with `WindowHandle::scale`.
+- **Slant and bold for fonts without them** aren't automatic: pass `skew_x` and `fake_bold` from `GlyphRunOut`.
+- **Spelling marks** can't be attached to a glyph run. Draw them on their own.
 - **Cursor, selection and clicks** use sums of the same printed advances. Between dots nothing snaps: positions inside a ligature are divided evenly, and a click picks the nearer edge.
 - **Typing** may move letters earlier in the same line by a dot (0.16 px at 100%), as in Word's print. Check that it isn't visible as shimmer.
 - **Substitute fonts:** the letter's own shape is drawn in Word's advance.
@@ -63,11 +66,20 @@ Measured on a page of 50 lines and about 4,500 letters (Arial, Times New Roman, 
 | | First frame | Rebuilt | Scrolled | Pixels |
 | --- | --- | --- | --- | --- |
 | Ordinary text | 3.3–5.5 ms | 0.05 ms | 0.7 ms | |
-| Spacing per letter, pinned Rune | 6.7–8.7 ms | 0.24 ms | 1.2 ms | the same as placed glyphs, at 1×, 1.25×, 1.5× and 2× |
-| Placed glyphs, pinned Rune with a 27-line patch | 3.3–5.5 ms | 0.5 ms | 0.7 ms | the same as ordinary text at ordinary positions |
-| `glyph_run`, newer Rune | 1.8–3.4 ms | 0.1 ms | 0.6 ms | the same as ordinary text at ordinary positions |
+| Spacing per letter, old Rune | 6.7–8.7 ms | 0.24 ms | 1.2 ms | the same as placed glyphs, at 1×, 1.25×, 1.5× and 2× |
+| Placed glyphs, old Rune with a 27-line patch | 3.3–5.5 ms | 0.5 ms | 0.7 ms | the same as ordinary text at ordinary positions |
+| `glyph_run`, newer Rune (`7005ae376a`) | 1.8–3.4 ms | 0.1 ms | 0.6 ms | the same as ordinary text at ordinary positions |
 
-"The same" has one exception: a letter exactly between two subpixel steps can fall to either side. Colour and clipping are covered. Bold, italic, ligatures and letters outside Latin aren't tested. The patch isn't used: `rune-text` can't be replaced alone without rewriting its manifest, and the next update makes it obsolete.
+"The same" has one exception: a letter exactly between two subpixel steps can fall to either side. Colour and clipping are covered.
+
+Checked again in the pinned Rune (`bbbf8f0d`) with twelve texts in regular, bold, italic and bold italic, at 1×, 1.25×, 1.5× and 2×, against ordinary text:
+
+| Text | Result |
+| --- | --- |
+| Arial, Times New Roman, Calibri, Cambria and Aptos, with ligatures, in all four styles; Greek, Cyrillic, Vietnamese | Same pixels, apart from the baseline |
+| Devanagari, Thai, Japanese in regular and bold | Same pixels, apart from the baseline |
+| Hebrew, Arabic | Same places; edges differ where letters touch or fall between two steps |
+| Slanted by Rune (fonts without italics) | Same places; edges differ even with Rune's own 14° |
 
 ## Text that isn't measured
 
@@ -101,9 +113,8 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 2. **Integer units in line breaking,** converted to points at its edge. List every line that breaks differently.
 3. **Baselines in dots,** in PDF and screen together. Vertical errors are easiest to judge alone.
 4. **Printed advances in the PDF,** through `quire_pdf::placed`. Goal: the four plain pages in `PLAN.md` have no differing pixels.
-5. **Cursor and selection from printed advances,** together with spacing per letter on screen.
-6. **`glyph_run` on screen,** after the next Rune update. Then delete the second shaping.
-7. **Page and table units** (step 4 of the decision).
+5. **Cursor and selection from printed advances,** together with `glyph_run` on screen. Then delete the second shaping.
+6. **Page and table units** (step 4 of the decision).
 
 ## Risks
 
