@@ -764,11 +764,11 @@ def compare_glyphs(A, B, causes, stats, marks):
     for g in only_a:
         causes.add("missing glyph", "", g.page, g.seq, g.text, f"({g.x:.2f}, {g.y:.2f})", None)
         marks.append((g, None, ["missing"]))
-    at = {id(q): p.seq for p, q, _ in pairs}
+    at, extra = {id(q): p.seq for p, q, _ in pairs}, {id(g) for g in only_b}
     seq = 0
     for g in b:
         seq = at.get(id(g), seq)
-        if id(g) not in at and any(g is x for x in only_b[:200]):
+        if id(g) in extra:
             causes.add("extra glyph", "", g.page, seq, g.text, None, f"({g.x:.2f}, {g.y:.2f})")
     marks += [(None, g, ["extra"]) for g in only_b]
     stats["inexact"] += len(only_a) + len(only_b)
@@ -1017,8 +1017,16 @@ def same_image(a, b):
     return f"{(d > 0).mean():.1%} of its pixels, by up to {d.max()}" if d.any() else ""
 
 
-def compare_objects(n, pa, pb, pairs, causes, stats, marks):
-    """Lines, shapes and images of one page."""
+def compare_objects(n, pa, pb, pairs, causes, stats, marks, soft):
+    """Lines, shapes and images of one page. `soft`: what differs within the tolerance, which can still change pixels."""
+    tints = [collections.defaultdict(set) for _ in "ab"]
+    shade = lambda c: tuple(round(v * 255) for v in c)
+    for t, page in zip(tints, (pa, pb)):
+        for p in page["paths"]:
+            t[shade(p[2])].add(p[2])
+    for p in pa["paths"]:
+        if tints[1].get(shade(p[2]), {p[2]}) != tints[0][shade(p[2])]:
+            soft.append(("colour rounding", cut(path_box(p), p[6])))
     here = sorted(
         ((p.y, q.x - p.x, q.y - p.y) for p, q, _ in pairs if p.page == n == q.page),
         key=lambda t: t[0],
@@ -1064,6 +1072,7 @@ def compare_objects(n, pa, pb, pairs, causes, stats, marks):
         x, y = ra.get(k, []), rb.get(k, [])
         stats["objects"] += len(x)
         got, x, y = nearest(x, y, lambda p, q: far(p[0], q[0]), 4 * TOL)
+        soft += [("rounding", p[0]) for p, q in got if far(p[0], q[0]) > 1e-4]
         if x and same_area([r[0] for r in x], [r[0] for r in y]):
             continue
         left_a += [(b, s, k) for b, s in x]
@@ -1212,7 +1221,7 @@ def crossed(tile, pa, pb, pairs):
         if over(a["box"]):
             items.append((a["box"], a["seq"], b["seq"]))
     boxes = [[(b, p[0], p[2]) for p in pg["paths"] for b in [cut(path_box(p), p[6])] if over(b)] for pg in (pa, pb)]
-    for x, y in nearest(*boxes, lambda p, q: far(p[0], q[0]) + (0 if p[2] == q[2] else 1e9), 1)[0]:
+    for x, y in nearest(*boxes, lambda p, q: far(p[0], q[0]) + (0 if far(p[2], q[2]) < COLOUR else 1e9), 1)[0]:
         items.append((x[0], x[1], y[1]))
     items = items[:200]
     return any(
@@ -1233,17 +1242,24 @@ def path_box(p):
     )
 
 
-def compare_pixels(n, A, B, dpi, pairs, marks, png):
+def compare_pixels(n, A, B, dpi, pairs, marks, soft, png):
     """(pixels that differ, pixels, largest step, {why: pixels}) for a page."""
     x, y = draw(A.doc[n], dpi), draw(B.doc[n], dpi)
     total = max(x.shape[0], y.shape[0]) * max(x.shape[1], y.shape[1])
-    if x.shape != y.shape:
-        return total, total, 255, {"page size": total}
+    if x.shape != y.shape:  # the part both have is still compared
+        h, w = min(x.shape[0], y.shape[0]), min(x.shape[1], y.shape[1])
+        x, y = (np.ascontiguousarray(v[:h, :w]) for v in (x, y))
+        beyond = total - h * w
+    else:
+        beyond = 0
     if x.tobytes() == y.tobytes():
-        return 0, total, 0, {}
-    d = np.abs(x.astype(np.int16) - y).max(2).astype(np.uint8)
+        return beyond, total, 255 if beyond else 0, {"page size": beyond} if beyond else {}
+    d = np.maximum(x, y) - np.minimum(x, y)
+    d = np.maximum(np.maximum(d[..., 0], d[..., 1]), d[..., 2])
     mask, s, why = d > 0, dpi / 72, collections.Counter()
-    count = int(mask.sum())
+    count = int(mask.sum()) + beyond
+    if beyond:
+        why["page size"] = beyond
     if png:
         v = np.full((*mask.shape, 3), 255, np.uint8)
         dark = x.min(2).astype(int) - y.min(2)
@@ -1263,30 +1279,24 @@ def compare_pixels(n, A, B, dpi, pairs, marks, png):
             why[name] += c
             part[:] = False
 
-    here = []
-    for a, b, k in marks:
-        name = min(k, key=lambda z: WHY.index(z))
-        for g in (a, b):
-            if isinstance(g, Glyph):
-                if g.page == n:
-                    here.append((WHY.index(name), name, g.box))
-            elif g and g[0] == n:
-                here.append((WHY.index(name), name, g[1]))
-    for _, name, box in sorted(here, key=lambda t: t[0]):
+    for _, name, box in marks.get(n, ()):
         take(box, name)
-    if mask.any():  # within the tolerance, yet on the other side of a pixel
+    if mask.any():  # within the tolerance, yet on the other side of a pixel or a shade
         for p, q, _ in pairs:
-            if p.page == n == q.page and (abs(p.x - q.x) > 1e-4 or abs(p.y - q.y) > 1e-4 or far(p.m, q.m) > 1e-4):
+            if abs(p.x - q.x) > 1e-4 or abs(p.y - q.y) > 1e-4 or far(p.m, q.m) > 1e-4:
                 take(p.box, "rounding")
+            elif far(p.colour, q.colour) > 1e-4:
+                take(p.box, "colour rounding")
+        for name, box in soft:
+            take(box, name)
     if mask.any():
-        near = [t for t in pairs if t[0].page == n == t[1].page]
         t = max(16, dpi // 8)
         for i in range(0, mask.shape[0], t):
             for j in range(0, mask.shape[1], t):
                 part = mask[i : i + t, j : j + t]
                 if c := int(part.sum()):
                     tile = (j / s, i / s, (j + t) / s, (i + t) / s)
-                    why["drawing order" if crossed(tile, A.pages[n], B.pages[n], near) else "unexplained"] += c
+                    why["drawing order" if crossed(tile, A.pages[n], B.pages[n], pairs) else "unexplained"] += c
     return count, total, int(d.max()), dict(why)
 
 
@@ -1310,12 +1320,13 @@ def compare(word, quire, dpis=(150,), png=None):
                 [round(v, 2) for v in q["size"]],
             )
     pairs = compare_glyphs(A, B, causes, stats, marks)
+    soft = collections.defaultdict(list)
     for i in range(max(stats["pages"])):
         if i >= min(stats["pages"]):
             causes.add("page count", "", i, math.inf, "", len(A.pages), len(B.pages))
             continue
         some = []
-        compare_objects(i, A.pages[i], B.pages[i], pairs, causes, stats, some)
+        compare_objects(i, A.pages[i], B.pages[i], pairs, causes, stats, some, soft[i])
         marks += [(a and (i, a), b and (i, b), k) for a, b, k in some]
     shown = causes.list()
     for c in shown:
@@ -1342,6 +1353,19 @@ def compare(word, quire, dpis=(150,), png=None):
         notes=notes,
         pixels={},
     )
+    here = collections.defaultdict(list)  # what differs on each page, worst first
+    for a, b, k in marks:
+        name = min(k, key=WHY.index)
+        for g in (a, b):
+            if g:
+                page, box = (g.page, g.box) if isinstance(g, Glyph) else g
+                here[page].append((WHY.index(name), name, box))
+    for l in here.values():
+        l.sort()
+    on = collections.defaultdict(list)
+    for t in pairs:
+        if t[0].page == t[1].page:
+            on[t[0].page].append(t)
     for dpi in dpis:
         t = dict(differ=0, total=0, step=0, pages=0, why=collections.Counter())
         for i in range(max(stats["pages"])):
@@ -1350,7 +1374,7 @@ def compare(word, quire, dpis=(150,), png=None):
                 c = int(p[0] * p[1] * (dpi / 72) ** 2)
                 res = c, c, 255, {"page count": c}
             else:
-                res = compare_pixels(i, A, B, dpi, pairs, marks, png)
+                res = compare_pixels(i, A, B, dpi, on[i], here, soft[i], png)
             t["differ"] += res[0]
             t["total"] += res[1]
             t["step"] = max(t["step"], res[2])

@@ -237,6 +237,12 @@ class Exact(unittest.TestCase):
         self.assertTrue(self.swap(TEXT, b" 709.54 Tm", b" 709.545 Tm", -1)["layout"])
         self.assertFalse(self.swap(TEXT, b" 709.54 Tm", b" 709.552 Tm", -1)["layout"])
 
+    def test_colour_rounding(self):
+        """The same shade, but printed so that it can round to the next one: only pixels can tell."""
+        r = self.swap(BOX, b"0.91 0.941 0.996 rg", b"0.90980 0.94118 0.99608 rg")
+        self.assertTrue(r["layout"])
+        self.assertTrue(set(r["pixels"]["150"]["why"]) <= {"colour rounding"}, r["pixels"])
+
     def test_invisible(self):
         """Text that is hidden, clipped away or off the page, and an empty line."""
         extra = b"\nq BT /F1 11.04 Tf 3 Tr 1 0 0 1 100 300 Tm (hidden) Tj ET Q" \
