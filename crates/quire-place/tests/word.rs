@@ -298,8 +298,8 @@ fn check_operations(data: &str) -> (usize, usize) {
     (right.count(), data.lines().count())
 }
 
-/// Whole documents: `page-w page-h top height mode`, the default style's line, the paragraphs
-/// (`before after flags lines` and a line's box) and Word's page and baseline for every line.
+/// Whole documents: `page-w page-h top height mode`, the line of the empty paragraph that ends
+/// them all, the paragraphs (`before after flags lines` and a line's box) and Word's page and baseline for every line.
 /// Returns lines, right baselines, documents and documents with every page break right.
 fn check_pages(data: &str) -> [usize; 4] {
     let mut score = [0; 4];
@@ -316,7 +316,7 @@ fn check_pages(data: &str) -> [usize; 4] {
                 (v, lines)
             })
             .collect();
-        let paragraphs: Vec<Paragraph> = boxes
+        let mut paragraphs: Vec<Paragraph> = boxes
             .iter()
             .map(|(v, lines)| {
                 let flag = |bit: u32| v[2] as u32 & bit != 0;
@@ -333,16 +333,13 @@ fn check_pages(data: &str) -> [usize; 4] {
                 }
             })
             .collect();
-        let normal = [line_box(f[1]).0];
-        let placed = paginate(
-            &paragraphs,
-            p[3] / 2.4,
-            p[4] == 15.0,
-            Paragraph {
-                lines: &normal,
-                ..Default::default()
-            },
-        );
+        let empty = [line_box(f[1]).0];
+        paragraphs.push(Paragraph {
+            lines: &empty,
+            ..Default::default()
+        });
+        let mut placed = paginate(&paragraphs, p[3] / 2.4, p[4] == 15.0);
+        placed.pop();
         let word: Vec<(usize, &str)> = f[3]
             .split(' ')
             .map(|w| w.split_once(',').unwrap())

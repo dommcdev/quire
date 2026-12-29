@@ -33,20 +33,11 @@ struct Row {
     after: f64,
 }
 
-/// `height`: the text area's, exact. `normal`: an empty paragraph in the document's default style;
-/// Word wants room for it below a last paragraph that is kept with the next.
-pub fn paginate(
-    paragraphs: &[Paragraph],
-    height: f64,
-    mode15: bool,
-    normal: Paragraph,
-) -> Vec<PlacedLine> {
-    let closing = paragraphs.last().is_some_and(|p| p.keep_next);
-    let paragraph = |i: usize| paragraphs.get(i).unwrap_or(&normal);
+/// `height`: the text area's, exact.
+pub fn paginate(paragraphs: &[Paragraph], height: f64, mode15: bool) -> Vec<PlacedLine> {
     let mut rows = Vec::new();
     let mut previous = 0.0;
-    for i in 0..paragraphs.len() + closing as usize {
-        let p = paragraph(i);
+    for (i, p) in paragraphs.iter().enumerate() {
         rows.extend((0..p.lines.len()).map(|line| Row {
             paragraph: i,
             line,
@@ -70,9 +61,9 @@ pub fn paginate(
         let Row {
             paragraph: i, line, ..
         } = rows[at];
-        let p = paragraph(i);
+        let p = &paragraphs[i];
         if line == 0 {
-            return level > 0 || p.page_break || !paragraph(rows[at - 1].paragraph).keep_next;
+            return level > 0 || p.page_break || !paragraphs[rows[at - 1].paragraph].keep_next;
         }
         if !mode15 && level == 0 && p.keep_next && rows[full].paragraph != i {
             return false;
@@ -88,7 +79,7 @@ pub fn paginate(
         let mut top = 0.0;
         let mut end = start;
         while let Some(row) = rows.get(end) {
-            let p = paragraph(row.paragraph);
+            let p = &paragraphs[row.paragraph];
             let forced = row.line == 0 && p.page_break;
             if end > start && forced {
                 break;
@@ -115,7 +106,7 @@ pub fn paginate(
         }
         if rows
             .get(end)
-            .is_some_and(|r| r.line > 0 || !paragraph(r.paragraph).page_break)
+            .is_some_and(|r| r.line > 0 || !paragraphs[r.paragraph].page_break)
         {
             let best = (0..4).find_map(|level| {
                 (start + 1..=end)
@@ -128,6 +119,5 @@ pub fn paginate(
         start = end;
         page += 1;
     }
-    placed.truncate(rows.len() - if closing { normal.lines.len() } else { 0 });
     placed
 }

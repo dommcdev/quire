@@ -24,12 +24,12 @@ A glyph counts only if the number in the PDF is identical, and an exact line has
 | Blind run | Page breaks | Documents with every line on the right page | Baselines |
 | --- | --- | --- | --- |
 | Seed 1, 150 documents, first model | 547 of 562 | 141 | 8,235 of 8,237 |
-| Seed 2, 250 documents, after the keep with next fix for old modes | 965 of 965 before the closing line | 248 | 13,576 of 13,587 |
-| Seed 3, 350 documents, after the closing line (rule 17) | 1,338 of 1,339 | 349 | 19,488 of 19,496 |
+| Seed 2, 250 documents, after the keep with next fix for old modes | 965 of 967 | 248 | 13,576 of 13,587 |
+| Seed 3, 350 documents, after adding the empty paragraph below | 1,338 of 1,339 | 349 | 19,488 of 19,496 |
 | Seed 4, 300 documents, after the two-line fix | 1,162 of 1,162 | 300 | 16,534 of 16,542 |
 | Seed 5, 300 documents, final model | 1,153 of 1,153 | 300 | 16,447 of 16,448 |
 
-The final model has every page break of all five seeds and 74,520 of their 74,521 baselines. It also has all 12,014 baselines of the older blind runs, which had 37 misses, and all 2,792 with exact heights, which had 330. The remaining line is one dot off, with two parts within 0.0004 dot of a half.
+Every document ends with an empty paragraph, which the first two predictions left out; both misses in seed 2 come from that. The final model has every page break of all five seeds and 74,520 of their 74,521 baselines. It also has all 12,014 baselines of the older blind runs, which had 37 misses, and all 2,792 with exact heights, which had 330. The remaining line is one dot off, with two parts within 0.0004 dot of a half.
 
 ## Units
 
@@ -88,7 +88,6 @@ The final model has every page break of all five seeds and 74,520 of their 74,52
     - With widow control, at least two of the paragraph's lines on each side. For a paragraph that began on an earlier page, only its lines on this page count.
     - In modes 11, 12 and 14, not inside a paragraph with keep with next either, if all of it fitted. It moves whole.
     - If no place is left, give up keep with next, then keep lines, then widow control.
-    - A last paragraph with keep with next acts as if an empty line in the document's default paragraph style followed. If that line doesn't fit, with its space before, the kept paragraphs move.
 
 ## Hinted widths
 

@@ -152,11 +152,8 @@ class Par:
     def __init__(s, boxes, before=0, after=0, widow=True, keep_lines=False, keep_next=False, page_break=False):
         s.boxes, s.before, s.after, s.widow, s.keep_lines, s.keep_next, s.page_break = boxes, before, after, widow, keep_lines, keep_next, page_break
 
-def paginate(pars, area, mode=15, normal=None):
-    """[(page, exact baseline top, box, after)] per line, tops relative to the text area's; area: its exact height in dots.
-    normal: an empty paragraph in the document's default style. Word wants room for it below a last paragraph with keep with next."""
-    ghost = bool(normal and pars and pars[-1].keep_next)
-    if ghost: pars = pars + [normal]
+def paginate(pars, area, mode=15):
+    """[(page, exact baseline top, box, after)] per line, tops relative to the text area's; area: its exact height in dots."""
     L = []; prev = 0                                                  # (paragraph, line, net space before, space after)
     for p in pars:
         n = len(p.boxes)
@@ -182,7 +179,7 @@ def paginate(pars, area, mode=15, normal=None):
                 c = [q for q in range(start + 1, j + 1) if legal(q, level, j)]
                 if c: j = c[-1]; break
         out += res[:j - start]; start = j; page += 1
-    return out[:-1] if ghost else out
+    return out
 
 # ---- PDF ---------------------------------------------------------------------------------------------------------
 class Page:
