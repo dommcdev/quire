@@ -2808,8 +2808,9 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     let mut chars = text[r.clone()].chars();
     let ch = chars.next()?;
     // Combining diacritics (including IPA tie bars) don't change the base
-    // letter's advance in Word, even when a fallback draws the cluster.
-    if !chars.all(|c| matches!(c, '\u{0300}'..='\u{036f}')) {
+    // letter's advance in Word, even when a fallback draws the cluster. Nor do
+    // Hebrew points.
+    if !chars.all(|c| matches!(c, '\u{0300}'..='\u{036f}' | '\u{0591}'..='\u{05bd}' | '\u{05bf}' | '\u{05c1}' | '\u{05c2}' | '\u{05c7}')) {
         return None;
     }
     let em = if matches!(ch, '⅐'..='⅒') {

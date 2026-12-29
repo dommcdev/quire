@@ -33,5 +33,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - One document of the retired set gets worse with the real Calibri and Cambria (error 0.0 → 5.8). It hasn't been opened.
 - Earlier experiments are in `quire-corpus/sweep/Q*26/` and `quire-corpus/swarm/found.md`. Reuse their Word measurements where the environment is known.
 - Held-back rules to revisit: 600 dpi font sizes (`QV26`) and multi-row merged cells (`QAC26/full.patch`).
+- Menu shortcuts almost touch the menu's right edge since the Rune update of 29 December 2026. The spacing is inside Rune's menu.
+- The Rune update wasn't run on macOS or in a real Wayland window.
 - Unfinished edits remain in the `QBH26` and `QBI26` worktrees.
 - Dominic still needs to choose an app icon. The Apple Silicon download needs checking at the next release.
