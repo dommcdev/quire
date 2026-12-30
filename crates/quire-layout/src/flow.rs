@@ -1921,7 +1921,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
     // The icon's top-left corner: 4 by 5 cells of a page with a red cross.
     let (ix, iy, cw, ch) = (x + 7.0 * PX, y + 7.0 * PX, 3.5 * PX, 3.2 * PX);
     for (cx, cy, nx, ny, color) in [(0.0, 0.0, 4.0, 1.0, 0x808080), (0.0, 1.0, 1.0, 4.0, 0x808080), (2.0, 2.0, 1.0, 1.0, 0xFF0000), (1.0, 3.0, 1.0, 1.0, 0xFFCCCC)] {
-        items.push(Item::Rect { x: ix + cx * cw, y: iy + cy * ch, w: nx * cw, h: ny * ch, color: Rgb(color) });
+        items.push(Item::Rect { x: ix + cx * cw, y: iy + cy * ch, w: nx * cw, h: ny * ch, color: Rgb(color), cell: None });
     }
     let props = CharProps { fonts: Fonts::all("Tahoma"), ..Default::default() };
     let mut style = eng.shaper.draw_style(doc, None, &props).0;
@@ -6969,7 +6969,11 @@ impl<'a> Paginator<'a> {
                                     let ry1 = (y + h).min(y_hi);
                                     if ry1 > ry0 + EPS {
                                         let (up, down) = reach(*x, *y, *h);
-                                        self.push(it.reshaped(self.col_x + tx.get() + x, self.y + (ry0 - y_lo) - up, *w, ry1 - ry0 + up + down + ends(y + h)));
+                                        let mut piece = it.reshaped(self.col_x + tx.get() + x, self.y + (ry0 - y_lo) - up, *w, ry1 - ry0 + up + down + ends(y + h));
+                                        if let Item::Rect { cell, .. } = &mut piece {
+                                            *cell = None;
+                                        }
+                                        self.push(piece);
                                     }
                                 }
                                 Item::Line { x, y, w, h, color, style } => {

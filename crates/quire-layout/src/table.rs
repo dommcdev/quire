@@ -8,7 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
-use crate::print::Rule;
+use crate::print::{CellShade, Rule};
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -1385,6 +1385,20 @@ fn layout_table_inner(
                 }
             }
             let (x0, x1) = span_x(ri, c.col, c.col + c.span);
+            let end = c.col + c.span;
+            let left_cell = ci.checked_sub(1).and_then(|i| cells.get(i)).filter(|p| p.col + p.span == c.col);
+            let left = match left_cell {
+                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                None => c.borders.left.or(borders.left),
+            };
+            let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
+            let right = match right_cell {
+                Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                None => c.borders.right.or(borders.right),
+            };
+            let cell_tops = || tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
+            let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
+            let mut fill_at = None;
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
                     held.push(Held { items, rows: k - ri, fit });
@@ -1402,6 +1416,7 @@ fn layout_table_inner(
                     } else {
                         (x0, 0.0, x1 - x0, span_h)
                     };
+                    fill_at = Some(items.len());
                     items.push(Item::shading(sx, sy, sw, sh, s, c.shade_pattern));
                     hold(items.len() - 1..items.len(), Fit::Fill);
                 }
@@ -1473,6 +1488,41 @@ fn layout_table_inner(
                     } else {
                         (0.0, span_h)
                     };
+                    if let Some(at) = fill_at
+                        && let Item::Rect { cell, .. } = &mut items[at]
+                        && !old && !rtl && !nested && float.is_none() && cell_sp.is_none()
+                        && k == ri + 1 && c.inner.is_empty()
+                        && [left, right].into_iter().chain(cell_tops().map(|(_, b)| *b)).flatten()
+                            .all(|b| matches!(b.style, BorderStyle::None | BorderStyle::Single | BorderStyle::Thick))
+                    {
+                        let m = t.rows[ri].cells[ci].props.margins;
+                        let top_width = cell_tops().map(|(_, b)| edge_w(*b)).fold(0.0, f32::max);
+                        let grid_shift = if edge_s > 0.0 {
+                            let twips = (edge_s * 40.0) as i32;
+                            pt((twips + 1) / 2) - edge_s
+                        } else {
+                            0.0
+                        };
+                        *cell = Some(Arc::new(CellShade {
+                            offset: x + x0,
+                            grid_shift,
+                            borders: [edge_w(left), top_width, edge_w(right), bot_pad],
+                            margins: [c.ml, m.top.map_or(margins.0, high), c.mr, m.bottom.map_or(margins.2, high)],
+                            row_top: c.mt,
+                            row_bottom: mb,
+                            next_top: tops.get(ri + 1).into_iter().flatten()
+                                .filter(|(cols, _)| cols.start < end && cols.end > c.col)
+                                .map(|(_, b)| edge_w(*b)).fold(0.0, f32::max),
+                            lines: c.items.iter().filter_map(|it| match it {
+                                Item::Para(p) => Some(p),
+                                _ => None,
+                            }).flat_map(|p| p.lines.clone().map(move |i| {
+                                let line = &p.layout.lines[i as usize];
+                                let t = p.oy + line.top + dy;
+                                (t, t + line.height)
+                            })).collect(),
+                        }));
+                    }
                     let cut = exact && c.mt + c.content_h > bottom
                         || c.inner.is_empty() && c.items.iter().any(|it| sticks_out(it, x0, x1, dy));
                     if cut {
@@ -1589,20 +1639,7 @@ fn layout_table_inner(
             }
             // A shared edge prints once. Parted keeps the separate opening and
             // closing lines needed if a page ends between the two cells.
-            let end = c.col + c.span;
-            let left_cell = cells.iter().find(|p| p.col + p.span == c.col);
-            let left = match left_cell {
-                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
-                None => c.borders.left.or(borders.left),
-            };
-            let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
-            let right = match right_cell {
-                Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
-                None => c.borders.right.or(borders.right),
-            };
-            let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
-            let tops = tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
-            let tops = tops.map(|(cols, b)| {
+            let tops = cell_tops().map(|(cols, b)| {
                 let (from, to) = span_x(ri, cols.start, cols.end);
                 (*b, true, 0.0, from, to)
             });

@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use quire_layout::print::Rule;
-use quire_model::Rgb;
+use quire_layout::{Engine, Item};
+use quire_model::*;
 use quire_place::pdf::Page;
 
 #[test]
@@ -61,6 +64,81 @@ fn single_borders_on_letter() {
             [72.504, 719.52, 119.54, 0.48],
             [192.05, 719.52, 0.48, 0.48],
             [72.024, 704.5, 0.48, 15.024],
+        ]
+    );
+}
+
+#[test]
+fn solid_cell_fill_and_line_background() {
+    // Word 16.0.20729, mode 15, g-3. Word paints the cell and the area
+    // behind the line separately, with the cell borders excluded.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let mut table = Table::new(3, 2, 4800, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth {
+        w: 4800,
+        kind: WidthType::Dxa,
+    };
+    table.props.cell_margins = Margins {
+        top: Some(0),
+        bottom: Some(0),
+        left: Some(108),
+        right: Some(108),
+    };
+    let border = Some(Border {
+        style: BorderStyle::Single,
+        size: 4,
+        space: 0,
+        color: Color::Rgb(Rgb(0x113355)),
+    });
+    table.props.borders = Some(Borders {
+        left: border,
+        top: border,
+        right: border,
+        bottom: border,
+        between: border,
+        inside_v: border,
+        ..Default::default()
+    });
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            let mut para = Paragraph::new("A0000", Arc::default());
+            para.props.line = Some(LineSpacing::Exact(300));
+            para.props.space_before = Some(0);
+            para.props.space_after = Some(0);
+            cell.blocks = vec![Block::para(para)];
+            cell.props.shading = Some(Some(Rgb(0xBBFFDD)));
+        }
+    }
+    doc.body = vec![Block::Table(Arc::new(table))];
+    let layout = Engine::new().layout(&doc);
+    let page = Page::new(12240.0, 15840.0);
+    let mut rects = Vec::new();
+    let cell = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Rect {
+                x,
+                y,
+                w,
+                h,
+                color,
+                cell: Some(cell),
+            } => Some((x, y, w, h, color, cell)),
+            _ => None,
+        })
+        .unwrap();
+    let (x, y, w, h, color, shade) = cell;
+    shade.bars(*x, *y, *w, *h, *color, |bar| {
+        rects.push(page.bar_f32(bar.edges))
+    });
+    assert_eq!(
+        rects,
+        [
+            [72.504, 704.5, 119.54, 15.024],
+            [77.664, 704.5, 109.2, 15.024]
         ]
     );
 }

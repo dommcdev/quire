@@ -1110,7 +1110,8 @@ impl Ctx<'_> {
         let mut clipped = false;
         for it in visible() {
             match it {
-                Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
+                Item::Rect { x, y, w, h, color, cell: Some(cell) } => cell.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
+                Item::Rect { x, y, w, h, color, cell: None } => fill_rect(s, *x, *y, *w, *h, *color),
                 Item::Pattern { x, y, w, h, pattern } => fill_pattern(s, *x, *y, *w, *h, *pattern),
                 Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style) } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
