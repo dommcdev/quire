@@ -188,41 +188,41 @@ pub fn operations(
     for i in line.clone() {
         let c = paragraph[i];
         if i == line.start || runs.binary_search(&i).is_ok() {
-            run = runs[..runs.partition_point(|&r| r <= i)].last().copied().unwrap_or(0);
+            run = runs[..runs.partition_point(|&r| r <= i)]
+                .last()
+                .copied()
+                .unwrap_or(0);
             part = i;
             starts.push(i);
-            if c == ' ' && i > line.start {
-                starts.push(i + 1);
-            }
         } else {
             let whole = (i - run).is_multiple_of(if mode15 { 256 } else { 512 });
-            if whole {
+            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left.
+            if whole || i == part + 125 {
                 part = i;
-            }
-            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left. A space there
-            // stands alone.
-            if whole || i > part && (i - part).is_multiple_of(125) {
                 starts.push(i);
-                if c == ' ' {
-                    starts.push(i + 1);
-                }
             }
         }
-        // Hyphens stand alone too, and so does a space after them. The 125 start again there.
-        let hyphen = |i: Option<usize>| matches!(i.and_then(|i| paragraph.get(i)), Some('-' | '\u{2011}'));
+        // Word prints a group of identical dashes or no-break spaces by itself. Only PDF rounding
+        // restarts here; the printer's advance correction still runs across the whole line.
         if c == '\u{AD}' {
             starts.push(i + 1);
-        } else if hyphen(Some(i)) {
-            if !hyphen(i.checked_sub(1)) {
+        } else if matches!(c, '-' | '\u{2011}' | '–' | '—' | '\u{A0}' | '\u{2002}') {
+            if i == line.start || paragraph[i - 1] != c {
                 starts.push(i);
             }
-            if !hyphen(Some(i + 1)) {
+            if paragraph.get(i + 1) != Some(&c) {
                 part = i + 1;
                 starts.push(part);
-                if paragraph.get(part) == Some(&' ') {
-                    starts.push(part + 1);
-                }
             }
+        }
+        // At a cut within a line all leading spaces stand apart from the following text.
+        if i == part && i > line.start && c == ' ' {
+            starts.push(
+                i + paragraph[i..line.end]
+                    .iter()
+                    .take_while(|&&s| s == ' ')
+                    .count(),
+            );
         }
     }
     starts.sort_unstable();
