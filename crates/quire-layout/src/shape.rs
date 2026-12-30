@@ -860,7 +860,7 @@ impl Shaper {
         let mut average: Vec<(u32, f32)> = Vec::new();
         let mut emoji = emoji(&para.text);
         // Letters join and kern across runs that look alike, but not into a paragraph of another style.
-        let mut looks: Vec<(std::ops::Range<usize>, &Run)> = Vec::new();
+        let mut looks: smallvec::SmallVec<[(std::ops::Range<usize>, &Run); 4]> = smallvec::SmallVec::new();
         let mut start = 0;
         for r in &para.runs {
             let end = r.end as usize;
