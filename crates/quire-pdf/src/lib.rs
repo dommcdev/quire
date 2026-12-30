@@ -659,7 +659,8 @@ impl Ctx<'_> {
             for (ux, uw) in spans.iter().copied() {
                 let ux = x + ux;
                 match st.underline {
-                    Underline::None => {}
+                    // (Laid out as the kind it's drawn as.)
+                    Underline::None | Underline::Other(_) => {}
                     Underline::Single | Underline::Words => {
                         fill_rect(s, ux, y, uw, thick, ucol);
                     }

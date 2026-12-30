@@ -112,6 +112,7 @@ mod one_style_per_list_level;
 mod page_gradient_pixels;
 mod pageref_over_paragraphs;
 mod paragraphs_inside_text;
+mod paste_between_documents;
 mod pasted_drawing_ids;
 mod pattern_fill;
 mod picture_bullets;

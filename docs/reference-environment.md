@@ -63,9 +63,9 @@ All of them were exported again. The fixtures still match exactly. Of the 1,730,
 The second and third groups repeat in today's Word, so the update is the likely cause. How it changed them wasn't studied.
 
 - 1,665 documents that name a missing font, or are binary, got a Word session each. For 17 documents a shared session gives another result than their own.
-- 18 documents can't be exact references: 16 LibreOffice and 2 web documents. They show the day of the export or differ between exports. The lab lists them in `quire-corpus/unusable.json`, and the gate skips them.
+- 30 documents can't be exact references: 16 LibreOffice and 14 web documents. They show the day of the export or differ between exports. The lab lists them in `quire-corpus/unusable.json`, and the gate skips them.
 - The old PDFs are in `quire-corpus/lo-references-20261217/` with their hashes. The scripts and all comparisons are in `sweep/phase2-gate/`.
-- **Not checked:** the 904 web references were exported in shared sessions. In 14 sampled ones that name a missing font this made no difference, but among the 1,730 it did for 1%.
+- The 904 web references of 24 December were printed again on 30 December, in another order. 46 had changed and were replaced (old ones in `quire-corpus/web-references-20261224/`); the new ones came out the same twice, in opposite orders. Five have other fonts now, two show the date, and the cause of the rest is unknown. In 11 documents the result depended on what else Word had printed, so they are listed as unusable. The script is `quire-corpus/trials/reprint/reprint.py`.
 
 ## Which Word made a reference
 

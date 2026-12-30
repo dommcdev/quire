@@ -207,7 +207,11 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         k.push(("w:u", format!("<w:u{}/>", color_attrs("color", col))));
     }
     if let Some(b) = &c.border {
-        k.push(("w:bdr", border_xml("w:bdr", b, c.border_shadow == Some(true))));
+        k.push(("w:bdr", border_xml("w:bdr", b, c.border_shadow == Some(true)).replace("/>", match c.border_frame {
+            Some(true) => " w:frame=\"1\"/>",
+            Some(false) => " w:frame=\"0\"/>",
+            None => "/>",
+        })));
     }
     k.extend(shd_xml(shd.map(Some), c.extra.as_deref()));
     if let Some(v) = c.vert_align {
@@ -283,7 +287,8 @@ fn strip_known(extra: &str, known: &[(&'static str, String)]) -> String {
 fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
     format!(
         "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\"{}{}/>",
-        b.style.as_ooxml(),
+        // Word tells `none` from `nil`: a paragraph's can take room, and text is cut where they meet.
+        if b.style == BorderStyle::None && *b != Border::NIL { "none" } else { b.style.as_ooxml() },
         b.size,
         b.space,
         color_attrs("color", b.color),
@@ -314,10 +319,7 @@ fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
     let mut s = format!("<{tag}>");
     for (n, v) in [("w:top", b.top), ("w:left", b.left), ("w:bottom", b.bottom), ("w:right", b.right), (inside_h, b.between), ("w:insideV", b.inside_v)] {
         if let Some(v) = v {
-            let xml = border_xml(n, &v, b.shadow);
-            // A paragraph's `none` can take room, and `nil` doesn't.
-            let none = tag == "w:pBdr" && v.style == BorderStyle::None && v != Border::NIL;
-            s.push_str(&if none { xml.replacen("\"nil\"", "\"none\"", 1) } else { xml });
+            s.push_str(&border_xml(n, &v, b.shadow));
         }
     }
     write!(s, "</{tag}>").ok();
@@ -580,10 +582,10 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             s.gutter
         ),
     ));
-    if s.page_num_start.is_some() || s.page_num_format != NumberFormatKind::Decimal || s.page_num_chapter.is_some() {
+    if s.page_num_start.is_some() || s.page_num_format != NumberFormatKind::Decimal || s.page_num_other.is_some() || s.page_num_chapter.is_some() {
         let mut t = String::from("<w:pgNumType");
         let fmt = match s.page_num_format {
-            NumberFormatKind::Decimal => None,
+            NumberFormatKind::Decimal => s.page_num_other.as_deref(),
             NumberFormatKind::LowerRoman => Some("lowerRoman"),
             NumberFormatKind::UpperRoman => Some("upperRoman"),
             NumberFormatKind::LowerLetter => Some("lowerLetter"),
@@ -591,7 +593,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             NumberFormatKind::None => Some("none"),
         };
         if let Some(f) = fmt {
-            write!(t, " w:fmt=\"{f}\"").ok();
+            write!(t, " w:fmt=\"{}\"", escape(f)).ok();
         }
         if let Some(st) = s.page_num_start {
             write!(t, " w:start=\"{st}\"").ok();
@@ -952,6 +954,11 @@ fn rev_attrs(r: &Revision) -> String {
         write!(s, " w:date=\"{}\"", escape(d)).ok();
     }
     s
+}
+
+/// What a field's instruction is written in. Word refuses `w:instrText` inside `w:del`.
+fn code_tag() -> &'static str {
+    if IN_DEL.with(|d| d.get()) { "w:delInstrText" } else { "w:instrText" }
 }
 
 /// A paragraph mark's run properties, with its tracked insertion or deletion.
@@ -1763,6 +1770,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             MarkerKind::Raw(xml) => {
                 out.push_str(xml);
             }
+            MarkerKind::Cut => {}
             MarkerKind::FieldStart(edge) | MarkerKind::FieldEnd(edge) => {
                 if LOOSE_FIELDS.with_borrow(|l| l.contains(&std::ptr::from_ref(m))) {
                     return;
@@ -1793,7 +1801,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         let ends = (marker_i..to).rfind(|i| matches!(markers[*i].kind, MarkerKind::FieldEnd(_)) && other_edge.get(i).is_some_and(|s| in_link.contains(s)));
         for i in marker_i..to {
             let m = markers[i];
-            if held.contains(&i) {
+            if held.contains(&i) || m.kind == MarkerKind::Cut {
                 continue;
             }
             close_rev(open_rev, out);
@@ -1910,11 +1918,12 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     write!(out, "{run}{xml}</w:r>").ok();
                 }
                 Inline::Field(f) => {
+                    let code_tag = code_tag();
                     let sources = &ctx.doc.preserved.field_sources;
                     let source = sources.binary_search_by_key(&f.instr.as_ptr(), |s| s.instr.as_ptr()).ok().map(|i| &sources[i]);
                     let separated = source.is_none_or(|s| s.separated) || !f.result.is_empty();
                     if let Some(head) = source.and_then(|s| s.head.as_deref()) {
-                        out.push_str(head);
+                        out.push_str(&head.replace("w:instrText", code_tag));
                     } else {
                         let lock = if source.is_some_and(|s| s.locked) { " w:fldLock=\"1\"" } else { "" };
                         match &f.form {
@@ -1925,7 +1934,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                             let raw = &*s.written;
                             (&raw[..raw.len() - raw.trim_start().len()], &raw[raw.trim_end().len()..])
                         });
-                        write!(out, "{run}<w:instrText xml:space=\"preserve\">{before}{}{after}</w:instrText></w:r>", escape(&f.instr)).ok();
+                        write!(out, "{run}<{code_tag} xml:space=\"preserve\">{before}{}{after}</{code_tag}></w:r>", escape(&f.instr)).ok();
                         if separated {
                             write!(out, "{run}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
                         }
@@ -1977,10 +1986,11 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     write!(out, "{run}{}</w:r>", sh.source_xml).ok();
                 }
                 Inline::Eq(eq) => {
+                    let code_tag = code_tag();
                     write!(out, "{run}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok();
                     for (i, part) in eq.code.runs.iter().enumerate() {
                         let text = escape(&eq.code.text[eq.code.run_range(i)]);
-                        write!(out, "<w:r>{}<w:instrText xml:space=\"preserve\">{text}</w:instrText></w:r>", rpr_xml(&part.props)).ok();
+                        write!(out, "<w:r>{}<{code_tag} xml:space=\"preserve\">{text}</{code_tag}></w:r>", rpr_xml(&part.props)).ok();
                     }
                     write!(out, "{run}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
@@ -2003,6 +2013,12 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     close_rev(&mut open_rev, out);
     close_link(&mut open_link, out);
     out.push_str("</w:p>");
+}
+
+/// `w:pPr` and `w:rPr` of a style.
+pub(super) fn style_props_xml(para: &ParaProps, chars: &CharProps) -> String {
+    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
+    ppr_xml(&mut dummy, para, None, None) + &rpr_xml(chars)
 }
 
 fn style_xml(s: &Style) -> String {
@@ -2037,10 +2053,7 @@ fn style_xml(s: &Style) -> String {
     if s.q_format {
         out.push_str("<w:qFormat/>");
     }
-    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
-    let ppr = ppr_xml(&mut dummy, &s.para, None, None);
-    out.push_str(&ppr);
-    out.push_str(&rpr_xml(&s.chars));
+    out.push_str(&style_props_xml(&s.para, &s.chars));
     if let Some(t) = &s.table {
         out.push_str(&tblpr_xml(t));
     }
@@ -3208,7 +3221,7 @@ fn write_rels(files: &mut BTreeMap<String, Vec<u8>>, src: Option<&Package>, part
     files.insert(path, original.map_or_else(|| rels_xml(rels).into_bytes(), <[u8]>::to_vec));
 }
 
-fn rels_xml(rels: &[Rel]) -> String {
+pub(super) fn rels_xml(rels: &[Rel]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     for r in rels {
         write!(out, "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"{}/>", escape(&r.id), escape(&r.ty), escape(&r.target), if r.external { " TargetMode=\"External\"" } else { "" }).ok();
@@ -3525,44 +3538,6 @@ fn core_xml(doc: &Document) -> String {
     )
 }
 
-/// A round trip through the XML tree can collapse empty element pairs and
-/// omit local namespace declarations already in scope. Compare the actual
-/// output, including text and attributes, so even edits made outside Editor
-/// prevent reuse of a stale document part.
-fn same_document_xml(source: &[u8], written: &str) -> bool {
-    use quick_xml::events::Event;
-    use quick_xml::{NsReader, Reader};
-
-    let mut old = Reader::from_reader(source);
-    let mut new = NsReader::from_str(written);
-    old.config_mut().expand_empty_elements = true;
-    new.config_mut().expand_empty_elements = true;
-    loop {
-        match (old.read_event(), new.read_event()) {
-            (Ok(Event::Eof), Ok(Event::Eof)) => return true,
-            (Ok(a), Ok(b)) if a == b => {}
-            (Ok(Event::Start(a)), Ok(Event::Start(b))) if a.name() == b.name() => {
-                let mut attrs = b.attributes().peekable();
-                for attr in a.attributes() {
-                    let Ok(attr) = attr else { return false };
-                    if attrs.peek().is_some_and(|next| next.as_ref().ok() == Some(&attr)) {
-                        attrs.next();
-                        continue;
-                    }
-                    let Some(prefix) = attr.key.as_namespace_binding() else { return false };
-                    if !new.resolver().bindings().any(|(p, uri)| p == prefix && uri.0 == attr.value.as_ref()) {
-                        return false;
-                    }
-                }
-                if attrs.next().is_some() {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-}
-
 /// Serializes `doc` as a DOCX package.
 pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     ONE_SIZE.with(|o| o.set(doc.styles.default_chars.cs_size.is_none()));
@@ -3582,6 +3557,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let word_dir = main.rsplit_once('/').map_or("word".to_owned(), |(d, _)| d.to_owned());
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut content_overrides: BTreeMap<String, String> = BTreeMap::new();
+
+    // A part whose content hasn't changed since it was read is saved as it was.
+    let original = doc.preserved.original.as_deref().filter(|_| src.is_some());
+    let as_read = |ty: &str, path: &str, same: &dyn Fn(&Document) -> bool| -> Option<Vec<u8>> {
+        let p = src.as_ref()?;
+        let known = p.rels_of(&main).iter().any(|r| r.ty == ty && !r.external && p.resolve(&main, &r.target) == path);
+        original.filter(|o| known && same(o)).and_then(|_| p.raw(path)).map(|raw| raw.to_vec())
+    };
 
     // Document relationships: keep the source's, minus what we regenerate.
     // Keep REL_HYPERLINK so preserved DrawingML (<a:hlinkClick>, <a1611:picAttrSrcUrl>) and
@@ -3712,16 +3695,20 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let fs = sect_xml(&mut ctx, &doc.final_section);
     body.push_str(&fs);
     body.push_str("</w:body></w:document>");
-    let bytes = match src.as_ref().and_then(|p| p.raw(&main)) {
-        Some(raw) if &raw[..] != body.as_bytes() && same_document_xml(raw, &body) => raw.to_vec(),
-        _ => body.into_bytes(),
-    };
+    let same = original.is_some_and(|o| {
+        let background = |d: &Document| (d.settings.background, d.settings.background_theme.clone(), d.settings.background_vml.clone());
+        o.body == doc.body && o.final_section == doc.final_section && background(o) == background(doc)
+    });
+    let as_it_was = src.as_ref().filter(|_| same).and_then(|p| p.raw(&main)).map(|raw| raw.to_vec());
+    let untouched = as_it_was.is_some();
+    let bytes = as_it_was.unwrap_or_else(|| body.into_bytes());
     files.insert(main.clone(), bytes);
     content_overrides.insert(format!("/{main}"), CT_DOCUMENT.into());
 
     // Styles, numbering, notes, comments.
     let styles_path = format!("{word_dir}/styles.xml");
-    files.insert(styles_path.clone(), styles_xml(doc).into_bytes());
+    let styles = as_read(REL_STYLES, &styles_path, &|o| o.styles == doc.styles);
+    files.insert(styles_path.clone(), styles.unwrap_or_else(|| styles_xml(doc).into_bytes()));
     part_rel(&mut ctx, REL_STYLES, "styles.xml");
     content_overrides.insert(format!("/{styles_path}"), CT_STYLES.into());
     // Imported documents can carry font substitutions without an original DOCX font table.
@@ -3771,12 +3758,16 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         let p = format!("{word_dir}/numbering.xml");
-        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
-        let bullets = picture_bullets_xml(&mut sub, &doc.numbering);
-        files.insert(p.clone(), numbering_xml(&doc.numbering, &bullets).into_bytes());
-        if !bullets.is_empty() {
-            write_rels(&mut files, src.as_ref(), &p, &sub.rels);
-            ctx.used_media.extend(sub.used_media);
+        if let Some(raw) = as_read(REL_NUMBERING, &p, &|o| o.numbering == doc.numbering) {
+            files.insert(p.clone(), raw);
+        } else {
+            let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
+            let bullets = picture_bullets_xml(&mut sub, &doc.numbering);
+            files.insert(p.clone(), numbering_xml(&doc.numbering, &bullets).into_bytes());
+            if !bullets.is_empty() {
+                write_rels(&mut files, src.as_ref(), &p, &sub.rels);
+                ctx.used_media.extend(sub.used_media);
+            }
         }
         part_rel(&mut ctx, REL_NUMBERING, "numbering.xml");
         content_overrides.insert(format!("/{p}"), CT_NUMBERING.into());
@@ -3786,12 +3777,18 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         (&doc.endnotes, "endnotes.xml", REL_ENDNOTES, CT_ENDNOTES, "endnote"),
     ] {
         let p = format!("{word_dir}/{name}");
-        let original = src.as_ref().and_then(|s| s.raw(&p)).map(|b| b.to_vec());
-        if notes.is_empty() && original.is_none() {
+        let source = src.as_ref().and_then(|s| s.raw(&p)).map(|b| b.to_vec());
+        if notes.is_empty() && source.is_none() {
+            continue;
+        }
+        if let Some(raw) = as_read(ty, &p, &|o| if tag == "footnote" { o.footnotes == doc.footnotes } else { o.endnotes == doc.endnotes }) {
+            files.insert(p.clone(), raw);
+            part_rel(&mut ctx, ty, name);
+            content_overrides.insert(format!("/{p}"), ct.into());
             continue;
         }
         let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: true };
-        let x = notes_xml(&mut sub, tag, notes, original.as_deref());
+        let x = notes_xml(&mut sub, tag, notes, source.as_deref());
         files.insert(p.clone(), x.into_bytes());
         if !sub.rels.is_empty() {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
@@ -3869,11 +3866,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
-    ctx.rels.retain(|r| !unused.contains(&r.id));
+    ctx.rels.retain(|r| untouched || !unused.contains(&r.id));
     write_rels(&mut files, src.as_ref(), &main, &ctx.rels);
 
     // Package-level parts.
-    if src.is_none() {
+    if src.as_ref().is_none_or(|p| p.raw("_rels/.rels").is_none()) {
         files.insert("docProps/core.xml".into(), core_xml(doc).into_bytes());
         content_overrides.insert("/docProps/core.xml".into(), CT_CORE.into());
         files.insert(
@@ -3987,7 +3984,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
 
 const CT_NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-fn content_types_xml(mut defaults: BTreeMap<String, String>, content_overrides: BTreeMap<String, String>) -> String {
+pub(super) fn content_types_xml(mut defaults: BTreeMap<String, String>, content_overrides: BTreeMap<String, String>) -> String {
     for (ext, ct) in [
         ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
         ("xml", "application/xml"),
