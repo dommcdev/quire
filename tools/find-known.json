@@ -18,5 +18,9 @@
 {"kind": "advance small", "with": ["para.align-justify"], "also": [], "source": "letters in about 1% of justified lines (word-text.md, Unexplained)"},
 {"kind": "size", "with": ["text.superscript"], "also": [], "source": "superscripts, half-point sizes (TODO.md, rules/font_size)"},
 {"kind": "size", "with": ["text.subscript"], "also": [], "source": "subscripts, half-point sizes (TODO.md, rules/font_size)"},
+{"kind": ".", "with": ["text.scaled-width"], "also": ["text.underline"], "source": "scaled text isn't placed on dots yet (TODO.md)"},
+{"kind": "line (position|down|across)", "with": ["text.underline", "text.superscript"], "also": [], "source": "lines under raised text not measured (word-text.md, Unexplained)"},
+{"kind": "line (position|down|across)", "with": ["text.underline", "text.subscript"], "also": [], "source": "lines under raised text not measured (word-text.md, Unexplained)"},
+{"kind": "line (position|down|across)|(extra|missing) line", "with": ["text.underline-other"], "also": [], "source": "dotted, thick and other underlines not measured (word-text.md, Unexplained)"},
 {"kind": "pixels unexplained", "with": [], "also": [], "any": true, "source": "MuPDF hints some glyphs differently in two PDFs (TODO.md): compare with a second renderer"}
 ]

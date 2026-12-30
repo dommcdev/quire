@@ -250,6 +250,9 @@ def styles(d):
     return x
 
 
+BULLETS = dict(Symbol="\uf0b7", Wingdings="\uf0a7")
+
+
 def lists(d):
     x = ""
     for l in d["lists"]:
@@ -258,7 +261,7 @@ def lists(d):
             a = v["a"]
             x += f'<w:lvl w:ilvl="{i}"><w:start w:val="{a.get("start", 1)}"/><w:numFmt w:val="{a.get("fmt", "decimal")}"/>'
             x += f'<w:suff w:val="{a["suff"]}"/>' if a.get("suff") else ""
-            x += f'<w:lvlText w:val="{escape(a.get("text") or ("-" if a.get("fmt") == "bullet" else f"%{i + 1}."))}"/><w:lvlJc w:val="{a.get("ljc", "left")}"/>'
+            x += f'<w:lvlText w:val="{escape(a.get("text") or (BULLETS.get(a.get("font"), "•") if a.get("fmt") == "bullet" else f"%{i + 1}."))}"/><w:lvlJc w:val="{a.get("ljc", "left")}"/>'
             x += ppr({k: a[k] for k in ("left", "hanging") if k in a}) + rpr(a) + "</w:lvl>"
         x += "</w:abstractNum>"
     return x + "".join(f'<w:num w:numId="{l["n"]}"><w:abstractNumId w:val="{l["n"]}"/></w:num>' for l in d["lists"])
