@@ -247,6 +247,7 @@ pub enum Rule {
     Across { offset: f32, left: f32, right: f32, bottom: bool },
     Join { offset: f32, corner: bool },
     Down { offset: f32, top: f32, bottom: f32, corner: bool },
+    Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
 }
 
 impl Rule {
@@ -282,6 +283,26 @@ impl Rule {
                 bar(l, r, b - ink(bottom), b);
                 if corner {
                     bar(l, r, b - ink(bottom), b);
+                }
+            }
+            Self::Bands { offset, stroke, count, horizontal } => {
+                // Isolated double and triple edges (Word `stripes`): one
+                // stroke's width between stripes, then right-to-left for a
+                // vertical edge. The vertical grid marks the whole band's centre.
+                if horizontal {
+                    let origin = dot(x - offset);
+                    let (l, r) = (origin + grid(offset), origin + grid(offset + w));
+                    for i in 0..count {
+                        let t = dot(y) + 2 * stroke * i;
+                        bar(l, r, t, t + stroke);
+                    }
+                } else {
+                    let centre = dot(x + w / 2.0 - offset) + grid(offset);
+                    let left = centre - ((2 * count - 1) * stroke + 1) / 2;
+                    for i in (0..count).rev() {
+                        let l = left + 2 * stroke * i;
+                        bar(l, l + stroke, dot(y), dot(y + h));
+                    }
                 }
             }
         }

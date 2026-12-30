@@ -182,3 +182,39 @@ fn shared_border_compares_size_times_style_weight() {
         }
     }
 }
+
+#[test]
+fn isolated_triple_border_draws_three_stripes() {
+    // Word 16.0.20729, stripes-27/28: the shared size-4 triple is
+    // painted top-to-bottom horizontally, right-to-left vertically.
+    let page = Page::new(12240.0, 15840.0);
+    let rects = |horizontal, x, y, w, h, offset| {
+        let mut result = Vec::new();
+        Rule::Bands {
+            offset,
+            stroke: 4,
+            count: 3,
+            horizontal,
+        }
+        .bars(x, y, w, h, Rgb::BLACK, |b| {
+            result.push(page.bar_f32(b.edges))
+        });
+        result
+    };
+    assert_eq!(
+        rects(true, 72.0, 87.0, 120.0, 2.5, 0.0),
+        [
+            [72.024, 704.5, 120.02, 0.48],
+            [72.024, 703.54, 120.02, 0.48],
+            [72.024, 702.58, 120.02, 0.48],
+        ]
+    );
+    assert_eq!(
+        rects(false, 190.75, 72.0, 2.5, 15.0, 120.0),
+        [
+            [192.77, 704.98, 0.48, 15.024],
+            [191.81, 704.98, 0.48, 15.024],
+            [190.85, 704.98, 0.48, 15.024],
+        ]
+    );
+}

@@ -823,7 +823,8 @@ fn layout_table_inner(
         .or_else(|| style.as_ref().and_then(|s| s.cell_spacing))
         .or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing))
         .map(|v| pt(v.max(0)));
-    let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0)
+        .map_or(0.0, |b| if cell_sp.is_none() { collapsed_width(b) } else { edge_width(b) });
     let first_row = over(t.rows.first().and_then(|r| r.props.borders), &borders);
     let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
     let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
@@ -1639,11 +1640,11 @@ fn layout_table_inner(
             }
             // A shared edge prints once. Parted keeps the separate opening and
             // closing lines needed if a page ends between the two cells.
-            let tops = cell_tops().map(|(cols, b)| {
+            let top_edges = cell_tops().map(|(cols, b)| {
                 let (from, to) = span_x(ri, cols.start, cols.end);
                 (*b, true, 0.0, from, to)
             });
-            let mut edges: Vec<_> = tops.collect();
+            let mut edges: Vec<_> = top_edges.collect();
             // Where the row below has no cells, this one's line goes on (measured in Word).
             if let Some(below) = taken.get(ri + 1) {
                 let b = c.borders.bottom.or(borders.between);
@@ -1670,6 +1671,35 @@ fn layout_table_inner(
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(edge_width).fold(0.0, f32::max);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
+                let isolated = if horizontal {
+                    k < own_tops && pos == 0.0 && edge_w(left) == 0.0 && edge_w(right) == 0.0
+                } else {
+                    row_top == 0.0 && edge_w(bottom) == 0.0
+                        && tops.get(ri + 1).is_none_or(|tops| tops.iter().all(|(_, b)| edge_w(*b) == 0.0))
+                };
+                if isolated && let Some(count) = stripe_count(b.style) {
+                    let width = collapsed_width(b);
+                    let line = Item::Line {
+                        x: if horizontal { from } else { pos - width / 2.0 },
+                        y: if horizontal { pos } else { 0.0 },
+                        w: if horizontal { to - from } else { width },
+                        h: if horizontal { width } else { row_h },
+                        color: rgb(b.color),
+                        style: Rule::Bands {
+                            offset: offset(if horizontal { from } else { pos }),
+                            stroke: ((i32::from(b.size) * 5 / 2) * 5 / 12).max(1),
+                            count,
+                            horizontal,
+                        },
+                    };
+                    if horizontal {
+                        lines.push(line);
+                    } else {
+                        if paged { others.push(line.clone()); }
+                        down.push(line);
+                    }
+                    continue;
+                }
                 let width = edge_width(b);
                 let start = if horizontal { pos } else { pos - width / 2.0 };
                 let solid = matches!(b.style, BorderStyle::Single | BorderStyle::Thick);
@@ -1947,7 +1977,7 @@ fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<B
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
 fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders) -> (f32, f32) {
-    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, collapsed_width);
     let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
     let part = ups().all(|u| u.borders.between.is_some());
     let table = if ri == 0 { table.top } else { table.between };
@@ -2046,6 +2076,20 @@ pub(crate) fn edge_width(b: Border) -> f32 {
     compound(b).map_or_else(|| b.width_pt(), |parts| parts.iter().sum())
 }
 
+fn stripe_count(style: BorderStyle) -> Option<i32> {
+    match style {
+        BorderStyle::Double => Some(2),
+        BorderStyle::Other("triple") => Some(3),
+        _ => None,
+    }
+}
+
+fn collapsed_width(b: Border) -> f32 {
+    stripe_count(b.style).map_or_else(|| edge_width(b), |count| {
+        units::twips_to_pt((i32::from(b.size) * 5 / 2) * (2 * count - 1))
+    })
+}
+
 // Word reads table indents and side margins as signed 16-bit twips, then
 // floors negative padding at zero (65000 becomes -536, 66000 becomes 464).
 fn side_margin(twips: i32) -> f32 {
@@ -2077,7 +2121,7 @@ fn separated_strokes(cell: &Borders, table: &Borders, first: bool, last: bool) -
 /// borders there, which are centred on the edges. A thicker right border of the cell before only
 /// makes the text narrower, not start later (measured in Word).
 fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders: &Borders, margins: (f32, f32, f32, f32), spaced: bool) -> Vec<Vec<(f32, f32)>> {
-    let half = |b: Option<Border>| b.filter(|b| !spaced && b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width) / 2.0;
+    let half = |b: Option<Border>| b.filter(|b| !spaced && b.style != BorderStyle::None && b.size > 0).map_or(0.0, collapsed_width) / 2.0;
     let rows = t.rows.iter().enumerate().map(|(ri, row)| {
         let borders = over(row.props.borders, borders);
         let cells: Vec<_> = row
