@@ -1496,7 +1496,7 @@ fn layout_table_inner(
                         let ch = span_h.max(1.0);
                         let sw = (b.size as f32 / 8.0).max(0.5);
                         let rgb = rgb(b.color);
-                        let dash = match b.style {
+                        let dash = match b.style.drawn() {
                             BorderStyle::Dotted => LineDash::SysDot,
                             BorderStyle::Dashed => LineDash::Dash,
                             _ => LineDash::Solid,
@@ -1646,7 +1646,7 @@ fn layout_table_inner(
                 let start = if horizontal { pos } else { pos - width / 2.0 };
                 let (over, style) = if compound(b).is_some() { (0.0, BorderStyle::Single) } else { (width / 2.0, b.style) };
                 let (from, to) = if horizontal { (from - over, to + over) } else { (0.0, row_h) };
-                let runs = match style {
+                let runs = match style.drawn() {
                     BorderStyle::Dotted | BorderStyle::Dashed if horizontal => {
                         vec![(from, from + width, BorderStyle::Single), (from + width, to - width, style), (to - width, to, BorderStyle::Single)]
                     }
@@ -1829,7 +1829,7 @@ fn over(own: Option<Borders>, under: &Borders) -> Borders {
 /// dashed over dotted, then the widest, the most lines and the darkest.
 fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
     let rank = |b: Border| {
-        let solid = match b.style {
+        let solid = match b.style.drawn() {
             BorderStyle::Dotted => 0,
             BorderStyle::Dashed => 1,
             _ => 2,
@@ -1892,7 +1892,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> V
 pub(crate) fn compound(b: Border) -> Option<[f32; 3]> {
     use BorderStyle::*;
     let w = b.width_pt();
-    Some(match b.style {
+    Some(match b.style.drawn() {
         Double => [w, w, w],
         ThickThinSmallGap => [0.75, 0.75, w],
         ThinThickSmallGap => [w, 0.75, 0.75],

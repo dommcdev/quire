@@ -784,10 +784,19 @@ impl Editor {
 
     /// Pastes blocks (from rich clipboard content): the first and last merge into the
     /// paragraphs around the caret.
-    pub fn paste_blocks(&mut self, mut blocks: Vec<Block>) {
-        if blocks.is_empty() {
-            return;
+    pub fn paste_blocks(&mut self, blocks: Vec<Block>) {
+        if !blocks.is_empty() {
+            self.paste_blocks_as(false, |_| blocks);
         }
+    }
+
+    /// The same for blocks from another document, which bring their bookmarks and what the document
+    /// lacks, such as styles.
+    pub fn paste_with(&mut self, bring: impl FnOnce(&mut Document) -> Vec<Block>) {
+        self.paste_blocks_as(true, bring);
+    }
+
+    fn paste_blocks_as(&mut self, bookmarks: bool, bring: impl FnOnce(&mut Document) -> Vec<Block>) {
         // A drag moves the originals through paste_blocks_inner; only clipboard
         // copies need fresh drawing IDs.
         fn prepare(blocks: &mut [Block]) {
@@ -809,27 +818,38 @@ impl Editor {
                 }
             }
         }
-        prepare(&mut blocks);
         self.checkpoint_replacement(EditKind::Other);
-        self.paste_blocks_inner(blocks);
+        let mut blocks = bring(&mut self.doc);
+        prepare(&mut blocks);
+        self.paste_blocks_inner(blocks, bookmarks);
     }
 
-    fn paste_blocks_inner(&mut self, blocks: Vec<Block>) {
+    fn paste_blocks_inner(&mut self, blocks: Vec<Block>, bookmarks: bool) {
         let held = self.hold_fields();
         let mut p = self.replace_point();
         let start = p.clone();
         let n = blocks.len();
-        let whole = whole_field_markers(&blocks);
+        let whole = whole_markers(&blocks, bookmarks);
         let mut after_table = false;
+        // The last paragraph pasted, if nothing stands before it. Once it's ended it's a whole one, with
+        // its own formatting, and what was there goes on with the old.
+        let mut whole_one: Option<Arc<Paragraph>> = None;
         for (i, b) in blocks.into_iter().enumerate() {
             // (A table is followed by a paragraph already.)
             let split = !std::mem::replace(&mut after_table, matches!(b, Block::Table(_))) && i > 0;
+            if split {
+                let ended = p.clone();
+                p = self.doc.split_paragraph(&p, false);
+                if let Some(src) = whole_one.take()
+                    && let Some(dst) = self.doc.para_mut(ended.story, &ended.path)
+                {
+                    (dst.props, dst.mark) = (src.props.clone(), src.mark.clone());
+                }
+            }
             match b {
                 Block::Para(src) => {
+                    whole_one = Some(src.clone()).filter(|_| p.offset == 0);
                     if i > 0 {
-                        if split {
-                            p = self.doc.split_paragraph(&p, false);
-                        }
                         // A pasted whole paragraph brings its paragraph formatting.
                         if let Some(dst) = self.doc.para_mut(p.story, &p.path)
                             && dst.is_empty()
@@ -869,10 +889,10 @@ impl Editor {
                     }
                 }
                 Block::Table(t) => {
-                    if split {
-                        p = self.doc.split_paragraph(&p, false);
-                    }
-                    p = self.doc.insert_block(&p, Block::Table(t));
+                    let mut table = [Block::Table(t)];
+                    without_marks(&mut table, bookmarks);
+                    let [table] = table;
+                    p = self.doc.insert_block(&p, table);
                     // Leave the caret after the table.
                     if let Some((tp, _, _)) = Document::enclosing_table(&p.path) {
                         let mut after = tp.clone();
@@ -1517,7 +1537,7 @@ impl Editor {
                     let whole = is_whole(&t);
                     if whole && let Some(copy) = self.doc.table(a.story, &t) {
                         let mut copy = [Block::Table(Arc::new(copy.clone()))];
-                        without_marks(&mut copy);
+                        without_marks(&mut copy, true);
                         out.extend(copy);
                     }
                     table = Some((t, whole));
@@ -1529,10 +1549,13 @@ impl Editor {
             let Some(p) = self.doc.para(a.story, &path) else { continue };
             let mut q = p.clone();
             let e = if path == b.path { b.off().min(q.len()) } else { q.len() };
-            let _ = q.split_off(e);
+            // (Splitting at the end would change the mark.)
+            if e < q.len() {
+                let _ = q.split_off(e);
+            }
             let s = if path == a.path { a.off().min(q.len()) } else { 0 };
             let q = if s > 0 { q.split_off(s) } else { q };
-            out.push(Block::para(Paragraph { section: None, ..q }));
+            out.push(Block::para(Paragraph { section: None, sdt: None, ..q }));
         }
         out
     }
@@ -1556,14 +1579,14 @@ impl Editor {
             self.doc.delete_range(&start, &end);
             let dst = self.doc.clamp(&target);
             self.sel = Selection::caret(dst.clone());
-            self.paste_blocks_inner(blocks);
+            self.paste_blocks_inner(blocks, false);
             let new_end = self.sel.focus.clone();
             self.sel = Selection { anchor: dst, focus: new_end };
         } else {
             // Insert at `target` first so `[start, end]` coordinates remain untouched, then delete `[start, end]`.
             let dst = self.doc.clamp(&target);
             self.sel = Selection::caret(dst.clone());
-            self.paste_blocks_inner(blocks);
+            self.paste_blocks_inner(blocks, false);
             let pasted_end = self.sel.focus.clone();
             self.doc.delete_range(&start, &end);
             // Shift `dst..pasted_end` back to account for the deleted `[start, end]`.
@@ -1600,10 +1623,10 @@ impl Editor {
     }
 }
 
-/// Leaves out what a copied table shares with no other: content controls, bookmarks and the ends of
-/// comments. Pasted paragraphs leave them behind too.
-fn without_marks(blocks: &mut [Block]) {
-    let mut fields = whole_field_markers(blocks);
+/// Leaves out what a copied table shares with no other: content controls, the ends of comments and,
+/// unless they're wanted, bookmarks. Pasted paragraphs leave them behind too.
+fn without_marks(blocks: &mut [Block], bookmarks: bool) {
+    let mut fields = whole_markers(blocks, bookmarks);
     for (b, fields) in blocks.iter_mut().zip(&mut fields) {
         match b {
             Block::Para(p) => {
@@ -1618,7 +1641,7 @@ fn without_marks(blocks: &mut [Block]) {
                     row.props.sdt = None;
                     for cell in &mut row.cells {
                         cell.props.sdt = None;
-                        without_marks(&mut cell.blocks);
+                        without_marks(&mut cell.blocks, bookmarks);
                     }
                 }
                 t.touch();
@@ -1627,8 +1650,8 @@ fn without_marks(blocks: &mut [Block]) {
     }
 }
 
-/// The marks of the fields that are all in `blocks`, for each.
-fn whole_field_markers(blocks: &[Block]) -> Vec<Vec<Marker>> {
+/// The marks of the fields that are all in `blocks`, and the bookmarks if they're wanted, for each.
+fn whole_markers(blocks: &[Block], bookmarks: bool) -> Vec<Vec<Marker>> {
     let (mut edges, mut open, mut whole) = (Vec::new(), Vec::new(), Vec::new());
     for (b, p) in blocks.iter().enumerate().filter_map(|(b, block)| Some((b, block.as_para()?))) {
         let mut own: Vec<&Marker> = p.markers.iter().filter(|m| m.is_field_edge()).collect();
@@ -1646,6 +1669,12 @@ fn whole_field_markers(blocks: &[Block]) -> Vec<Vec<Marker>> {
     whole.sort_unstable();
     for (b, m) in whole.into_iter().map(|i| edges[i]) {
         out[b].push(m.clone());
+    }
+    if bookmarks {
+        for (out, p) in out.iter_mut().zip(blocks).filter_map(|(out, b)| Some((out, b.as_para()?))) {
+            out.extend(p.markers.iter().filter(|m| matches!(m.kind, MarkerKind::BookmarkStart { .. } | MarkerKind::BookmarkEnd { .. })).cloned());
+            out.sort_by_key(|m| m.at);
+        }
     }
     out
 }

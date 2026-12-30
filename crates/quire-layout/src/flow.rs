@@ -347,7 +347,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         let plain = CharProps { style: None, ..chars.clone() };
         style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
     }
-    style.underline = level.chars.underline.unwrap_or_default();
+    style.underline = level.chars.underline.unwrap_or_default().drawn();
     // (A paragraph hidden down to its mark shows nothing.)
     let hidden = |c: &CharProps| doc.styles.resolve_char(para_style.as_deref(), c).hidden == Some(true);
     style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
@@ -584,7 +584,7 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
                 out.push(Item::Line { x, y, w, h, color, style });
             }
         };
-        if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) {
+        if matches!(b.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) {
             line(from, from + corners.0, BorderStyle::Single);
             line(from + corners.0, to - corners.1, b.style);
             line(to - corners.1, to, BorderStyle::Single);
@@ -613,14 +613,14 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
                 }
                 None => push(false, ix, i.0, i.1, iw, e, is, (0.0, 0.0)),
             }
-        } else if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed)
+        } else if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed)
             && let Some((my, m)) = between
         {
             push(false, x, i.0.min(my), my, a, e, 0, (0.0, 0.0));
             push(false, x, my, i.1, a, e, 0, (edge_width(m), 0.0));
         } else {
             // (A solid one goes on under single lines at its ends.)
-            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
+            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
             push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, 0, (0.0, 0.0));
         }
     }

@@ -520,6 +520,8 @@ fn apply_css(style: &str, c: &mut Ctx) {
     }
 }
 
+type OpenTable = (Vec<Vec<Vec<Block>>>, Vec<(usize, usize, Rgb)>);
+
 /// Builds blocks from HTML (pasted or opened).
 pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
     let toks = tokenize(html);
@@ -528,8 +530,8 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
     let mut ctx = Ctx::default();
     let mut cur: Option<Paragraph> = None;
     let mut lists: Vec<(i32, bool)> = Vec::new();
-    // Tables: rows of cells of blocks.
-    let mut tables: Vec<(Vec<Vec<Vec<Block>>>, Vec<Block>)> = Vec::new();
+    // Tables: rows of cells of blocks, and the cells with a background.
+    let mut tables: Vec<OpenTable> = Vec::new();
     let bullet = std::cell::OnceCell::new();
     let ordered_id = std::cell::OnceCell::new();
     let list_ids = |doc: &mut Document, ordered: bool| -> i32 {
@@ -540,7 +542,7 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
             id
         })
     };
-    fn target<'a>(tables: &'a mut [(Vec<Vec<Vec<Block>>>, Vec<Block>)], blocks: &'a mut Vec<Block>) -> &'a mut Vec<Block> {
+    fn target<'a>(tables: &'a mut [OpenTable], blocks: &'a mut Vec<Block>) -> &'a mut Vec<Block> {
         match tables.last_mut() {
             Some((rows, _)) => match rows.last_mut().and_then(|r| r.last_mut()) {
                 Some(cell) => cell,
@@ -549,7 +551,7 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
             None => blocks,
         }
     }
-    let flush = |cur: &mut Option<Paragraph>, tables: &mut Vec<(Vec<Vec<Vec<Block>>>, Vec<Block>)>, blocks: &mut Vec<Block>| {
+    let flush = |cur: &mut Option<Paragraph>, tables: &mut Vec<OpenTable>, blocks: &mut Vec<Block>| {
         if let Some(mut p) = cur.take() {
             p.normalize_runs();
             target(tables, blocks).push(Block::para(p));
@@ -684,7 +686,14 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
                 }
                 // Google Docs wraps pasted content in <b style="font-weight:normal">.
                 if let Some(st) = attr("style") {
+                    let around = ctx.chars.highlight;
                     apply_css(st, &mut ctx);
+                    if matches!(name.as_str(), "td" | "th")
+                        && let Some(Highlight::Rgb(c)) = std::mem::replace(&mut ctx.chars.highlight, around).filter(|h| Some(*h) != around)
+                        && let Some((rows, shaded)) = tables.last_mut()
+                    {
+                        shaded.push((rows.len() - 1, rows.last().unwrap().len() - 1, c));
+                    }
                 }
             }
             Tok::Close(name) => {
@@ -701,7 +710,9 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
                         lists.pop();
                     }
                     "table" => {
-                        if let Some((rows, _)) = tables.pop() {
+                        if let Some((rows, shaded)) = tables.pop() {
+                            // (Rows without cells go.)
+                            let shaded = shaded.into_iter().map(|(r, c, color)| (rows[..r].iter().filter(|r| !r.is_empty()).count(), c, color)).collect::<Vec<_>>();
                             let rows: Vec<Vec<Vec<Block>>> = rows.into_iter().filter(|r| !r.is_empty()).collect();
                             let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
                             if cols > 0 {
@@ -714,6 +725,9 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
                                         }
                                         t.rows[ri].cells[ci].blocks = cell;
                                     }
+                                }
+                                for (r, c, color) in shaded {
+                                    t.rows[r].cells[c].props.shading = Some(Some(color));
                                 }
                                 target(&mut tables, &mut blocks).push(Block::Table(Arc::new(t)));
                             }

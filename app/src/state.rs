@@ -412,7 +412,7 @@ pub struct App {
     pub ruler_drag: Option<(crate::chrome::RulerMark, f32)>,
     pub quit_after_save: bool,
     /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
-    pub clip: Option<(String, Vec<Block>, Theme)>,
+    pub clip: Option<(String, Vec<Block>, Arc<Vec<HeaderFooter>>)>,
     pub paste_plain_next: bool,
     /// Where the right-click menu opened.
     pub ctx_menu: Option<rune::PointerPress>,

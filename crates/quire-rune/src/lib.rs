@@ -464,7 +464,8 @@ fn underline(st: &DrawStyle, spans: &[(f32, f32)], x: f32, baseline: f32, k: f32
         for (ux, uw) in spans.iter().copied() {
             let ux = x + ux;
             match st.underline {
-                Underline::None => {}
+                // (Laid out as the kind it's drawn as.)
+                Underline::None | Underline::Other(_) => {}
                 Underline::Single | Underline::Words => {
                     out.push(rect(ux, y, uw, thick, ucol, k));
                 }
