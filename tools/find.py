@@ -14,7 +14,8 @@
   find.py make SEED COUNT OUT     only write random documents
 
 A run is named SEED-CLI (the first digits of the executable's hash) unless --name says otherwise. RUN defaults to the
-latest. Everything is in $QUIRE_FINDER (default quire-corpus/finder): runs/, and Word's PDFs in word/, which all runs share.
+latest. Results are in $QUIRE_FINDER/runs (default quire-corpus/finder/runs). Everything on the way is in memory,
+in $QUIRE_FINDER_TEMP (default /tmp/opencode/finder), with Word's PDFs in word/, which all runs share.
 See docs/mismatch-finder.md.
 """
 
@@ -33,7 +34,8 @@ sys.path.insert(0, HERE)
 from cases import DECL, HEAD, NS
 
 CORPUS = os.environ.get("QUIRE_CORPUS", os.path.expanduser("~/dev/projects/quire-corpus"))
-HOME = os.environ.get("QUIRE_FINDER", CORPUS + "/finder")
+HOME = os.environ.get("QUIRE_FINDER", CORPUS + "/finder")  # on disk: only finished results, and logs that grow
+TEMP = os.environ.get("QUIRE_FINDER_TEMP", "/tmp/opencode/finder")  # in memory: everything on the way there
 BATCH = 100  # documents per turn with Word
 WIDE = 9  # parts to try at once for one difference
 ACTIVE = 24  # differences shrunk side by side
@@ -256,7 +258,7 @@ def lists(d):
             a = v["a"]
             x += f'<w:lvl w:ilvl="{i}"><w:start w:val="{a.get("start", 1)}"/><w:numFmt w:val="{a.get("fmt", "decimal")}"/>'
             x += f'<w:suff w:val="{a["suff"]}"/>' if a.get("suff") else ""
-            x += f'<w:lvlText w:val="{escape(a.get("text", f"%{i + 1}."))}"/><w:lvlJc w:val="{a.get("ljc", "left")}"/>'
+            x += f'<w:lvlText w:val="{escape(a.get("text") or ("-" if a.get("fmt") == "bullet" else f"%{i + 1}."))}"/><w:lvlJc w:val="{a.get("ljc", "left")}"/>'
             x += ppr({k: a[k] for k in ("left", "hanging") if k in a}) + rpr(a) + "</w:lvl>"
         x += "</w:abstractNum>"
     return x + "".join(f'<w:num w:numId="{l["n"]}"><w:abstractNumId w:val="{l["n"]}"/></w:num>' for l in d["lists"])
@@ -1122,10 +1124,26 @@ def load(path, default=None):
         return default
 
 
+WRITTEN = [0]  # bytes put on disk
+
+
+def put(path, b, mode="wb"):
+    """Writes a file at once, or adds to one."""
+    b = b.encode() if isinstance(b, str) else b
+    with open(path + ".new" * (mode == "wb"), mode) as f:
+        f.write(b)
+    if mode == "wb":
+        os.replace(path + ".new", path)
+    if path.startswith(HOME):
+        WRITTEN[0] += len(b)
+
+
 def save(path, v):
-    with open(path + ".new", "w") as f:
-        json.dump(v, f, ensure_ascii=False)
-    os.replace(path + ".new", path)
+    put(path, json.dumps(v, ensure_ascii=False))
+
+
+def add(path, v):
+    put(path, json.dumps(v, ensure_ascii=False) + "\n", "ab")
 
 
 def rows(path):
@@ -1141,7 +1159,7 @@ class Lab:
 
     def __init__(self, cli, log=lambda r: None):
         self.cli, self.log = cli, log
-        self.word = HOME + "/word"
+        self.word = TEMP + "/word"
         os.makedirs(self.word, exist_ok=True)
 
     def has(self, k):
@@ -1150,7 +1168,7 @@ class Lab:
     def ask(self, docs):
         """Word's PDFs for {hash: DOCX}, at most BATCH of them. Holds the lock everyone shares, for this batch only."""
         assert len(docs) <= BATCH
-        with tempfile.TemporaryDirectory(prefix="find-", dir=HOME) as t:
+        with tempfile.TemporaryDirectory(prefix="find-", dir=TEMP) as t:
             for k, b in docs.items():
                 with open(f"{t}/{k}.docx", "wb") as f:
                     f.write(b)
@@ -1192,7 +1210,7 @@ class Lab:
         import exact
 
         out = {k: None for k in docs if not os.path.exists(f"{self.word}/{k}.pdf")}
-        with tempfile.TemporaryDirectory(prefix="find-") as t:
+        with tempfile.TemporaryDirectory(prefix="find-", dir=TEMP) as t:
             todo = [k for k in docs if k not in out]
             for k in todo:
                 with open(f"{t}/{k}.docx", "wb") as f:
@@ -1357,7 +1375,7 @@ def traits(d, pages=1):
     for pattern, name in (("\t", "tab"), ("\n", "text.line-break"), ("\f", "text.page-break"), ("\u00a0", "text.no-break-space"), ("[\u2010-\u2015-]", "text: hyphens or dashes"),
                           ("\u00ad", "text.soft-hyphen"), (r"\d", "text: digits"), ("[\u00c0-\u024f]", "script.latin-accented"), ("[“”‘’\"']", "text: quotes"),
                           (r"[/@&#%_+=$£€]", "text: signs"), ("[©™°±×•…§½≥→]", "script.symbol"), (r"[().,;:?!\[\]]", "text: punctuation"),
-                          (r"\S{16}", "text: long word"), ("[A-Z]", "text: capitals"), (r"  | $", "text: extra spaces")):  # fmt: skip
+                          (r"\S{16}", "text: long word"), ("[A-Z]", "text: capitals")):  # fmt: skip
         if re.search(pattern, x):
             out.add(name)
     if len(fonts) > 1:
@@ -1428,28 +1446,33 @@ def groups(done):
 
 class Run:
     def __init__(self, name):
-        self.name, self.dir = name, f"{HOME}/runs/{name}"
+        self.name, self.dir, self.temp = name, f"{HOME}/runs/{name}", f"{TEMP}/runs/{name}"
 
     def open(self, cli, seed):
         os.makedirs(self.dir + "/differences", exist_ok=True)
+        os.makedirs(self.temp, exist_ok=True)
+        cli_ = digest(open(cli, "rb").read())
         self.info = load(self.dir + "/run.json")
         if not self.info:
-            copy_ = self.dir + "/quire-cli"  # the build may be replaced while this runs
-            shutil.copy(cli, copy_)
-            self.info = dict(seed=seed, cli=digest(open(cli, "rb").read()), started=time.time())
+            self.info = dict(seed=seed, cli=cli_, started=time.time())
             save(self.dir + "/run.json", self.info)
-        self.lab = Lab(self.dir + "/quire-cli", self.log)
+        if self.info["cli"] != cli_ or self.info["seed"] != seed:
+            sys.exit(f"{self.name} was started with another Quire or seed")
+        mine = self.temp + "/quire-cli"  # the build may be replaced while this runs
+        if not os.path.exists(mine):
+            shutil.copy(cli, mine)
+        self.lab = Lab(mine, self.log)
         return self
 
     def log(self, r):
-        with open(self.dir + "/batches.jsonl", "a") as f:
-            f.write(json.dumps(r) + "\n")
+        add(self.dir + "/batches.jsonl", r)
 
     def docs(self):
         return list({r["i"]: r for r in rows(self.dir + "/docs.jsonl")}.values())
 
     def differences(self):
-        return [load(p) for p in sorted(glob.glob(self.dir + "/differences/*.json"))]
+        """The finished ones, and those still being shrunk. The latter are only in memory: after a restart of the machine they start again."""
+        return [load(p) for d in (self.dir + "/differences", self.temp) for p in sorted(glob.glob(d + "/*.json"))]
 
     def path(self, d):
         return f"{self.dir}/differences/{d['name']}"
@@ -1479,7 +1502,7 @@ class Run:
             since=time.time(),
             calls=0,
         ).s
-        save(self.path(d) + ".json", d)
+        save(f"{self.temp}/{d['name']}.json", d)
         return d
 
     def go(self, total, shrink, hours):
@@ -1529,12 +1552,11 @@ class Run:
             if want:
                 self.lab.ask(want)
             seen = self.lab.compare({t[3]: t[4] for _, l, _ in plans for t in l} | {k: b for _, _, k, b in fresh})
-            with open(self.dir + "/docs.jsonl", "a") as f:
-                for i, x, k, _ in fresh:
-                    if seen[k] is None and not self.lab.has(k):
-                        break  # interrupted
-                    r = seen[k]
-                    f.write(json.dumps(dict(i=i, doc=k, signs=r and r[0], pages=r and r[1], **size(x)), ensure_ascii=False) + "\n")
+            for i, x, k, _ in fresh:
+                if seen[k] is None and not self.lab.has(k):
+                    break  # interrupted
+                r = seen[k]
+                add(self.dir + "/docs.jsonl", dict(i=i, doc=k, signs=r and r[0], pages=r and r[1], **size(x)))
             for d, tries, n in plans:
                 if any(not self.lab.has(t[3]) for t in tries):
                     continue
@@ -1545,8 +1567,13 @@ class Run:
                     Shrink(d).advance([(e, kind, x, bool(seen[k]) and d["sig"] in seen[k][0]) for e, kind, x, k, _ in tries])
                     if d["calls"] > 500:
                         self.finish(d, None, "gave up after 500 Word calls")
-                save(self.path(d) + ".json", d)
-            self.log(dict(at=round(t0), loop=round(time.time() - t0, 1)))
+                if d["state"] == "open":
+                    save(f"{self.temp}/{d['name']}.json", d)
+                else:
+                    save(self.path(d) + ".json", d)
+                    os.unlink(f"{self.temp}/{d['name']}.json")
+            self.log(dict(at=round(t0), loop=round(time.time() - t0, 1), disk=WRITTEN[0]))
+            WRITTEN[0] = 0
             left = sum(d["state"] == "open" for d in self.differences())
             print(f"{time.strftime('%T')} documents {len(self.docs())}/{total}, differences {len(all_)}/{shrink}, still shrinking {left}", flush=True)
         self.summary()
@@ -1559,12 +1586,16 @@ class Run:
         d["example"], d["also"] = (seen[0].get(d["sig"]), sorted(set(seen[0]) - {d["sig"]})) if seen else (None, [])
         d["traits"] = sorted(traits(d["doc"], seen[1] if seen else 1))
         b = docx(d["doc"])
-        with open(self.path(d) + ".docx", "wb") as f:
-            f.write(b)
         k = digest(b)
+        put(self.path(d) + ".docx", b)
         if os.path.exists(f"{self.lab.word}/{k}.pdf"):
-            shutil.copyfile(f"{self.lab.word}/{k}.pdf", self.path(d) + ".word.pdf")
-            self.lab.compare({k: b}, self.path(d) + ".q.pdf")
+            quire = f"{self.temp}/{d['name']}.pdf"
+            self.lab.compare({k: b}, quire)
+            for a, e in ((f"{self.lab.word}/{k}.pdf", ".word.pdf"), (quire, ".q.pdf")):
+                if os.path.exists(a):
+                    put(self.path(d) + e, open(a, "rb").read())
+            if os.path.exists(quire):
+                os.unlink(quire)
 
     def summary(self):
         ds = self.docs()
@@ -1607,7 +1638,11 @@ def show(run, limit=40):
 def gone(r, done, cli):
     """The differences that another build doesn't have, and how many of the documents are exact with it."""
     docs = {d["name"]: docx(d["doc"]) for d in done}
-    seen = Lab(cli).compare({digest(b): b for b in docs.values()})
+    lab = Lab(cli)
+    for n, b in docs.items():
+        if not lab.has(digest(b)):
+            shutil.copyfile(f"{r.dir}/differences/{n}.word.pdf", f"{lab.word}/{digest(b)}.pdf")
+    seen = lab.compare({digest(b): b for b in docs.values()})
     signs = {n: seen[digest(b)][0] for n, b in docs.items()}
     return [d["name"] for d in done if d["sig"] not in signs[d["name"]]], sum(not x for x in signs.values())
 
@@ -1659,6 +1694,9 @@ def score(run):
     print(
         f"Documents per hour: {asked / max(loop / 3600, 1e-9):.0f} printed, shrinking included; {asked / max((loop - wait) / 3600, 1e-9):.0f} without waiting."
     )
+    disk = [b for b in log if "disk" in b]
+    if disk:
+        print(f"Written to disk: {sum(b['disk'] for b in disk) / 1e6:.1f} MB, {sum(b['disk'] for b in disk) / 1e3 / max(asked, 1):.1f} MB per 1,000 documents printed.")
     bad = [d for d in docs if d["signs"] is None]
     print(
         f"Exact: {pc(sum(d['signs'] == {} for d in docs), n)}. Word can't open: {len(bad)}. Several pages: {pc(sum((d['pages'] or 0) > 1 for d in docs), n)}."
@@ -1722,6 +1760,7 @@ def main():
     p.add_argument("--hours", type=float, default=12)
     p.add_argument("--name")
     a = p.parse_args()
+    os.makedirs(TEMP, exist_ok=True)
     os.environ.setdefault("FONTCONFIG_FILE", CORPUS + "/fonts/reference.conf")
     if a.what == "make":
         seed, n, out = a.rest
@@ -1734,7 +1773,7 @@ def main():
             sys.exit(f"no {a.cli}: cargo build --release -p quire-cli, or --cli")
         name = a.name or f"{a.seed}-{digest(open(a.cli, 'rb').read())[:8]}"
         os.makedirs(HOME + "/runs", exist_ok=True)
-        with open(f"{HOME}/runs/.{name}.lock", "w") as f:
+        with open(f"{TEMP}/{name}.lock", "w") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -1745,8 +1784,7 @@ def main():
         name, verdict, *note = a.rest
         if verdict not in ("real", "false", "group") or not os.path.exists(f"{HOME}/runs/{run}/differences/{name}.json"):
             sys.exit(__doc__)
-        with open(f"{HOME}/runs/{run}/checked.jsonl", "a") as f:
-            f.write(json.dumps(dict(name=name, verdict=verdict, note=" ".join(note))) + "\n")
+        add(f"{HOME}/runs/{run}/checked.jsonl", dict(name=name, verdict=verdict, note=" ".join(note)))
     elif a.what == "replay":
         replay(*a.rest)
     else:
