@@ -339,8 +339,9 @@ pub struct TabLeaderPlace {
     pub style: u16,
     pub leader: TabLeader,
     pub text: Arc<str>,
-    /// The tab's gap (start, end), and its character's width: a hyphen ending a line has none.
-    gap: Option<([f32; 2], f32)>,
+    /// The tab's gap (start, end), its character's advance and its printed pitch in dots.
+    /// A hyphen ending a line has none.
+    gap: Option<([f32; 2], f32, i32)>,
 }
 
 impl TabLeaderPlace {
@@ -353,12 +354,12 @@ impl TabLeaderPlace {
     /// Leaders keep to a grid from the page's left edge, of their character's width in whole 600ths
     /// of an inch, so they line up whatever the text before them (measured in Word).
     pub fn on_page(&self, page_x: f32) -> (f32, String, f32) {
-        let Some(([start, end], adv)) = self.gap else { return (self.x, self.text.to_string(), 0.0) };
+        let Some(([start, end], adv, pitch)) = self.gap else { return (self.x, self.text.to_string(), 0.0) };
         // Dots of the grid. Leaders start up to 0.11 before the gap, but not 0.16; 0.58 past its end is
         // too far (measured in Word).
         const OVER: f64 = 0.13;
         let at = |x: f32| from_points(page_x) + from_points(x);
-        let step = f64::from(dots(from_points(adv)).max(1));
+        let step = f64::from(pitch);
         let first = ((at(start) - OVER) / step).ceil();
         let count = (((at(end) + OVER) / step).floor() - first).clamp(0.0, 400.0);
         let points = |dots: f64| (dots * quire_place::DOT) as f32;
@@ -2454,7 +2455,16 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     TabLeader::None => unreachable!(),
                 };
                 let adv = st.leader_adv[idx].max(1.0);
-                let gap = Some(([xs[k], xs[k] + advs[k]], adv));
+                // Word repeats the unkerned device advance at the printed em
+                // (leader probes 9002/9003: Arial 11 pt dots take 26, not 25).
+                let pitch = st.own_width(ch, 0..ch.len()).filter(|_| st.scale_x == 1.0).map_or_else(
+                    || dots(from_points(adv)),
+                    |own| {
+                        let face = quire_place::hinted::Face::find(st.font_name(), st.bold, st.italic);
+                        quire_place::hinted::starting_advance(face, ch.chars().next().unwrap(), own, 2048, st.em())
+                    },
+                ).max(1);
+                let gap = Some(([xs[k], xs[k] + advs[k]], adv, pitch));
                 let mut place = TabLeaderPlace { line: li as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
                 let (x, text, extra) = place.on_page(0.0);
                 if !text.is_empty() {
