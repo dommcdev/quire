@@ -125,6 +125,7 @@ mod reading_stretches;
 mod ref_over_paragraphs;
 mod relationship_preservation;
 mod repeated_properties;
+mod revision_ids;
 mod roundtrip;
 mod row_borders;
 mod row_revisions;
