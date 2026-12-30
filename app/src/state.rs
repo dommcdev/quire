@@ -1054,7 +1054,7 @@ impl App {
                 Ok(re) => {
                     for path in self.ed.doc.para_paths(Story::Body) {
                         let Some(p) = self.ed.doc.para(Story::Body, &path) else { continue };
-                        for m in re.find_iter(&p.text).filter(|m| !m.is_empty()) {
+                        for m in re.find_iter(&p.text).filter(|m| !m.is_empty() && !p.crosses_field(m.start(), m.end())) {
                             self.find.matches.push((path.clone(), m.range()));
                         }
                     }
@@ -1076,7 +1076,10 @@ impl App {
             let mut start = 0;
             while let Some(i) = hay[start..].find(&needle) {
                 let a = start + i;
-                self.find.matches.push((path.clone(), a..a + needle.len()));
+                // (Word doesn't find what's partly in a field.)
+                if !p.crosses_field(a, a + needle.len()) {
+                    self.find.matches.push((path.clone(), a..a + needle.len()));
+                }
                 start = a + needle.len().max(1);
             }
         }
@@ -1160,8 +1163,7 @@ impl App {
             let a = Pos::new(Story::Body, path.clone(), r.start);
             let b = Pos::new(Story::Body, path.clone(), r.end);
             let props = self.ed.doc.para_at(&a).map(|p| p.props_at(r.start + 1)).unwrap_or_default();
-            let at = self.ed.doc.delete_range(&a, &b);
-            self.ed.doc.insert_text(&at, rep, &props);
+            self.ed.doc.replace_text(&a, &b, rep, &props);
         }
         self.ed.break_group();
         self.after_edit(tx);

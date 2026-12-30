@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::doc::*;
+use crate::pos::*;
 use crate::props::*;
 
 /// A field's start, with its instruction, or its end.
@@ -146,6 +147,68 @@ impl Paragraph {
                     self.markers[i].field_edge_mut().unwrap().rev = rev.clone();
                 }
             }
+        }
+    }
+}
+
+/// The marks of fields whose result is being replaced.
+pub(crate) struct Held {
+    at: Pos,
+    starts: Vec<Marker>,
+    ends: Vec<Marker>,
+    /// How many markers come before them in their paragraph, and after them.
+    index: usize,
+    after: usize,
+}
+
+impl Document {
+    /// Replaces the text from `a` to `b`, all in one paragraph. If it's just the result of a field, that
+    /// stays one (as in Word).
+    pub fn replace_text(&mut self, a: &Pos, b: &Pos, text: &str, props: &Arc<CharProps>) -> Pos {
+        let held = self.hold_fields(a, b);
+        let at = self.delete_range(a, b);
+        let end = self.insert_text(&at, text, props);
+        self.put_back(held, &end);
+        end
+    }
+
+    /// Takes out the marks of the fields that `a..b` is all of the result of.
+    pub(crate) fn hold_fields(&mut self, a: &Pos, b: &Pos) -> Option<Held> {
+        if a == b || !a.same_para(b) {
+            return None;
+        }
+        let fields: Vec<FieldSpan> = self.para_at(a)?.fields().into_iter().filter(|f| (f.start, f.end) == (a.off(), b.off())).collect();
+        // (Inner ones come first.)
+        let [first, last] = fields.last()?.markers;
+        let p = self.para_mut(a.story, &a.path)?;
+        let all = |i: usize| fields.iter().map(|f| p.markers[f.markers[i]].clone()).collect::<Vec<_>>();
+        let (mut starts, ends) = (all(0), all(1));
+        starts.reverse();
+        let index = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) < (p.markers[first].at, first)).count();
+        let after = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) > (p.markers[last].at, last)).count();
+        let mut i = 0..;
+        p.markers.retain(|_| {
+            let i = i.next().unwrap();
+            !fields.iter().any(|f| f.markers.contains(&i))
+        });
+        p.markers.sort_by_key(|m| m.at);
+        Some(Held { at: a.clone(), starts, ends, index, after })
+    }
+
+    /// Puts them back around the text up to `end`.
+    pub(crate) fn put_back(&mut self, held: Option<Held>, end: &Pos) {
+        let Some(Held { at, starts, ends, index, after }) = held else { return };
+        if let Some(p) = self.para_mut(end.story, &end.path) {
+            let behind = if at.same_para(end) { p.markers.len().saturating_sub(after) } else { p.markers.iter().filter(|m| m.at < end.offset).count() };
+            for m in &mut p.markers[behind..] {
+                m.at = m.at.max(end.offset);
+            }
+            p.markers.splice(behind..behind, ends.into_iter().map(|m| Marker { at: end.offset, ..m }));
+        }
+        if let Some(p) = self.para_mut(at.story, &at.path) {
+            let index = index.min(p.markers.len());
+            p.markers.splice(index..index, starts);
+            p.touch();
         }
     }
 }

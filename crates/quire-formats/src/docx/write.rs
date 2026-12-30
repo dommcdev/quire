@@ -1,7 +1,7 @@
 //! Model → DOCX. Elements are written in schema order (Word rejects out-of-order children), and
 //! preserved unknown children are merged back into their schema positions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use quire_model::*;
 
 use super::*;
 use crate::Error;
-use crate::xml::{self, El, escape};
+use crate::xml::{self, El, Node, escape};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -1512,10 +1512,45 @@ fn loose_fields(blocks: &[Block], open: &mut Vec<*const Marker>, loose: &mut Has
 /// A field of a paragraph written as it was, by the index of its object.
 struct Whole<'a> {
     source: &'a WholeField,
+    /// Its formatting, if that has changed.
+    restyled: Option<Arc<CharProps>>,
     object: usize,
     /// Its start in the text, with the objects it holds, and its own.
     from: usize,
     at: usize,
+}
+
+/// Whether `a` and `b` are in the same link and tracked change.
+fn same_place(a: &CharProps, b: &CharProps) -> bool {
+    (&a.link, &a.rev) == (&b.link, &b.rev)
+}
+
+/// The field `xml` with what differs between the formatting `from` and `to` changed in each run.
+fn restyled(xml: &str, from: &CharProps, to: &CharProps) -> String {
+    let parse = |xml: &str| xml::parse(format!("<w:p{}>{xml}</w:p>", xml::all_ooxml_decls()).as_bytes()).ok();
+    let listed = |c: &CharProps| parse(&rpr_xml(&CharProps { link: None, link_source: None, rev: None, ..c.clone() })).and_then(|p| p.elements().next().cloned()).unwrap_or_else(|| El::new("w:rPr"));
+    let (from, to) = (listed(from), listed(to));
+    let text = |e: Option<&El>| e.map(El::to_xml);
+    let changed: Vec<&str> = from.elements().chain(to.elements()).map(|e| e.name.as_str()).filter(|n| text(from.child(n)) != text(to.child(n))).collect();
+    fn change(e: &mut El, changed: &[&str], to: &El) {
+        for e in e.children.iter_mut().filter_map(|n| if let Node::El(e) = n { Some(e) } else { None }) {
+            if e.name != "w:r" {
+                change(e, changed, to);
+                continue;
+            }
+            let has = matches!(e.children.iter().find(|n| matches!(n, Node::El(_))), Some(Node::El(first)) if first.name == "w:rPr");
+            if !has {
+                e.children.insert(0, Node::El(El::new("w:rPr")));
+            }
+            let Some(Node::El(own)) = e.children.iter_mut().find(|n| matches!(n, Node::El(_))) else { continue };
+            own.children.retain(|n| !matches!(n, Node::El(p) if changed.contains(&p.name.as_str())));
+            own.children.extend(to.elements().filter(|p| changed.contains(&p.name.as_str())).cloned().map(Node::El));
+            own.children.sort_by_key(|n| if let Node::El(p) = n { super::validate::rpr_rank(&p.name).unwrap_or(usize::MAX) } else { 0 });
+        }
+    }
+    let Some(mut field) = parse(xml) else { return xml.into() };
+    change(&mut field, &changed, &to);
+    field.elements().map(El::to_xml).collect()
 }
 
 /// The fields of `p` that can be written as they were, and which of `markers` they hold.
@@ -1533,13 +1568,11 @@ fn whole_fields<'a>(doc: &'a Document, p: &Paragraph, markers: &[&Marker]) -> (V
         let props = |at: usize| p.run_at(at, false).map(|i| &p.runs[i].props);
         let n = source.objects.len();
         let (Some(first), Some(from)) = (object.checked_sub(n), at.checked_sub(n * OBJ.len_utf8())) else { continue };
-        let kept = source.objects.iter().enumerate().all(|(i, (o, c))| places[first + i] == from + i * OBJ.len_utf8() && p.objects[first + i] == *o && props(places[first + i]) == Some(c));
+        let kept = source.objects.iter().enumerate().all(|(i, (o, c))| places[first + i] == from + i * OBJ.len_utf8() && p.objects[first + i] == *o && props(places[first + i]).is_some_and(|p| same_place(p, c)));
         // (How one looks that shows nothing makes no difference.)
         let shows = !f.instr.split_whitespace().next().is_some_and(|c| ["SET", "ASK", "TC", "XE", "TA", "RD", "PRIVATE", "PRINT"].iter().any(|h| c.eq_ignore_ascii_case(h)));
-        let alike = |c: &Arc<CharProps>| *c == source.props || !shows && c.rev == source.props.rev;
-        if *f != source.field || !props(at).is_some_and(alike) || !kept {
-            continue;
-        }
+        let Some(own_props) = props(at).filter(|c| *f == source.field && kept && same_place(c, &source.props)) else { continue };
+        let restyled = (shows && *own_props != source.props).then(|| own_props.clone());
         let mut own = Vec::new();
         for m in &source.markers {
             let found = (0..markers.len()).find(|i| markers[*i].at as usize == from + m.at as usize && markers[*i].kind == m.kind && !own.contains(i) && !held.contains(i));
@@ -1547,7 +1580,7 @@ fn whole_fields<'a>(doc: &'a Document, p: &Paragraph, markers: &[&Marker]) -> (V
         }
         if own.len() == source.markers.len() {
             held.extend(own);
-            fields.push(Whole { source, object, from, at });
+            fields.push(Whole { source, restyled, object, from, at });
         }
     }
     (fields, held)
@@ -1802,7 +1835,10 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         if let Some(w) = field {
             debug_assert_eq!(obj_index, w.object);
-            out.push_str(&w.source.xml);
+            match &w.restyled {
+                Some(props) => out.push_str(&restyled(&w.source.xml, &w.source.props, props)),
+                None => out.push_str(&w.source.xml),
+            }
             obj_index += 1;
             continue;
         }

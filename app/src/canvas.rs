@@ -54,9 +54,10 @@ impl quire_rune::Host for App {
 
     fn marks(&self, pp: &ParaPlace) -> Marks {
         let sh = &pp.layout.shaped;
-        let misspelled = if self.prefs.spellcheck { crate::proof::misspelled(&sh.text) } else { std::rc::Rc::from([]) };
+        let para = self.ed.doc.para(pp.story, &pp.path);
+        let misspelled = if self.prefs.spellcheck { crate::proof::misspelled(&sh.text, para) } else { std::rc::Rc::from([]) };
         let grammar: Vec<(usize, usize)> = if self.prefs.grammar && self.prefs.spellcheck && crate::cmd::checks_grammar(self, pp.story, &pp.path) {
-            crate::proof::grammar(&sh.text).iter().filter(|i| !self.grammar_ignored.contains(&(sh.text[i.start..i.end].to_owned(), i.message.clone()))).map(|i| (i.start, i.end)).collect()
+            crate::proof::grammar(&sh.text).iter().filter(|i| !para.is_some_and(|p| p.crosses_field(i.start, i.end)) && !self.grammar_ignored.contains(&(sh.text[i.start..i.end].to_owned(), i.message.clone()))).map(|i| (i.start, i.end)).collect()
         } else {
             Vec::new()
         };
@@ -1224,6 +1225,7 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             {
                 s.caret_page = Some(p);
                 s.ed.sel.focus = pos;
+                s.ed.select_whole_fields();
                 // Autoscroll near the viewport edges.
                 let gy = s.page_tops[i] + d.y;
                 let [sy, vh, _] = s.scroll.get();

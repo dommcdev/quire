@@ -672,7 +672,7 @@ struct Finished {
 fn is_worked_out(instr: &str) -> bool {
     let cmd = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
     let cmds = "PAGE NUMPAGES SECTION SECTIONPAGES PAGEREF STYLEREF SEQ FORMCHECKBOX FORMDROPDOWN MACROBUTTON GOTOBUTTON SET ASK TC XE TA RD PRIVATE PRINT";
-    cmd.is_empty() || cmds.split(' ').any(|c| c == cmd) || EqField::is_one(instr)
+    cmds.split(' ').any(|c| c == cmd) || EqField::is_one(instr)
 }
 
 /// Whether Word refreshes this field when it prints. Quire does some of them.
@@ -2911,7 +2911,7 @@ impl Reader<'_> {
                         Some("end") => {
                             if fields.depth == 1 {
                                 // One without a result may still show something.
-                                if fields.marked && !fields.spans_paragraphs && !is_container_field(&fields.instr) && fields.start.0 == fields.para
+                                if fields.marked && !fields.instr.trim().is_empty() && !fields.spans_paragraphs && !is_container_field(&fields.instr) && fields.start.0 == fields.para
                                     && p.len() == fields.start.1 && p.markers.len() == fields.start.2 + 1
                                 {
                                     let start = p.markers.pop().unwrap();

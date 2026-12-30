@@ -476,7 +476,7 @@ fn ppr_rank(name: &str) -> Option<usize> {
     })
 }
 
-fn rpr_rank(name: &str) -> Option<usize> {
+pub(super) fn rpr_rank(name: &str) -> Option<usize> {
     Some(match name {
         "w:rStyle" => 10,
         "w:rFonts" => 11,

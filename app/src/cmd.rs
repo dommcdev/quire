@@ -2657,9 +2657,9 @@ pub fn next_misspelling(s: &mut App) {
         let min = if n == 0 { start.off() } else { 0 };
         let wrapped = n > 0 && i == from;
         // Spelling and grammar issues of the paragraph, in order.
-        let mut found: Vec<(usize, usize, Option<crate::proof::Issue>)> = crate::proof::misspelled(&p.text).iter().map(|&(a, b)| (a, b, None)).collect();
+        let mut found: Vec<(usize, usize, Option<crate::proof::Issue>)> = crate::proof::misspelled(&p.text, Some(p)).iter().map(|&(a, b)| (a, b, None)).collect();
         if s.prefs.grammar && checks_grammar(s, Story::Body, path) {
-            found.extend(crate::proof::grammar_now(&p.text).iter().map(|i| (i.start, i.end, Some(i.clone()))));
+            found.extend(crate::proof::grammar_now(&p.text).iter().filter(|i| !p.crosses_field(i.start, i.end)).map(|i| (i.start, i.end, Some(i.clone()))));
         }
         found.sort_by_key(|f| (f.0, f.1));
         for (a, b, issue) in found {
@@ -2870,7 +2870,7 @@ pub fn misspelled_at_caret(s: &App) -> Option<(usize, usize)> {
     let pos = &s.ed.sel.focus;
     let p = s.ed.doc.para_at(pos)?;
     let at = if s.ed.sel.is_collapsed() { pos.off() } else { s.ed.sel.start().off() };
-    crate::proof::misspelled(&p.text).iter().copied().find(|&(a, b)| a <= at && at <= b)
+    crate::proof::misspelled(&p.text, Some(p)).iter().copied().find(|&(a, b)| a <= at && at <= b)
 }
 
 /// Whether a paragraph gets grammar checks: English, by its language or else the system's.
@@ -2900,7 +2900,7 @@ pub fn grammar_at_caret(s: &App) -> Option<(Pos, crate::proof::Issue)> {
     let p = s.ed.doc.para_at(&pos)?;
     let at = pos.off();
     let issues = crate::proof::grammar(&p.text);
-    let i = issues.iter().find(|i| i.start <= at && at <= i.end && !s.grammar_ignored.contains(&(p.text[i.start..i.end].to_owned(), i.message.clone())))?;
+    let i = issues.iter().find(|i| i.start <= at && at <= i.end && !p.crosses_field(i.start, i.end) && !s.grammar_ignored.contains(&(p.text[i.start..i.end].to_owned(), i.message.clone())))?;
     Some((pos, i.clone()))
 }
 

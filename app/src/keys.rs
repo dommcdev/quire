@@ -327,8 +327,7 @@ pub fn type_with_autoformat(s: &mut App, t: &str) {
                 let start = pos.at(token_start);
                 let end = pos.at(pos.off() - 1);
                 s.ed.checkpoint(EditKind::Other);
-                let p0 = s.ed.doc.delete_range(&start, &end);
-                let p1 = s.ed.doc.insert_text(&p0, &rep, &props);
+                let p1 = s.ed.doc.replace_text(&start, &end, &rep, &props);
                 // Keep the caret right after the space that triggered the substitution.
                 s.ed.sel = Selection::caret(p1.at(p1.off() + 1));
                 return;

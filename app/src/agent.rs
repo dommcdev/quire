@@ -734,12 +734,12 @@ fn handle(s: &mut App, method: &str, p: &Value, tx: &mut Tx) -> Result<Value, St
                 let t = &para.text;
                 let mut found: Vec<(usize, usize, Value)> = Vec::new();
                 if s.prefs.spellcheck {
-                    for &(a, b) in crate::proof::misspelled(t).iter() {
+                    for &(a, b) in crate::proof::misspelled(t, Some(para)).iter() {
                         found.push((a, b, json!({ "kind": "spelling", "message": "Possible spelling mistake", "suggestions": rune::spell::suggest(&t[a..b]).into_iter().take(3).collect::<Vec<_>>() })));
                     }
                 }
                 if s.prefs.grammar && cmd::checks_grammar(s, story, &path) {
-                    for i in crate::proof::grammar_now(t).iter() {
+                    for i in crate::proof::grammar_now(t).iter().filter(|i| !para.crosses_field(i.start, i.end)) {
                         found.push((i.start, i.end, json!({ "kind": "grammar", "rule": i.kind, "message": i.message, "suggestions": i.fixes })));
                     }
                 }

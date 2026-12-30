@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
+use quire_model::Paragraph;
+
 use crate::agent::Wake;
 
 /// SCOWL's US English (Kevin Atkinson et al.; see assets/spell/README_en_US.txt), gzipped.
@@ -100,12 +102,26 @@ pub fn start(wake: Wake) {
     }
 }
 
-/// Misspelled byte ranges in `text`, once the dictionaries are in.
-pub fn misspelled(text: &str) -> Rc<[(usize, usize)]> {
+/// Misspelled byte ranges in `text`, that of `p` as shown, once the dictionaries are in. A word ends
+/// where a field does.
+pub fn misspelled(text: &str, p: Option<&Paragraph>) -> Rc<[(usize, usize)]> {
     if !SPELL_READY.load(Ordering::Acquire) {
         return Rc::from([]);
     }
-    rune::spell::misspelled(text, None)
+    let mut cuts: Vec<usize> = p.iter().flat_map(|p| &p.markers).filter(|m| m.is_field_edge()).map(|m| m.at as usize).collect();
+    cuts.retain(|c| (1..text.len()).contains(c) && text.is_char_boundary(*c));
+    if cuts.is_empty() {
+        return rune::spell::misspelled(text, None);
+    }
+    cuts.push(text.len());
+    cuts.sort_unstable();
+    let mut from = 0;
+    let mut out = Vec::new();
+    for to in cuts {
+        out.extend(rune::spell::misspelled(&text[from..to], None).iter().map(|(a, b)| (from + a, from + b)));
+        from = to;
+    }
+    out.into()
 }
 
 pub fn spell_ready() -> bool {

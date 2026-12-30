@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::field::FieldSpan;
+use crate::field::Held;
 use crate::doc::*;
 use crate::numbering::{LevelOverride, ListKind, Num};
 use crate::pos::*;
@@ -648,7 +648,11 @@ impl Editor {
                 }
             }
         }
-        self.sel = Selection { anchor: p.at(a), focus: p.at(b) };
+        // A field's edge ends a word.
+        for e in para.markers.iter().filter(|m| m.is_field_edge()).map(|m| m.at as usize) {
+            if e <= off { a = a.max(e) } else { b = b.min(e) }
+        }
+        self.sel = Selection { anchor: p.at(a), focus: p.at(b.max(a)) };
     }
 
     /// Selects the paragraph around `p` (triple-click).
@@ -734,47 +738,9 @@ impl Editor {
         self.delete_selection()
     }
 
-    /// Takes out the marks of the fields whose result is just what's selected: it's replaced, and the
-    /// field stays (as in Word).
+    /// Holds the fields that the selected text is the result of, while it's replaced.
     fn hold_fields(&mut self) -> Option<Held> {
-        if self.sel.is_collapsed() || self.suggesting.is_some() || !self.sel.anchor.same_para(&self.sel.focus) {
-            return None;
-        }
-        let (at, end) = (self.sel.start().clone(), self.sel.end().off());
-        let p = self.doc.para_at(&at)?;
-        let fields: Vec<FieldSpan> = p.fields().into_iter().filter(|f| (f.start, f.end) == (at.off(), end)).collect();
-        // (Inner ones come first.)
-        let (first, last) = (fields.last()?.markers[0], fields.last()?.markers[1]);
-        let p = self.doc.para_mut(at.story, &at.path)?;
-        let all = |i: usize| fields.iter().map(|f| p.markers[f.markers[i]].clone()).collect::<Vec<_>>();
-        let (mut starts, ends) = (all(0), all(1));
-        starts.reverse();
-        let index = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) < (p.markers[first].at, first)).count();
-        let after = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) > (p.markers[last].at, last)).count();
-        let mut i = 0..;
-        p.markers.retain(|_| {
-            let i = i.next().unwrap();
-            !fields.iter().any(|f| f.markers.contains(&i))
-        });
-        p.markers.sort_by_key(|m| m.at);
-        Some(Held { at, starts, ends, index, after })
-    }
-
-    /// Puts the fields back around the text up to `end`.
-    fn put_back(&mut self, held: Option<Held>, end: &Pos) {
-        let Some(Held { at, starts, ends, index, after }) = held else { return };
-        if let Some(p) = self.doc.para_mut(end.story, &end.path) {
-            let behind = if at.same_para(end) { p.markers.len().saturating_sub(after) } else { p.markers.iter().filter(|m| m.at < end.offset).count() };
-            for m in &mut p.markers[behind..] {
-                m.at = m.at.max(end.offset);
-            }
-            p.markers.splice(behind..behind, ends.into_iter().map(|m| Marker { at: end.offset, ..m }));
-        }
-        if let Some(p) = self.doc.para_mut(at.story, &at.path) {
-            let index = index.min(p.markers.len());
-            p.markers.splice(index..index, starts);
-            p.touch();
-        }
+        if self.suggesting.is_some() { None } else { self.doc.hold_fields(self.sel.start(), self.sel.end()) }
     }
 
     pub fn type_text(&mut self, text: &str) {
@@ -796,7 +762,7 @@ impl Editor {
             props = Arc::new(c);
         }
         let p = self.doc.insert_text(&p, text, &props);
-        self.put_back(held, &p);
+        self.doc.put_back(held, &p);
         self.sel = Selection::caret(p);
         self.pending = None;
     }
@@ -807,7 +773,7 @@ impl Editor {
         let held = self.hold_fields();
         let a = self.replace_point();
         let p = self.doc.insert_plain(&a, text, &props);
-        self.put_back(held, &p);
+        self.doc.put_back(held, &p);
         if self.suggesting.is_some() {
             self.mark_inserted(&a, &p);
         }
@@ -907,7 +873,7 @@ impl Editor {
             }
         }
         let p = self.doc.clamp(&p);
-        self.put_back(held, &p);
+        self.doc.put_back(held, &p);
         if self.suggesting.is_some() {
             self.mark_inserted(&start, &p);
         }
@@ -1585,16 +1551,6 @@ impl Editor {
         let paras = text.lines().filter(|l| !l.trim().is_empty()).count();
         (words, chars, chars_no_sp, paras)
     }
-}
-
-/// The marks of fields whose result is being replaced, the outer one's first and last.
-struct Held {
-    at: Pos,
-    starts: Vec<Marker>,
-    ends: Vec<Marker>,
-    /// How many markers come before them in their paragraph, and after them.
-    index: usize,
-    after: usize,
 }
 
 /// The marks of the fields that are all in `blocks`, for each.
