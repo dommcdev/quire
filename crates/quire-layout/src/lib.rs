@@ -340,7 +340,7 @@ impl ShapeText {
 /// side for dotted and dashed ones.
 pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f32, f32, f32)> {
     let (len, t) = if w >= h { (w, h) } else { (h, w) };
-    let (on, off) = match style {
+    let (on, off) = match style.drawn() {
         BorderStyle::Dotted => (t, t),
         BorderStyle::Dashed => (t * 3.0, t),
         _ => return vec![(x, y, w, h)],

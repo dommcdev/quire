@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use quire_formats::docx;
 use quire_model::{Block, Document, Paragraph};
 
-fn read(body: &str) -> Document {
+pub fn read(body: &str) -> Document {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let o = zip::write::SimpleFileOptions::default();
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

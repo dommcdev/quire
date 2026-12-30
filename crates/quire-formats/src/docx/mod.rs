@@ -9,6 +9,7 @@ mod background;
 mod pattern;
 mod chart;
 mod chart_fonts;
+mod clip;
 mod databind;
 mod read;
 mod stretch;
@@ -23,6 +24,7 @@ use quire_model::{Blob, Document, PreservedPart};
 pub(crate) use read::{FIELD_END, field_head, formats_by_instr, outline_pad, text_path_drawing};
 pub(crate) use wordart::type_xml;
 pub(crate) use write::grouped_picture;
+pub use clip::{CLIP_TYPE, copy, paste};
 pub use read::{is_watermark, read, watermark};
 pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{
@@ -81,7 +83,7 @@ impl Package {
 
     /// Rebuilds the source package a document was read from.
     pub fn from_document(doc: &Document) -> Option<Package> {
-        if doc.preserved.format != quire_model::SourceFormat::Docx || doc.preserved.parts.is_empty() {
+        if doc.preserved.parts.is_empty() {
             return None;
         }
         let parts = doc.preserved.parts.iter().map(|p| (p.path.to_string(), p.data.clone())).collect();

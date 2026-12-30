@@ -332,6 +332,12 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     chars.underline = None;
     // The level's character style does nothing (measured in Word).
     chars.merge_from(&CharProps { style: None, ..level.chars.clone() });
+    // Only fit a Unicode stand-in when the original symbol font can't draw the bullet.
+    let symbol = level.symbol.as_ref();
+    let native = symbol.is_some_and(|(f, _)| symbols::is_symbol_font(f) && eng.shaper.fonts.is_installed(f));
+    if let Some((font, _)) = symbol {
+        chars.fonts = Fonts::all(if native { font } else { "Arial" });
+    }
     let ink = eng.shaper.ink;
     eng.shaper.ink = props.shading.flatten().map_or(ink, crate::shape::ink_on);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
@@ -347,7 +353,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         let plain = CharProps { style: None, ..chars.clone() };
         style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
     }
-    style.underline = level.chars.underline.unwrap_or_default();
+    style.underline = level.chars.underline.unwrap_or_default().drawn();
     // (A paragraph hidden down to its mark shows nothing.)
     let hidden = |c: &CharProps| doc.styles.resolve_char(para_style.as_deref(), c).hidden == Some(true);
     style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
@@ -355,7 +361,6 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         style = eng.shaper.times_style(&style);
     }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
-    let symbol = level.symbol.as_ref();
     let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
@@ -392,7 +397,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let space = if level.suffix == numbering::Suffix::Space { eng.shaper.measure(" ", &style) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
-    let ink = symbol.filter(|_| picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
+    let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
     let dx = ink.map_or(0.0, |ink| {
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
@@ -584,7 +589,7 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
                 out.push(Item::Line { x, y, w, h, color, style });
             }
         };
-        if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) {
+        if matches!(b.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) {
             line(from, from + corners.0, BorderStyle::Single);
             line(from + corners.0, to - corners.1, b.style);
             line(to - corners.1, to, BorderStyle::Single);
@@ -613,14 +618,14 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
                 }
                 None => push(false, ix, i.0, i.1, iw, e, is, (0.0, 0.0)),
             }
-        } else if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed)
+        } else if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed)
             && let Some((my, m)) = between
         {
             push(false, x, i.0.min(my), my, a, e, 0, (0.0, 0.0));
             push(false, x, my, i.1, a, e, 0, (edge_width(m), 0.0));
         } else {
             // (A solid one goes on under single lines at its ends.)
-            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
+            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
             push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, 0, (0.0, 0.0));
         }
     }

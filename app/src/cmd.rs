@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use quire_formats::docx::CLIP_TYPE;
 use quire_model::numbering::ListKind;
 use quire_model::*;
 use rune::{ClipboardContent, FileDialogOptions, TextEdit, Tx};
@@ -1256,25 +1257,51 @@ pub fn copy(s: &mut App, tx: &mut Tx) {
     }
     let text = s.ed.selected_text();
     let blocks = s.ed.selected_blocks();
-    let html = quire_formats::html::write(&s.ed.doc, &blocks);
-    s.clip = Some((text.clone(), blocks, (*s.ed.doc.theme).clone()));
-    tx.copy_rich(ClipboardContent::new(text).with_html(html));
+    let mut content = ClipboardContent::new(text.clone()).with_html(quire_formats::html::write(&s.ed.doc, &blocks));
+    if let Some(docx) = quire_formats::docx::copy(&s.ed.doc, &blocks) {
+        content = content.with_type(CLIP_TYPE, docx);
+    }
+    s.clip = Some((text, blocks, s.ed.doc.preserved.original_header_footers.clone()));
+    tx.copy_rich(content);
 }
 
 pub fn paste(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
     s.ed.now = s.now;
     let plain = std::mem::take(&mut s.paste_plain_next);
-    let text = content.text().to_owned();
     if !plain
-        && let Some((t, blocks, theme)) = &s.clip
-        && *t == text
+        && let Some((t, blocks, from)) = &s.clip
+        && *t == content.text()
+        && Arc::ptr_eq(from, &s.ed.doc.preserved.original_header_footers)
     {
-        let mut blocks = blocks.clone();
-        if *theme != *s.ed.doc.theme {
-            theme.write_out(&mut blocks);
-        }
-        s.ed.paste_blocks(blocks);
-    } else if !plain && let Some(html) = content.html() {
+        s.ed.paste_blocks(blocks.clone());
+    } else if !plain && content.offered_types().iter().any(|t| t == CLIP_TYPE) {
+        // Copied in another document. What it lacks here comes along.
+        let content = content.clone();
+        tx.read_clipboard_format(CLIP_TYPE, move |s: &mut App, docx, tx| {
+            s.ed.now = s.now;
+            let mut doc = s.ed.doc.clone();
+            if let Some(blocks) = docx.and_then(|b| quire_formats::docx::paste(&b, &mut doc)) {
+                s.ed.paste_with(|d| {
+                    *d = doc;
+                    blocks
+                });
+                s.preload_images();
+                s.after_edit(tx);
+            } else {
+                paste_foreign(s, &content, tx, false);
+            }
+        });
+        return;
+    } else {
+        return paste_foreign(s, content, tx, plain);
+    }
+    s.after_edit(tx);
+}
+
+/// Pastes what another program copied.
+fn paste_foreign(s: &mut App, content: &ClipboardContent, tx: &mut Tx, plain: bool) {
+    let text = content.text().to_owned();
+    if !plain && let Some(html) = content.html() {
         let mut doc = std::mem::take(&mut s.ed.doc);
         let blocks = quire_formats::html::read_blocks(html, &mut doc);
         s.ed.doc = doc;

@@ -371,7 +371,14 @@ pub enum Underline {
     Dashed,
     Wave,
     Words,
+    /// One of [`UNDERLINES`], drawn as the kind closest to it.
+    Other(&'static str),
 }
+
+const UNDERLINES: &[&str] = &[
+    "dottedHeavy", "dashedHeavy", "dashLong", "dashLongHeavy", "dotDash", "dashDotHeavy",
+    "dotDotDash", "dashDotDotHeavy", "wavyHeavy", "wavyDouble",
+];
 
 impl Underline {
     pub fn parse(s: &str) -> Underline {
@@ -379,13 +386,24 @@ impl Underline {
             "none" => Underline::None,
             "double" => Underline::Double,
             "thick" => Underline::Thick,
-            "dotted" | "dottedHeavy" => Underline::Dotted,
-            "dash" | "dashedHeavy" | "dashLong" | "dashLongHeavy" | "dotDash" | "dotDotDash" => {
-                Underline::Dashed
-            }
-            "wave" | "wavyHeavy" | "wavyDouble" => Underline::Wave,
+            "dotted" => Underline::Dotted,
+            "dash" => Underline::Dashed,
+            "wave" => Underline::Wave,
             "words" => Underline::Words,
-            _ => Underline::Single,
+            _ => match UNDERLINES.iter().find(|k| **k == s) {
+                Some(kind) => Underline::Other(kind),
+                None => Underline::Single,
+            },
+        }
+    }
+
+    /// The kind it's drawn as.
+    pub fn drawn(self) -> Underline {
+        match self {
+            Underline::Other("dottedHeavy") => Underline::Dotted,
+            Underline::Other("wavyHeavy" | "wavyDouble") => Underline::Wave,
+            Underline::Other(_) => Underline::Dashed,
+            kind => kind,
         }
     }
 
@@ -399,6 +417,7 @@ impl Underline {
             Underline::Dashed => "dash",
             Underline::Wave => "wave",
             Underline::Words => "words",
+            Underline::Other(kind) => kind,
         }
     }
 }
@@ -657,6 +676,8 @@ pub struct CharProps {
     pub border: Option<Border>,
     /// The character border casts a shadow (`w:bdr/@w:shadow`).
     pub border_shadow: Option<bool>,
+    /// `w:bdr/@w:frame`. It isn't seen, but Word cuts text where it changes.
+    pub border_frame: Option<bool>,
     /// Its one character is a glyph of this font, whatever `fonts` says.
     pub symbol: Option<Arc<Symbol>>,
     /// Letter spacing in twips (`w:spacing`).
@@ -782,6 +803,7 @@ impl CharProps {
             highlight,
             border,
             border_shadow,
+            border_frame,
             shading,
             shade_pattern,
             symbol,
@@ -824,6 +846,38 @@ impl CharProps {
 
     pub fn is_empty(&self) -> bool {
         *self == CharProps::default()
+    }
+
+    /// What a style based on one that looks like `base` has to say to look like this.
+    pub fn beyond(&self, base: &CharProps) -> CharProps {
+        let mut out = self.clone();
+        macro_rules! differing {
+            ($($f:ident),*) => { $( if out.$f == base.$f { out.$f = None; } )* };
+        }
+        macro_rules! or_off {
+            ($($f:ident: $off:expr),*) => { $( if self.$f.is_none() && base.$f.is_some_and(|b| b != $off) { out.$f = Some($off); } )* };
+        }
+        differing!(
+            size, cs_size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden, vert_align, color, highlight, border,
+            border_shadow, border_frame, shading, shade_pattern, spacing, scale, kern, ligatures, outline, shadow, emboss, imprint, emphasis, text_stroke,
+            text_shadow, text_cast, text_glow, text_reflection, text_fill, rtl, complex, font_hint, cs_bold, cs_italic, cs_lang, position, lang,
+            east_asian_lang, extra
+        );
+        or_off!(
+            bold: false, italic: false, underline: Underline::None, strike: false, dstrike: false, caps: false, small_caps: false, hidden: false, color: Color::Auto,
+            spacing: 0, position: 0, kern: 0, outline: false, shadow: false, emboss: false, imprint: false, rtl: false, cs_bold: false, cs_italic: false
+        );
+        for (own, base) in [
+            (&mut out.fonts.ascii, &base.fonts.ascii),
+            (&mut out.fonts.h_ansi, &base.fonts.h_ansi),
+            (&mut out.fonts.east_asia, &base.fonts.east_asia),
+            (&mut out.fonts.cs, &base.fonts.cs),
+        ] {
+            if own == base {
+                *own = None;
+            }
+        }
+        out
     }
 
     /// Properties that only make sense on a run in a paragraph (links), dropped when a
@@ -1004,7 +1058,41 @@ pub enum BorderStyle {
     StarsShadowed,
     Balloons3Colors,
     CrossStitch,
+    /// One of [`BORDERS`], drawn as the kind closest to it.
+    Other(&'static str),
 }
+
+const BORDERS: &[&str] = &[
+    "dotDash", "dotDotDash", "triple", "thinThickThinSmallGap", "thinThickThinMediumGap",
+    "thinThickThinLargeGap", "wave", "doubleWave", "dashSmallGap", "dashDotStroked", "apples",
+    "archedScallops", "babyPacifier", "babyRattle", "balloonsHotAir", "basicBlackDashes",
+    "basicBlackDots", "basicBlackSquares", "basicThinLines", "basicWhiteDashes", "basicWhiteDots",
+    "basicWhiteSquares", "basicWideInline", "basicWideMidline", "basicWideOutline", "bats", "birds",
+    "birdsFlight", "cabins", "cakeSlice", "candyCorn", "celticKnotwork", "certificateBanner",
+    "chainLink", "champagneBottle", "checkedBarBlack", "checkedBarColor", "checkered",
+    "christmasTree", "circlesLines", "circlesRectangles", "classicalWave", "clocks", "compass",
+    "confetti", "confettiGrays", "confettiOutline", "confettiStreamers", "confettiWhite",
+    "cornerTriangles", "couponCutoutDashes", "couponCutoutDots", "crazyMaze", "creaturesButterfly",
+    "creaturesFish", "creaturesInsects", "creaturesLadyBug", "cup", "decoArch", "decoArchColor",
+    "decoBlocks", "diamondsGray", "doubleD", "doubleDiamonds", "earth1", "earth2", "earth3",
+    "eclipsingSquares1", "eclipsingSquares2", "eggsBlack", "fans", "film", "firecrackers",
+    "flowersBlockPrint", "flowersDaisies", "flowersModern1", "flowersModern2", "flowersPansy",
+    "flowersRedRose", "flowersRoses", "flowersTeacup", "flowersTiny", "gems", "gingerbreadMan",
+    "gradient", "handmade1", "handmade2", "heartBalloon", "heartGray", "hearts", "heebieJeebies",
+    "holly", "houseFunky", "hypnotic", "iceCreamCones", "lightBulb", "lightning1", "lightning2",
+    "mapPins", "mapleLeaf", "mapleMuffins", "marquee", "marqueeToothed", "moons", "mosaic",
+    "musicNotes", "northwest", "ovals", "packages", "palmsBlack", "palmsColor", "paperClips",
+    "papyrus", "partyFavor", "partyGlass", "pencils", "people", "peopleWaving", "peopleHats",
+    "poinsettias", "postageStamp", "pumpkin1", "pushPinNote2", "pushPinNote1", "pyramids",
+    "pyramidsAbove", "quadrants", "rings", "safari", "sawtooth", "sawtoothGray", "scaredCat",
+    "seattle", "shadowedSquares", "sharksTeeth", "shorebirdTracks", "skyrocket", "snowflakeFancy",
+    "snowflakes", "sombrero", "southwest", "stars", "starsTop", "stars3d", "starsBlack", "sun",
+    "swirligig", "tornPaper", "tornPaperBlack", "trees", "triangleParty", "triangles", "triangle1",
+    "triangle2", "triangleCircle1", "triangleCircle2", "shapes1", "shapes2", "twistedLines1",
+    "twistedLines2", "vine", "waveline", "weavingAngles", "weavingBraid", "weavingRibbon",
+    "weavingStrips", "whiteFlowers", "woodwork", "xIllusions", "zanyTriangles", "zigZag",
+    "zigZagStitch", "custom",
+];
 
 impl BorderStyle {
     /// Whether it's a row of pictures, which only pages have.
@@ -1018,7 +1106,7 @@ impl BorderStyle {
     pub fn parse(s: &str) -> BorderStyle {
         match s {
             "nil" | "none" => BorderStyle::None,
-            "double" | "triple" => BorderStyle::Double,
+            "double" => BorderStyle::Double,
             "thinThickSmallGap" => BorderStyle::ThinThickSmallGap,
             "thickThinSmallGap" => BorderStyle::ThickThinSmallGap,
             "thinThickMediumGap" => BorderStyle::ThinThickMediumGap,
@@ -1026,7 +1114,7 @@ impl BorderStyle {
             "thinThickLargeGap" => BorderStyle::ThinThickLargeGap,
             "thickThinLargeGap" => BorderStyle::ThickThinLargeGap,
             "dotted" => BorderStyle::Dotted,
-            "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => BorderStyle::Dashed,
+            "dashed" => BorderStyle::Dashed,
             "thick" => BorderStyle::Thick,
             "outset" => BorderStyle::Outset,
             "inset" => BorderStyle::Inset,
@@ -1035,7 +1123,20 @@ impl BorderStyle {
             "balloons3Colors" => BorderStyle::Balloons3Colors,
             "crossStitch" => BorderStyle::CrossStitch,
             "threeDEngrave" => BorderStyle::ThreeDEngrave,
-            _ => BorderStyle::Single,
+            _ => match BORDERS.iter().find(|k| **k == s) {
+                Some(kind) => BorderStyle::Other(kind),
+                None => BorderStyle::Single,
+            },
+        }
+    }
+
+    /// The kind it's drawn as.
+    pub fn drawn(self) -> BorderStyle {
+        match self {
+            BorderStyle::Other("triple") => BorderStyle::Double,
+            BorderStyle::Other("dashSmallGap" | "dotDash" | "dotDotDash") => BorderStyle::Dashed,
+            BorderStyle::Other(_) => BorderStyle::Single,
+            kind => kind,
         }
     }
 
@@ -1060,6 +1161,7 @@ impl BorderStyle {
             BorderStyle::Balloons3Colors => "balloons3Colors",
             BorderStyle::CrossStitch => "crossStitch",
             BorderStyle::ThreeDEngrave => "threeDEngrave",
+            BorderStyle::Other(kind) => kind,
         }
     }
 }
@@ -1289,6 +1391,30 @@ impl ParaProps {
         if let Some(t) = &o.tabs {
             self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
         }
+    }
+
+    /// What a style based on one that looks like `base` has to say to look like this.
+    pub fn beyond(&self, base: &ParaProps) -> ParaProps {
+        let mut out = self.clone();
+        macro_rules! differing {
+            ($($f:ident),*) => { $( if out.$f == base.$f { out.$f = None; } )* };
+        }
+        macro_rules! or_off {
+            ($($f:ident: $off:expr),*) => { $( if self.$f.is_none() && base.$f.is_some_and(|b| b != $off) { out.$f = Some($off); } )* };
+        }
+        differing!(
+            align, indent_left, indent_right, indent_first, indent_left_chars, indent_right_chars, indent_first_chars, space_before, space_after, before_lines,
+            after_lines, text_alignment, before_auto, after_auto, line, contextual_spacing, keep_next, keep_lines, page_break_before, widow_control,
+            suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, word_wrap, auto_space_de, auto_space_dn, numbering, tabs, borders, shading,
+            shade_pattern, outline_level, bidi, extra
+        );
+        or_off!(
+            align: Align::Left, indent_left: 0, indent_right: 0, indent_first: 0, indent_left_chars: 0, indent_right_chars: 0, indent_first_chars: 0,
+            space_before: 0, space_after: 0, before_lines: 0, after_lines: 0, before_auto: false, after_auto: false, line: LineSpacing::Multiple(1.0),
+            contextual_spacing: false, keep_next: false, keep_lines: false, page_break_before: false, widow_control: true, suppress_line_numbers: false,
+            suppress_auto_hyphens: false, snap_to_grid: true, word_wrap: true, auto_space_de: true, auto_space_dn: true, numbering: None, shading: None, bidi: false
+        );
+        out
     }
 
     /// Sets the space before and after to that in lines `line` twips high.

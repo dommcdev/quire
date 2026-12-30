@@ -755,7 +755,7 @@ impl Shaper {
                 if r.kind == RevKind::Insert {
                     Underline::Single
                 } else {
-                    c.underline.unwrap_or_default()
+                    c.underline.unwrap_or_default().drawn()
                 },
                 if r.kind == RevKind::Insert {
                     None
@@ -766,7 +766,7 @@ impl Shaper {
             ),
             None => (
                 color,
-                c.underline.unwrap_or_default(),
+                c.underline.unwrap_or_default().drawn(),
                 underline_color,
                 c.strike.unwrap_or(false),
             ),
@@ -2819,7 +2819,7 @@ impl DrawStyle {
     }
 
     /// Whether it's drawn in a symbol font itself, not a stand-in with the characters its signs are like.
-    fn in_symbol_font(&self) -> bool {
+    pub(crate) fn in_symbol_font(&self) -> bool {
         self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))
     }
 
