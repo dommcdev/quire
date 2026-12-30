@@ -251,13 +251,7 @@ fn page_el(app: &App, i: usize) -> El {
                 .ed
                 .doc
                 .para_at(&sel.focus)
-                .and_then(|p| {
-                    let off = sel.focus.off();
-                    p.props_at(off.min(p.len()))
-                        .link
-                        .clone()
-                        .or_else(|| (off < p.len()).then(|| p.props_at(off + 1).link.clone()).flatten())
-                })
+                .and_then(|p| link_beside(p, sel.focus.off()))
         {
             let label = if url.chars().count() > 34 {
                 format!("{}…", url.chars().take(33).collect::<String>())
@@ -1126,7 +1120,7 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 s.ed.move_to(target, false);
                 s.reveal_caret(tx);
             } else if d.press_mods().cmd
-                && let Some(url) = s.ed.doc.para_at(&pos).and_then(|p| p.props_at((pos.off() + 1).min(p.len())).link.clone())
+                && let Some(url) = s.ed.doc.para_at(&pos).and_then(|p| link_beside(p, pos.off()))
             {
                 // Ctrl+click follows a link.
                 if let Some(anchor) = url.strip_prefix('#') {
@@ -1308,6 +1302,11 @@ fn note_jump_target(doc: &Document, pos: &Pos) -> Option<Pos> {
         })
         .unwrap_or(0);
     Some(Pos { story, path: [0u32].into_iter().collect(), offset: off as u32 })
+}
+
+/// The link of the character before `off`, or of the one after.
+fn link_beside(p: &Paragraph, off: usize) -> Option<Arc<str>> {
+    p.props_at(off.min(p.len())).link.clone().or_else(|| (off < p.len()).then(|| p.props_at(off + 1).link.clone()).flatten())
 }
 
 fn find_bookmark_or_heading(s: &App, name: &str) -> Option<Pos> {
