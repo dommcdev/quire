@@ -183,7 +183,7 @@ fn font_name(f: &Option<FontRef>, theme: &Theme) -> Option<String> {
 
 fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> String {
     let mut s = String::new();
-    if let Some(f) = font_name(&c.fonts.ascii, theme) {
+    if let Some(f) = c.symbol.as_ref().map(|s| s.font.to_string()).or_else(|| font_name(&c.fonts.ascii, theme)) {
         write!(s, " style:font-name=\"{}\"", escape(&f)).ok();
         fonts.insert(f);
     }

@@ -618,6 +618,8 @@ pub struct CharProps {
     pub border: Option<Border>,
     /// The character border casts a shadow (`w:bdr/@w:shadow`).
     pub border_shadow: Option<bool>,
+    /// Its one character is a glyph of this font, whatever `fonts` says.
+    pub symbol: Option<Arc<Symbol>>,
     /// Letter spacing in twips (`w:spacing`).
     pub spacing: Option<Twips>,
     /// Horizontal character scaling percentage (`w:w`, 100 = normal).
@@ -677,6 +679,16 @@ pub struct CharProps {
     pub extra: Extra,
 }
 
+/// A glyph given by its font and code (`w:sym`). It keeps both when the font of its text changes, and
+/// what's typed beside it doesn't take them (measured in Word).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Symbol {
+    pub font: Arc<str>,
+    pub code: u16,
+    /// It was a private character of text in this font. Word shows an empty box for one in another font.
+    pub text: bool,
+}
+
 /// What a tracked change does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RevKind {
@@ -734,6 +746,7 @@ impl CharProps {
             border_shadow,
             shading,
             shade_pattern,
+            symbol,
             spacing,
             scale,
             kern,
@@ -784,10 +797,24 @@ impl CharProps {
             link_source: None,
             toc_link: false,
             clear: None,
+            symbol: None,
             style,
             ..self.clone()
         }
     }
+
+    /// Takes the formatting of `o` alone: what the text is (a link, a symbol, a tracked change) stays.
+    pub fn take_format(&mut self, o: &CharProps) {
+        let old = std::mem::replace(self, o.clone());
+        (self.link, self.link_source, self.toc_link) = (old.link, old.link_source, old.toc_link);
+        (self.symbol, self.clear) = (old.symbol, old.clear);
+        (self.rev, self.mark_move, self.format_change) = (old.rev, old.mark_move, old.format_change);
+    }
+}
+
+/// The formatting of text typed at a symbol.
+pub(crate) fn without_symbol(props: Arc<CharProps>) -> Arc<CharProps> {
+    if props.symbol.is_none() { props } else { Arc::new(CharProps { symbol: None, ..(*props).clone() }) }
 }
 
 /// How the letters and pictures of a line stand beside each other (`w:textAlignment`).

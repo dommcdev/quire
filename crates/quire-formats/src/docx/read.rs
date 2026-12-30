@@ -3080,7 +3080,7 @@ impl Reader<'_> {
                 }
                 "w:t" | "w:delText" => {
                     let mut text = run_text(c);
-                    // Glyphs of a symbol font given by their private codes, as `w:sym` gives them.
+                    // Glyphs of a symbol font given by their private codes, much as `w:sym` gives them.
                     if text.contains(|c| ('\u{F020}'..='\u{F0FF}').contains(&c))
                         && let Some(font) = [&props.fonts.h_ansi, &props.fonts.ascii].into_iter().flatten().find_map(|f| match f {
                             FontRef::Name(n) if quire_model::symbols::is_symbol_font(n) => Some(n),
@@ -3088,6 +3088,13 @@ impl Reader<'_> {
                         })
                     {
                         let glyph = |c| Some(c).filter(|c| *c >= '\u{F020}').and_then(|c| quire_model::symbols::symbol_to_unicode(font, c)).unwrap_or(c);
+                        if !collect && !nested_collect {
+                            for ch in text.chars() {
+                                let symbol = ('\u{F020}'..='\u{F0FF}').contains(&ch).then(|| Arc::new(Symbol { font: font.clone(), code: ch as u16, text: true }));
+                                p.insert_str(p.len(), glyph(ch).encode_utf8(&mut [0; 4]), &symbol.map_or_else(|| props.clone(), |s| Arc::new(CharProps { symbol: Some(s), ..(*props).clone() })));
+                            }
+                            continue;
+                        }
                         text = text.chars().map(glyph).collect();
                     }
                     push_text(p, &text, fields)
@@ -3143,9 +3150,10 @@ impl Reader<'_> {
                     }
                 }
                 "w:sym" => {
-                    let ch = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| {
-                        // Symbol fonts map into the private use area F0xx.
-                        let v = if (0xF000..=0xF0FF).contains(&v) { v - 0xF000 } else { v };
+                    let code = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok());
+                    let ch = code.map(|v| {
+                        // Symbol fonts map into the private use area F0xx. A code with no Unicode character
+                        // stays there: its glyph isn't the letter of that number.
                         let raw = char::from_u32(v).unwrap_or('\u{25A1}');
                         // A Symbol or Wingdings glyph as the Unicode character it draws; its blank isn't
                         // a space to Word, which gives it a line of its font's height.
@@ -3156,7 +3164,8 @@ impl Reader<'_> {
                             // In its own font, whose widths and height it keeps.
                             Some(font) if !collect && !nested_collect => {
                                 let at = p.len();
-                                p.insert_str(at, &ch.to_string(), &Arc::new(CharProps { fonts: Fonts::all(font), ..(*props).clone() }));
+                                let symbol = Arc::new(Symbol { font: font.into(), code: code.unwrap_or(0) as u16, text: false });
+                                p.insert_str(at, &ch.to_string(), &Arc::new(CharProps { symbol: Some(symbol), ..(*props).clone() }));
                             }
                             _ => push_text(p, &ch.to_string(), fields),
                         }
@@ -3253,8 +3262,8 @@ impl Reader<'_> {
                     if c.attr("w:customMarkFollows").is_some_and(|v| v == "1" || v == "true") {
                         custom_ref = Some(id);
                         let mark = r.elements().skip_while(|e| !std::ptr::eq(*e, c)).nth(1).filter(|e| e.name == "w:sym");
-                        if let Some(font) = mark.and_then(|m| m.attr("w:font")).filter(|f| quire_model::symbols::is_symbol_font(f)) {
-                            Arc::make_mut(&mut props).fonts = Fonts::all(font);
+                        if let Some((font, code)) = mark.and_then(|m| m.attr("w:font").zip(m.attr("w:char"))).filter(|(f, _)| quire_model::symbols::is_symbol_font(f)) {
+                            Arc::make_mut(&mut props).symbol = Some(Arc::new(Symbol { font: font.into(), code: u16::from_str_radix(code, 16).unwrap_or(0), text: false }));
                         }
                     }
                     p.insert_object(at, Inline::FootnoteRef(id), &props);

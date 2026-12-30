@@ -365,6 +365,10 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
         d.style = None;
         out.merge_from(&d);
         out.style = direct.style.clone();
+        if let Some(s) = &direct.symbol {
+            let font = Some(FontRef::Name(s.font.clone()));
+            out.fonts = Fonts { ascii: font.clone(), h_ansi: font.clone(), east_asia: font.clone(), cs: font };
+        }
         out
     }
 

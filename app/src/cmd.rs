@@ -2694,11 +2694,7 @@ pub fn apply_paint(s: &mut App, tx: &mut Tx) {
     }
     if !s.ed.sel.is_collapsed() {
         let props = (*props).clone();
-        s.ed.format(move |c| {
-            let link = c.link.take();
-            *c = props.clone();
-            c.link = link;
-        });
+        s.ed.format(move |c| c.take_format(&props));
         if let Some(st) = style {
             s.ed.set_style(&st);
         }

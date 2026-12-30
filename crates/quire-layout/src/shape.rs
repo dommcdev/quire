@@ -883,8 +883,8 @@ impl Shaper {
             if c.rtl == Some(true) {
                 langs.push((r.start, c.cs_lang.clone()));
             }
-            let caps = c.caps.unwrap_or(false);
-            let small = c.small_caps.unwrap_or(false) && !caps;
+            let caps = c.caps.unwrap_or(false) && c.symbol.is_none();
+            let small = c.small_caps.unwrap_or(false) && c.symbol.is_none() && !caps;
             if caps || small {
                 uppercase_in_place(&mut text, r.clone());
             }

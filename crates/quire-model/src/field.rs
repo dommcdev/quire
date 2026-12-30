@@ -167,7 +167,7 @@ impl Document {
     pub fn replace_text(&mut self, a: &Pos, b: &Pos, text: &str, props: &Arc<CharProps>) -> Pos {
         let held = self.hold_fields(a, b);
         let at = self.delete_range(a, b);
-        let end = self.insert_text(&at, text, props);
+        let end = self.insert_text(&at, text, &without_symbol(props.clone()));
         self.put_back(held, &end);
         end
     }

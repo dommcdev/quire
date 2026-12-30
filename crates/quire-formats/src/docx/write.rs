@@ -961,10 +961,25 @@ thread_local! {
 }
 
 /// `run` is its start and formatting.
-fn write_text_run(run: &str, text: &str, clear: Option<[bool; 2]>, out: &mut String) {
+fn write_text_run(run: &str, text: &str, props: &CharProps, out: &mut String) {
     if text.is_empty() {
         return;
     }
+    let clear = props.clear;
+    let mut private = None;
+    if let Some(s) = &props.symbol {
+        if s.text && matches!(&props.fonts.ascii, Some(FontRef::Name(f)) if *f == s.font) {
+            private = char::from_u32(s.code as u32).map(|c| c.to_string().repeat(text.chars().count()));
+        } else {
+            out.push_str(run);
+            for _ in text.chars() {
+                write!(out, "<w:sym w:font=\"{}\" w:char=\"{:04X}\"/>", escape(&s.font), s.code).ok();
+            }
+            out.push_str("</w:r>");
+            return;
+        }
+    }
+    let text = private.as_deref().unwrap_or(text);
     let text_tag = if IN_DEL.with(|d| d.get()) { "w:delText" } else { "w:t" };
     out.push_str(run);
     let mut buf = String::new();
@@ -1854,7 +1869,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             if ch != OBJ {
                 continue;
             }
-            write_text_run(&run, &seg[last..i], props.clear, out);
+            write_text_run(&run, &seg[last..i], &props, out);
             last = i + ch.len_utf8();
             let Some(obj) = p.objects.get(obj_index) else { continue };
             obj_index += 1;
@@ -1898,7 +1913,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                         }
                     }
                     if separated {
-                        write_text_run(&run, &f.result, None, out);
+                        write_text_run(&run, &f.result, &CharProps::default(), out);
                     }
                     write!(out, "{run}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
@@ -1908,7 +1923,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     } else if let Some(mark) = ctx.doc.footnotes.iter().find(|n| n.id == *id).and_then(|n| n.mark.clone()) {
                         // A custom mark stands in for the number, in the reference's own run.
                         let mut marked = String::new();
-                        write_text_run(&run, &mark, None, &mut marked);
+                        write_text_run(&run, &mark, &CharProps { clear: None, ..(*props).clone() }, &mut marked);
                         let reference = format!("{run}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/>");
                         if marked.is_empty() {
                             write!(out, "{reference}</w:r>").ok();
@@ -1964,7 +1979,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 }
             }
         }
-        write_text_run(&run, &seg[last..], props.clear, out);
+        write_text_run(&run, &seg[last..], &props, out);
     }
     put_markers(usize::MAX, false, &mut open_link, &mut open_rev, out);
     close_rev(&mut open_rev, out);

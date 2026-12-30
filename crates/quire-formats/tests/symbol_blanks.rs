@@ -1,6 +1,6 @@
 //! The blank of a symbol font (`w:sym w:char="F020"`) isn't a space, and a custom footnote mark
 //! keeps the symbol font it's in, also after saving.
-use quire_model::{Block, Document, FontRef, Paragraph};
+use quire_model::{Block, Document, Paragraph};
 use std::io::{Cursor, Write};
 
 fn open(run: &str) -> Document {
@@ -28,7 +28,7 @@ fn saved(d: &Document) -> Document {
 }
 
 fn in_symbol(p: &Paragraph) -> bool {
-    matches!(&p.runs[0].props.fonts.ascii, Some(FontRef::Name(n)) if &**n == "Symbol")
+    p.runs[0].props.symbol.as_ref().is_some_and(|s| &*s.font == "Symbol")
 }
 
 #[test]

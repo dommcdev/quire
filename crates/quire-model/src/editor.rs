@@ -684,7 +684,7 @@ impl Editor {
             }
             props
         });
-        let base = base.unwrap_or_default();
+        let base = base.map(without_symbol).unwrap_or_default();
         match &self.pending {
             Some(pend) => {
                 let mut c = (*base).clone();
@@ -1212,8 +1212,7 @@ impl Editor {
         let multi = self.active_matches().is_some();
         self.format_each(false, |ed, a, b| {
             ed.doc.format_chars(&a, &b, &|c| {
-                let link = c.link.take();
-                *c = CharProps { link: link.clone(), style: link.map(|_| "Hyperlink".into()), ..Default::default() };
+                c.take_format(&CharProps { style: c.link.as_ref().map(|_| "Hyperlink".into()), ..Default::default() });
             });
             if !multi {
                 ed.doc.format_paras(&a, &b, &|p| {

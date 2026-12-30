@@ -4,7 +4,7 @@ use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 
 use quire_formats::{SaveFormat, open, save};
-use quire_model::{Document, FontRef, ListedFont, Story};
+use quire_model::{Document, ListedFont, Story};
 
 fn part(docx: &[u8], name: &str) -> String {
     let mut s = String::new();
@@ -20,7 +20,7 @@ fn a_symbol_goes_back_out_as_one() {
     let doc = open(&zip.finish().unwrap().into_inner(), "a.docx").unwrap();
     let p = doc.para(Story::Body, &[0]).unwrap();
     assert_eq!(p.plain_text(), "a\u{2203}");
-    assert!(matches!(&p.runs[1].props.fonts.ascii, Some(FontRef::Name(n)) if &**n == "Symbol"));
+    assert!(p.runs[1].props.symbol.as_ref().is_some_and(|s| &*s.font == "Symbol"));
     let saved = save(&doc, SaveFormat::Docx).unwrap();
     assert!(part(&saved, "word/document.xml").contains(r#"<w:sym w:font="Symbol" w:char="F024"/>"#));
 }

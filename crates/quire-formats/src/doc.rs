@@ -2284,10 +2284,10 @@ impl Ctx<'_> {
                 let font = self.fonts.get(ftc as usize).cloned().unwrap_or_default();
                 let raw = char::from_u32(xch as u32).unwrap_or('\u{25A1}');
                 // As the Unicode character it draws, in its own font, whose widths and height it keeps.
-                let ch = quire_model::symbols::symbol_to_unicode(&font, raw).unwrap_or(raw);
+                let ch = quire_model::symbols::symbol_to_unicode(&font, raw).map_or(raw, |c| if c == ' ' { '\u{A0}' } else { c });
                 flush(&mut p, &mut buf, &cur);
                 let mut c = props.clone();
-                c.fonts = Fonts::all(&font);
+                c.symbol = Some(Arc::new(Symbol { font: font.as_str().into(), code: xch, text: false }));
                 let at = p.len();
                 if let Some(id) = own_mark {
                     self.footnote_marks.borrow_mut().insert(id, ch.to_string().into());
