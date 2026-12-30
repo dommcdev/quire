@@ -22,5 +22,10 @@
 {"kind": "line (position|down|across)", "with": ["text.underline", "text.superscript"], "also": [], "source": "lines under raised text not measured (word-text.md, Unexplained)"},
 {"kind": "line (position|down|across)", "with": ["text.underline", "text.subscript"], "also": [], "source": "lines under raised text not measured (word-text.md, Unexplained)"},
 {"kind": "line (position|down|across)|(extra|missing) line", "with": ["text.underline-other"], "also": [], "source": "dotted, thick and other underlines not measured (word-text.md, Unexplained)"},
+{"kind": "size|font|line height|baseline|line start|advance", "with": ["list.bullet"], "also": ["para.empty", "para.indent-left", "list.nested-level"], "source": "symbol fonts are still drawn the old way (placement-plan.md)"},
+{"kind": "size|line height|baseline|line start|advance", "with": ["script.symbol"], "also": ["size"], "source": "symbol fonts are still drawn the old way (placement-plan.md)"},
+{"kind": "fill", "with": ["text.shading"], "also": ["page.header", "page.footer", "margins", "tab", "size"], "source": "character shading is still drawn the old way (placement-plan.md)"},
+{"kind": "line|fill", "with": ["para.border"], "also": ["para.empty", "table.any"], "source": "paragraph borders probed, not yet in Quire (word-lists.md)"},
+{"kind": "fill", "with": ["para.shading"], "also": ["para.empty"], "source": "paragraph shading probed, not yet in Quire (word-lists.md)"},
 {"kind": "pixels unexplained", "with": [], "also": [], "any": true, "source": "MuPDF hints some glyphs differently in two PDFs (TODO.md): compare with a second renderer"}
 ]
