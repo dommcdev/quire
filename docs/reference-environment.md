@@ -75,6 +75,8 @@ Files named in `DIR/word-render.alone` get a Word session of their own.
 
 ## Updating Word on purpose
 
+Word's debug logs and usage tracking are **blocked** since 29 December 2026, because they wrote about 5 MB for every document printed. Files stand in for the folders `Temp\Diagnostics\WINWORD`, `Microsoft\Office\OTele` and `Microsoft\Office\16.0\UsageMetricsStore` in the user's local app data, and Windows doesn't track recent documents. To undo it, delete those files, rename the `.off` folders back and remove `Start_TrackDocs`. All 65 PDFs exported before and after were the same. Check this again after an Office update.
+
 Office and Windows updates are **off** since 29 December 2026 (`sweep/updates-off.ps1` in the lab; `updates-on.ps1` turns them on again). Update about monthly, when no agent needs Word:
 
 1. Hold the Word lock, run `updates-on.ps1`, install the updates, restart, run `updates-off.ps1`.
