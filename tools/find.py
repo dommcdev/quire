@@ -1122,6 +1122,7 @@ def signs(r):
     if not out and r["layout"]:
         for t in r["pixels"].values():
             for k, n in t["why"].items():
+                k = "colour rounding" if k == "unexplained" and t["step"] <= 1 else k
                 out[f"pixels {k}"] = f"{n} pixels, by up to {t['step']}/255"
     return out
 
