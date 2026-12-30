@@ -246,7 +246,7 @@ impl Document {
                         Block::Para(p) => Some((p.props.clone(), p.mark.clone())),
                         Block::Table(_) => Some((ParaProps { space_after: Some(0), ..Default::default() }, Default::default())),
                     });
-                    self.join_with_next(story, &path);
+                    self.join_with_next(story, &path, false);
                     if let (Some((props, mark)), Some(p)) = (next, self.para_mut(story, &path)) {
                         (p.props, p.mark) = (props, mark);
                     }

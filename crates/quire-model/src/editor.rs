@@ -986,7 +986,7 @@ impl Editor {
             match self.doc.para(p.story, &prev) {
                 Some(_) => {
                     self.checkpoint(EditKind::Delete);
-                    if let Some(j) = self.doc.join_with_next(p.story, &prev) {
+                    if let Some(j) = self.doc.join_with_next(p.story, &prev, true) {
                         self.sel = Selection::caret(j);
                     }
                 }
@@ -1054,7 +1054,7 @@ impl Editor {
                 }
                 return;
             }
-            if let Some(j) = self.doc.join_with_next(p.story, &p.path) {
+            if let Some(j) = self.doc.join_with_next(p.story, &p.path, false) {
                 self.sel = Selection::caret(j);
             }
             return;

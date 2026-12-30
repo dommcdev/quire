@@ -987,10 +987,11 @@ fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<SplitRef>]) {
             p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr, result: result.trim().into(), form: None }), &props);
             let mut rest = last;
             rest.remove_range(0, to);
+            let rest_sdt = rest.sdt.take();
             (p.props, p.mark) = (rest.props.clone(), rest.mark.clone());
             // The wrappers that opened on the way go on around it.
             let open: Vec<_> = blocks[i..=end].iter().filter_map(|b| b.as_para()?.sdt.as_ref()).flat_map(|s| s.open.iter().cloned()).collect();
-            let close = rest.sdt.as_ref().map_or(0, |s| s.close);
+            let close = rest_sdt.map_or(0, |s| s.close);
             p.sdt = (!open.is_empty() || close > 0).then(|| Arc::new(SdtWrap { open, close }));
             p.append(&rest);
             blocks.splice(i..=end, [Block::para(p)]);

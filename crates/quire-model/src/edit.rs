@@ -170,6 +170,11 @@ impl Paragraph {
         if self.section.is_none() {
             self.section = o.section.clone();
         }
+        if let Some(w) = &o.sdt {
+            let own = Arc::make_mut(self.sdt.get_or_insert_default());
+            own.open.extend(w.open.iter().cloned());
+            own.close += w.close;
+        }
         self.normalize_runs();
         self.touch();
     }
@@ -262,8 +267,9 @@ impl Document {
     }
 
     /// Joins the paragraph at `path` with the paragraph following it in the same container.
-    /// Returns the join point, or `None` if the next block isn't a paragraph.
-    pub fn join_with_next(&mut self, story: Story, path: &[u32]) -> Option<Pos> {
+    /// Returns the join point, or `None` if the next block isn't a paragraph. The second one's mark
+    /// goes with Backspace; with Delete it stays (measured in Word).
+    pub fn join_with_next(&mut self, story: Story, path: &[u32], back: bool) -> Option<Pos> {
         let (list, idx) = self.container_mut(story, path)?;
         let Some(Block::Para(next)) = list.get(idx + 1) else { return None };
         let next = next.clone();
@@ -271,8 +277,11 @@ impl Document {
         let p = Arc::make_mut(p);
         let at = p.len();
         // An empty paragraph takes the next one's properties, as Word's Delete does.
-        if p.is_empty() && !next.is_empty() {
+        let takes_next = p.is_empty() && !next.is_empty();
+        if takes_next {
             p.props = next.props.clone();
+        }
+        if takes_next || !back {
             p.mark = next.mark.clone();
         }
         p.append(&next);
@@ -334,11 +343,27 @@ impl Document {
             let lo = s_idx as usize + 1;
             let hi = (e_idx as usize).min(list.len());
             if lo < hi {
-                list.drain(lo..hi);
+                // Content controls that only start or end in there stay whole.
+                let (mut open, mut close) = (Vec::new(), 0);
+                for b in list.drain(lo..hi) {
+                    let Some(w) = b.sdt() else { continue };
+                    open.extend(w.open.iter().cloned());
+                    for _ in 0..w.close {
+                        close += open.pop().is_none() as u32;
+                    }
+                }
+                if let Some(b) = list.get_mut(lo) {
+                    for (o, c) in open.into_iter().rev() {
+                        b.push_sdt_open(o, c);
+                    }
+                }
+                for _ in 0..close {
+                    list[lo - 1].inc_sdt_close();
+                }
             }
         }
         if same_container {
-            let _ = self.join_with_next(story, &start.path);
+            let _ = self.join_with_next(story, &start.path, false);
         } else if let Some(e_idx) = end_anchor
             && start.path.len() < end.path.len()
         {
@@ -372,7 +397,7 @@ impl Document {
             if a == 0 && b == p.len() {
                 let mut m = (*p.mark).clone();
                 f(&mut m);
-                p.mark = Arc::new(m.without_link());
+                p.mark = Arc::new(if m.link.is_some() { m.without_link() } else { m });
             }
         }
     }
