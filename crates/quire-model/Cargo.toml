@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "quire-model"
 version.workspace = true
 edition.workspace = true
@@ -9,3 +10,7 @@ description = "Document model, styles and editing operations"
 smallvec.workspace = true
 rustc-hash.workspace = true
 unicode-segmentation.workspace = true
+
+[[test]]
+name = "all"
+path = "tests/main.rs"
