@@ -1006,7 +1006,6 @@ def gate(waiting, answer, most=8):
 
         def fails(k):
             at(k["rev"])
-            combine_tests(GATE_WT)
             t0 = time.time()
             log = test(GATE_WT)
             k["rec"]["tested"] = round(time.time() - t0, 1)
@@ -1026,22 +1025,6 @@ def gate(waiting, answer, most=8):
             save_base(k["rev"], k["b"]["hashes"], k["b"]["scores"], k["cli"])
             for k in kept:
                 tell(k, True, k["rep"])
-
-
-def combine_tests(wt):
-    """Makes each crate's test files one program (in the gate's checkout only): linking hundreds takes most of the time."""
-    for c in glob.glob(wt + "/crates/*/tests"):
-        files = sorted(glob.glob(c + "/*.rs"))
-        if len(files) < 20:
-            continue
-        os.makedirs(c + "/all", exist_ok=True)
-        with open(c + "/all/main.rs", "w") as f:
-            f.writelines(f'#[path = "../{os.path.basename(x)}"]\nmod t_{os.path.basename(x)[:-3]};\n' for x in files)
-        toml = os.path.dirname(c) + "/Cargo.toml"
-        with open(toml) as f:
-            t = f.read()
-        with open(toml, "w") as f:
-            f.write(t.replace("[package]\n", "[package]\nautotests = false\n", 1) + '\n[[test]]\nname = "all"\npath = "tests/all/main.rs"\n')
 
 
 def test(wt):
