@@ -150,7 +150,7 @@ pub enum Item {
     /// A rectangle filled with a pattern (striped shading).
     Pattern { x: f32, y: f32, w: f32, h: f32, pattern: ShadePattern },
     /// A border segment.
-    Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
+    Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: print::Rule },
     /// A floating image positioned on the page, in front of the text or not, at its height among
     /// the objects there.
     Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool, height: u32 },

@@ -192,6 +192,29 @@ impl ContentBuilder {
         }
     }
 
+    pub(crate) fn fill_rgb_rect(
+        &mut self,
+        [x, y, w, h]: [f32; 4],
+        [r, g, b]: [f32; 3],
+        sc: &mut SerializeContext,
+        chunk_container: &mut ChunkContainer,
+    ) {
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else {
+            return;
+        };
+        self.apply_isolated_op(
+            |sb, _, _| sb.expand_bbox(rect),
+            |sb, _, _| {
+                sb.content
+                    .set_fill_rgb(r, g, b)
+                    .rect(x, y, w, h)
+                    .fill_even_odd();
+            },
+            sc,
+            chunk_container,
+        );
+    }
+
     pub(crate) fn draw_path(
         &mut self,
         path: &Path,

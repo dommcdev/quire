@@ -131,6 +131,13 @@ impl<'a> Surface<'a> {
         self.stroke.as_ref()
     }
 
+    /// Draw an opaque DeviceRGB rectangle with explicit PDF `re` operands.
+    pub fn fill_rgb_rect(&mut self, xywh: [f32; 4], rgb: [f32; 3]) {
+        self.bd
+            .get_mut()
+            .fill_rgb_rect(xywh, rgb, self.sc, self.chunk_container);
+    }
+
     /// Draw a path using the currently active fill and/or stroke.
     pub fn draw_path(&mut self, path: &Path) {
         if self.fill.is_some() || self.stroke.is_some() {

@@ -68,6 +68,22 @@ impl Page {
         let (width, height) = (self.across.units(right) - self.across.units(left), self.down.units(bottom) - self.down.units(top));
         [self.x(left), self.y(bottom), points(width), points(height)]
     }
+    /// The same operands without formatting and parsing four strings per
+    /// rectangle. One unit is exactly 24 thousandths of a point.
+    pub fn bar_f32(&self, [left, right, top, bottom]: [i32; 4]) -> [f32; 4] {
+        let (l, r) = (self.across.units(left), self.across.units(right));
+        let (t, b) = (self.down.units(top), self.down.units(bottom));
+        [l, self.height * 5 - b, r - l, b - t].map(|units| {
+            let thousandths = i64::from(units) * 24;
+            let step = match thousandths.abs() {
+                0..100_000 => 1,
+                100_000..1_000_000 => 10,
+                1_000_000..10_000_000 => 100,
+                _ => 1000,
+            };
+            ((thousandths + step / 2).div_euclid(step) * step) as f32 / 1000.0
+        })
+    }
 }
 
 fn points(units: i32) -> String {

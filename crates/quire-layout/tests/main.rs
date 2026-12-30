@@ -5,6 +5,7 @@ mod kerning_across_runs;
 mod old_kern_tables;
 mod own_width;
 mod page_ends;
+mod table_ink;
 
 #[test]
 fn every_file_is_listed() {
