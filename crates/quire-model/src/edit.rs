@@ -135,8 +135,14 @@ impl Paragraph {
             let _ = start;
             start = r.end;
         }
-        tail.markers = self.markers.iter().filter(|m| m.at > at32).map(|m| Marker { at: m.at - at32, kind: m.kind.clone() }).collect();
-        self.markers.retain(|m| m.at <= at32);
+        let after = self.markers_after(at);
+        for (i, m) in std::mem::take(&mut self.markers).into_iter().enumerate() {
+            if m.at > at32 || i >= after {
+                tail.markers.push(Marker { at: m.at - at32, kind: m.kind });
+            } else {
+                self.markers.push(m);
+            }
+        }
         self.text.truncate(at);
         for r in &mut self.runs {
             r.end = r.end.min(at32);
@@ -197,7 +203,7 @@ impl Document {
         let clean: String = text.chars().filter(|&c| c != OBJ && c != '\r').collect();
         let Some(p) = self.para_mut(pos.story, &pos.path) else { return pos.clone() };
         let at = pos.off().min(p.len());
-        p.insert_str(at, &clean, props);
+        p.insert_beside_fields(at, clean.len(), |p| p.insert_str(at, &clean, props));
         pos.at(at + clean.len())
     }
 
@@ -217,7 +223,7 @@ impl Document {
     pub fn insert_inline(&mut self, pos: &Pos, obj: Inline, props: &Arc<CharProps>) -> Pos {
         let Some(p) = self.para_mut(pos.story, &pos.path) else { return pos.clone() };
         let at = pos.off().min(p.len());
-        p.insert_object(at, obj, props);
+        p.insert_beside_fields(at, OBJ.len_utf8(), |p| p.insert_object(at, obj, props));
         pos.at(at + OBJ.len_utf8())
     }
 
@@ -284,7 +290,7 @@ impl Document {
         if start.same_para(end) {
             if let Some(p) = self.para_mut(start.story, &start.path) {
                 let (a, b) = (start.off().min(p.len()), end.off().min(p.len()));
-                p.remove_range(a, b);
+                p.remove_with_fields(a, b);
             }
             return start.clone();
         }
@@ -298,16 +304,16 @@ impl Document {
         if let Some(p) = self.para_mut(story, &start.path) {
             let a = start.off().min(p.len());
             let len = p.len();
-            p.remove_range(a, len);
+            p.remove_with_fields(a, len);
         }
         if let Some(p) = self.para_mut(story, &end.path) {
             let b = end.off().min(p.len());
-            p.remove_range(0, b);
+            p.remove_with_fields(0, b);
         }
         for path in &inside {
             if let Some(p) = self.para_mut(story, path) {
                 let len = p.len();
-                p.remove_range(0, len);
+                p.remove_with_fields(0, len);
             }
         }
         let same_container = start.path.len() == end.path.len()

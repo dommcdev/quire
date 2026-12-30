@@ -1,11 +1,9 @@
-//! What stands in a field's result or between paragraphs, rows and cells has to outlast saving, though the
-//! model has a field as one object.
+//! What stands in a field's result or between paragraphs, rows and cells has to outlast saving and editing.
 
 use std::io::{Read, Write};
-use std::sync::Arc;
 
 use quire_formats::docx;
-use quire_model::{Block, CharProps, Document, Inline};
+use quire_model::{Document, Editor, Path, Pos, Selection, Story};
 
 fn read(body: &str) -> Document {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -61,27 +59,114 @@ fn a_result_is_saved_as_it_was() {
     }
 }
 
+/// A paragraph of "ab", an EndNote citation of `CITE`, and "gh".
+fn cited() -> Editor {
+    Editor::new(read(&format!("<w:p><w:r><w:t>ab</w:t></w:r>{}<w:r><w:t>gh</w:t></w:r></w:p>", field("ADDIN EN.CITE", CITE))))
+}
+
+const CITE: &str = r#"<w:bookmarkStart w:id="1" w:name="cite"/><w:r><w:t>(</w:t></w:r><w:hyperlink w:anchor="x" w:tooltip="Smith" w:history="1"><w:r><w:rPr><w:i/></w:rPr><w:t>1</w:t></w:r></w:hyperlink><w:r><w:t>)</w:t></w:r><w:bookmarkEnd w:id="1"/>"#;
+
+fn select(e: &mut Editor, a: usize, b: usize) {
+    e.sel = Selection { anchor: Pos::new(Story::Body, Path::from_slice(&[0]), a), focus: Pos::new(Story::Body, Path::from_slice(&[0]), b) };
+}
+
+fn text(e: &Editor) -> &str {
+    &e.doc.body[0].as_para().unwrap().text
+}
+
+/// Counts what's left of the citation: its marks, link, tooltip and bookmark.
+fn left(x: &str) -> [usize; 4] {
+    ["w:fldChar ", "<w:hyperlink ", "w:tooltip=\"Smith\"", "w:name=\"cite\""].map(|s| x.matches(s).count())
+}
+
 #[test]
-fn a_changed_result_is_saved_as_changed() {
-    let inner = r#"<w:bookmarkStart w:id="1" w:name="cite"/><w:hyperlink w:anchor="x"><w:r><w:t>1</w:t></w:r></w:hyperlink><w:r><w:t>)</w:t></w:r><w:bookmarkEnd w:id="1"/>"#;
-    let source = read(&format!("<w:p>{}</w:p>", field("ADDIN EN.CITE", inner)));
-    let edit = |change: &dyn Fn(&mut quire_model::Paragraph)| {
-        let mut d = source.clone();
-        let Block::Para(p) = &mut d.body[0] else { panic!() };
-        change(Arc::make_mut(p));
-        saved(&d)
-    };
-    let result = edit(&|p| {
-        let Inline::Field(f) = &mut p.objects[0] else { panic!() };
-        f.result = "2)".into();
-    });
-    let bold = edit(&|p| p.runs[0].props = Arc::new(CharProps { bold: Some(true), ..Default::default() }));
-    let unmarked = edit(&|p| p.markers.clear());
-    assert!(result.contains(">2)<") && !result.contains(">1<"), "{result}");
-    assert!(bold.contains("<w:b/>"), "{bold}");
-    assert!(!unmarked.contains("cite"), "{unmarked}");
-    for x in [result, bold] {
-        assert_eq!(x.matches(r#"w:name="cite""#).count(), 1, "{x}");
+fn formatting_changes_only_formatting() {
+    let mut e = cited();
+    select(&mut e, 0, 7);
+    e.set_font("Arial");
+    e.set_style("Heading1");
+    e.toggle_bold();
+    let x = saved(&e.doc);
+    assert_eq!(left(&x), [3, 1, 1, 1], "{x}");
+    let (link, end) = (x.find("<w:hyperlink").unwrap(), x.find("</w:hyperlink>").unwrap());
+    assert!(x[link..end].contains("<w:t>1</w:t>") && !x[link..end].contains("("), "{x}");
+    assert_eq!(x.matches("<w:b/>").count(), x.matches("<w:t>").count(), "{x}");
+}
+
+#[test]
+fn typing_beside_a_field_is_outside_of_it() {
+    let mut e = cited();
+    for at in [5, 2] {
+        select(&mut e, at, at);
+        e.type_text("X");
+    }
+    assert_eq!(text(&e), "abX(1)Xgh");
+    let f = e.doc.body[0].as_para().unwrap().fields()[0];
+    assert_eq!((f.start, f.end), (3, 6));
+    // In it, it's part of the result.
+    select(&mut e, 4, 4);
+    e.type_text("Y");
+    let x = saved(&e.doc);
+    let (from, to) = (x.find("\"separate\"").unwrap(), x.find("\"end\"").unwrap());
+    assert!(x[from..to].contains("Y") && !x[from..to].contains("X"), "{x}");
+}
+
+#[test]
+fn fields_are_copied_and_deleted_whole() {
+    let mut e = cited();
+    // From "b" into the citation.
+    select(&mut e, 1, 3);
+    let blocks = e.selected_blocks();
+    assert_eq!(e.selected_text(), "b(1)");
+    e.delete_forward(false);
+    assert_eq!((text(&e), left(&saved(&e.doc))[0]), ("agh", 0));
+    select(&mut e, 3, 3);
+    e.paste_blocks(blocks);
+    assert_eq!(text(&e), "aghb(1)");
+    assert_eq!(left(&saved(&e.doc))[..3], [3, 1, 1]);
+    // Backspace after a field selects it first.
+    e.backspace(false);
+    assert_eq!((text(&e), e.selected_text()), ("aghb(1)", "(1)".to_owned()));
+    e.backspace(false);
+    assert_eq!((text(&e), left(&saved(&e.doc))[0]), ("aghb", 0));
+    e.undo();
+    assert_eq!(left(&saved(&e.doc))[0], 3);
+}
+
+#[test]
+fn a_replaced_result_stays_a_field() {
+    let mut e = cited();
+    select(&mut e, 2, 5);
+    e.type_text("new");
+    let x = saved(&e.doc);
+    let (from, to) = (x.find("\"separate\"").unwrap(), x.find("\"end\"").unwrap());
+    assert_eq!(text(&e), "abnewgh");
+    assert!(x[from..to].contains("new") && !x[from..to].contains("gh"), "{x}");
+}
+
+#[test]
+fn a_simple_field_split_over_paragraphs_is_written_as_runs() {
+    let mut e = Editor::new(read(r#"<w:p><w:fldSimple w:instr=" TITLE "><w:r><w:t>onetwo</w:t></w:r></w:fldSimple></w:p>"#));
+    select(&mut e, 3, 3);
+    e.enter();
+    let x = saved(&e.doc);
+    assert!(!x.contains("fldSimple") && x.matches("w:fldChar ").count() == 3 && x.contains("> TITLE </w:instrText>"), "{x}");
+}
+
+#[test]
+fn changes_in_and_around_fields_are_accepted_and_rejected() {
+    let del = |id: u32, inner: &str| format!(r#"<w:del w:id="{id}" w:author="A">{inner}</w:del>"#);
+    let part = field("ADDIN EN.CITE", &format!(r#"<w:r><w:t>one</w:t></w:r>{}"#, del(1, "<w:r><w:delText>two</w:delText></w:r>")));
+    let all = del(2, &field("ADDIN EN.CITE", "<w:r><w:delText>three</w:delText></w:r>").replace("instrText", "delInstrText"));
+    let d = read(&format!("<w:p>{part}{all}</w:p>"));
+    let x = saved(&d);
+    assert!(x.matches("<w:delInstrText").count() == 1 && x.matches("<w:instrText").count() == 1, "{x}");
+    for (accept, result, marks) in [(true, "one", 3), (false, "onetwothree", 6)] {
+        let mut d = d.clone();
+        d.resolve_changes(None, accept);
+        let x = saved(&d);
+        assert_eq!((&*d.body[0].as_para().unwrap().text, x.matches("w:fldChar ").count()), (result, marks), "{x}");
+        assert!(!x.contains("<w:del") && !x.contains("delInstrText"), "{x}");
     }
 }
 

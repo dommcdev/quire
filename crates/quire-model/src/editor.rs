@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::field::FieldSpan;
 use crate::doc::*;
 use crate::numbering::{LevelOverride, ListKind, Num};
 use crate::pos::*;
@@ -160,13 +161,41 @@ impl Editor {
         let pos = self.doc.clamp(&pos);
         if extend {
             if pos.story == self.sel.anchor.story {
-                self.sel.focus = pos;
+                let old = std::mem::replace(&mut self.sel.focus, pos.clone());
+                self.select_whole_fields();
+                // Going back into a field from its far side leaves it.
+                if self.sel.focus == old && pos != old {
+                    let field = self.doc.para_at(&pos).and_then(|p| p.fields().into_iter().rfind(|f| f.start < pos.off() && pos.off() < f.end));
+                    if let Some(f) = field {
+                        self.sel.focus = pos.at(if pos < old { f.start } else { f.end });
+                    }
+                }
             }
         } else {
             self.sel = Selection::caret(pos);
         }
         self.pending = None;
         self.break_group();
+    }
+
+    /// Selects all of the fields that the selection goes into from outside, as Word does.
+    pub fn select_whole_fields(&mut self) {
+        self.sel = self.with_whole_fields(&self.sel);
+    }
+
+    fn with_whole_fields(&self, sel: &Selection) -> Selection {
+        let (a, b) = (sel.start(), sel.end());
+        let (Some(first), Some(last)) = (self.doc.para_at(a), self.doc.para_at(b)) else { return sel.clone() };
+        let (from, to) = if a.same_para(b) {
+            first.whole_fields(a.off(), b.off())
+        } else {
+            (first.whole_fields(a.off(), first.len() + 1).0, if b.off() == 0 { 0 } else { last.whole_fields_before(b.off()) })
+        };
+        if (from, to) == (a.off(), b.off()) {
+            return sel.clone();
+        }
+        let (a, b) = (a.at(from), b.at(to));
+        if sel.anchor <= sel.focus { Selection { anchor: a, focus: b } } else { Selection { anchor: b, focus: a } }
     }
 
     /// Changes the image whose object character is at `at` (one undo step).
@@ -683,6 +712,7 @@ impl Editor {
         if self.sel.is_collapsed() {
             return self.sel.focus.clone();
         }
+        self.select_whole_fields();
         let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
         let p = if self.suggesting.is_some() {
             self.suggest_delete(&a, &b);
@@ -697,15 +727,60 @@ impl Editor {
     /// Where replacement text goes: the selection deleted (or, suggesting, after it struck out).
     fn replace_point(&mut self) -> Pos {
         if self.suggesting.is_some() && !self.sel.is_collapsed() {
+            self.select_whole_fields();
             let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
             return self.suggest_delete(&a, &b);
         }
         self.delete_selection()
     }
 
+    /// Takes out the marks of the fields whose result is just what's selected: it's replaced, and the
+    /// field stays (as in Word).
+    fn hold_fields(&mut self) -> Option<Held> {
+        if self.sel.is_collapsed() || self.suggesting.is_some() || !self.sel.anchor.same_para(&self.sel.focus) {
+            return None;
+        }
+        let (at, end) = (self.sel.start().clone(), self.sel.end().off());
+        let p = self.doc.para_at(&at)?;
+        let fields: Vec<FieldSpan> = p.fields().into_iter().filter(|f| (f.start, f.end) == (at.off(), end)).collect();
+        // (Inner ones come first.)
+        let (first, last) = (fields.last()?.markers[0], fields.last()?.markers[1]);
+        let p = self.doc.para_mut(at.story, &at.path)?;
+        let all = |i: usize| fields.iter().map(|f| p.markers[f.markers[i]].clone()).collect::<Vec<_>>();
+        let (mut starts, ends) = (all(0), all(1));
+        starts.reverse();
+        let index = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) < (p.markers[first].at, first)).count();
+        let after = p.markers.iter().enumerate().filter(|(i, m)| (m.at, *i) > (p.markers[last].at, last)).count();
+        let mut i = 0..;
+        p.markers.retain(|_| {
+            let i = i.next().unwrap();
+            !fields.iter().any(|f| f.markers.contains(&i))
+        });
+        p.markers.sort_by_key(|m| m.at);
+        Some(Held { at, starts, ends, index, after })
+    }
+
+    /// Puts the fields back around the text up to `end`.
+    fn put_back(&mut self, held: Option<Held>, end: &Pos) {
+        let Some(Held { at, starts, ends, index, after }) = held else { return };
+        if let Some(p) = self.doc.para_mut(end.story, &end.path) {
+            let behind = if at.same_para(end) { p.markers.len().saturating_sub(after) } else { p.markers.iter().filter(|m| m.at < end.offset).count() };
+            for m in &mut p.markers[behind..] {
+                m.at = m.at.max(end.offset);
+            }
+            p.markers.splice(behind..behind, ends.into_iter().map(|m| Marker { at: end.offset, ..m }));
+        }
+        if let Some(p) = self.doc.para_mut(at.story, &at.path) {
+            let index = index.min(p.markers.len());
+            p.markers.splice(index..index, starts);
+            p.touch();
+        }
+    }
+
     pub fn type_text(&mut self, text: &str) {
         let mut props = self.caret_props();
         self.checkpoint_replacement(EditKind::Typing);
+        let held = self.hold_fields();
         let p = self.replace_point();
         // Letters set the direction of what's typed, as switching keyboards does in Word.
         if let Some(rtl) = text.chars().find(|c| c.is_alphabetic()).map(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
@@ -721,6 +796,7 @@ impl Editor {
             props = Arc::new(c);
         }
         let p = self.doc.insert_text(&p, text, &props);
+        self.put_back(held, &p);
         self.sel = Selection::caret(p);
         self.pending = None;
     }
@@ -728,8 +804,10 @@ impl Editor {
     pub fn paste_plain(&mut self, text: &str) {
         let props = self.caret_props();
         self.checkpoint_replacement(EditKind::Other);
+        let held = self.hold_fields();
         let a = self.replace_point();
         let p = self.doc.insert_plain(&a, text, &props);
+        self.put_back(held, &p);
         if self.suggesting.is_some() {
             self.mark_inserted(&a, &p);
         }
@@ -769,9 +847,11 @@ impl Editor {
     }
 
     fn paste_blocks_inner(&mut self, blocks: Vec<Block>) {
+        let held = self.hold_fields();
         let mut p = self.replace_point();
         let start = p.clone();
         let n = blocks.len();
+        let whole = whole_field_markers(&blocks);
         for (i, b) in blocks.into_iter().enumerate() {
             match b {
                 Block::Para(src) => {
@@ -790,6 +870,7 @@ impl Editor {
                     {
                         dst.props = src.props.clone();
                     }
+                    let (from, index) = (p.clone(), self.doc.para_mut(p.story, &p.path).map_or(0, |dst| dst.markers_up_to(p.off())));
                     // Insert runs and objects one by one so formatting comes along.
                     let mut obj = 0;
                     for (ri, run) in src.runs.iter().enumerate() {
@@ -808,6 +889,11 @@ impl Editor {
                         }
                         p = self.doc.insert_text(&p, &src.text[seg_start..r.end], &run.props);
                     }
+                    if !whole[i].is_empty()
+                        && let Some(dst) = self.doc.para_mut(p.story, &p.path)
+                    {
+                        dst.markers.splice(index..index, whole[i].iter().map(|m| Marker { at: from.offset + m.at, kind: m.kind.clone() }));
+                    }
                 }
                 Block::Table(t) => {
                     p = self.doc.insert_block(&p, Block::Table(t));
@@ -821,6 +907,7 @@ impl Editor {
             }
         }
         let p = self.doc.clamp(&p);
+        self.put_back(held, &p);
         if self.suggesting.is_some() {
             self.mark_inserted(&start, &p);
         }
@@ -947,7 +1034,13 @@ impl Editor {
             }
             return;
         }
-        let from = self.step(&p, false, word);
+        // A field is selected first, as in Word.
+        if let Some((start, _)) = self.field_beside(&p, true) {
+            self.sel.anchor = p.at(start);
+            self.break_group();
+            return;
+        }
+        let from = self.outside_fields(&p, self.step(&p, false, word));
         self.checkpoint(EditKind::Delete);
         let q = if self.suggesting.is_some() {
             self.suggest_delete(&from, &p);
@@ -956,6 +1049,25 @@ impl Editor {
             self.doc.delete_range(&from, &p)
         };
         self.sel = Selection::caret(q);
+    }
+
+    /// The outermost field that ends (or starts) at `p`.
+    fn field_beside(&self, p: &Pos, ends: bool) -> Option<(usize, usize)> {
+        let fields = self.doc.para_at(p)?.fields();
+        let f = fields.iter().rfind(|f| f.start < f.end && p.off() == if ends { f.end } else { f.start })?;
+        Some((f.start, f.end))
+    }
+
+    /// `to`, or the edge of a field between `from` and it.
+    fn outside_fields(&self, from: &Pos, to: Pos) -> Pos {
+        let Some(p) = self.doc.para_at(from).filter(|_| from.same_para(&to)) else { return to };
+        let (a, b) = (from.off().min(to.off()), from.off().max(to.off()));
+        if !p.crosses_field(a, b) {
+            return to;
+        }
+        let edges = p.fields().into_iter().flat_map(|f| [f.start, f.end]).filter(|e| a < *e && *e < b);
+        let nearest = if to < *from { edges.max() } else { edges.min() };
+        nearest.map_or(to, |e| from.at(e))
     }
 
     pub fn delete_forward(&mut self, word: bool) {
@@ -981,7 +1093,7 @@ impl Editor {
             }
             return;
         }
-        let to = self.step(&p, true, word);
+        let to = self.field_beside(&p, false).map_or_else(|| self.outside_fields(&p, self.step(&p, true, word)), |(_, end)| p.at(end));
         self.checkpoint(EditKind::Delete);
         let q = if self.suggesting.is_some() { self.suggest_delete(&p, &to) } else { self.doc.delete_range(&p, &to) };
         self.sel = Selection::caret(q);
@@ -1373,7 +1485,8 @@ impl Editor {
         if self.sel.is_collapsed() {
             return String::new();
         }
-        let (a, b) = (self.sel.start(), self.sel.end());
+        let sel = self.with_whole_fields(&self.sel);
+        let (a, b) = (sel.start(), sel.end());
         let mut out = String::new();
         for (i, path) in self.doc.paras_in(a, b).iter().enumerate() {
             let Some(p) = self.doc.para(a.story, path) else { continue };
@@ -1396,6 +1509,7 @@ impl Editor {
     }
 
     fn blocks_in(&self, sel: &Selection) -> Vec<Block> {
+        let sel = self.with_whole_fields(sel);
         let (a, b) = (sel.start(), sel.end());
         let mut out = Vec::new();
         for path in self.doc.paras_in(a, b) {
@@ -1471,6 +1585,39 @@ impl Editor {
         let paras = text.lines().filter(|l| !l.trim().is_empty()).count();
         (words, chars, chars_no_sp, paras)
     }
+}
+
+/// The marks of fields whose result is being replaced, the outer one's first and last.
+struct Held {
+    at: Pos,
+    starts: Vec<Marker>,
+    ends: Vec<Marker>,
+    /// How many markers come before them in their paragraph, and after them.
+    index: usize,
+    after: usize,
+}
+
+/// The marks of the fields that are all in `blocks`, for each.
+fn whole_field_markers(blocks: &[Block]) -> Vec<Vec<Marker>> {
+    let (mut edges, mut open, mut whole) = (Vec::new(), Vec::new(), Vec::new());
+    for (b, p) in blocks.iter().enumerate().filter_map(|(b, block)| Some((b, block.as_para()?))) {
+        let mut own: Vec<&Marker> = p.markers.iter().filter(|m| m.is_field_edge()).collect();
+        own.sort_by_key(|m| m.at);
+        for m in own {
+            if matches!(m.kind, MarkerKind::FieldStart(_)) {
+                open.push(edges.len());
+            } else if let Some(s) = open.pop() {
+                whole.extend([s, edges.len()]);
+            }
+            edges.push((b, m));
+        }
+    }
+    let mut out = vec![Vec::new(); blocks.len()];
+    whole.sort_unstable();
+    for (b, m) in whole.into_iter().map(|i| edges[i]) {
+        out[b].push(m.clone());
+    }
+    out
 }
 
 pub fn next_grapheme(text: &str, off: usize) -> usize {

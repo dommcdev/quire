@@ -1,7 +1,6 @@
 //! Model → DOCX. Elements are written in schema order (Word rejects out-of-order children), and
 //! preserved unknown children are merged back into their schema positions.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
@@ -1491,16 +1490,13 @@ fn loose_fields(blocks: &[Block], open: &mut Vec<*const Marker>, loose: &mut Has
     for b in blocks {
         match b {
             Block::Para(p) => {
-                let mut markers: Vec<&Marker> = p.markers.iter().filter(|m| matches!(&m.kind, MarkerKind::Raw(x) if x.contains("w:fldChar"))).collect();
+                let mut markers: Vec<&Marker> = p.markers.iter().filter(|m| m.is_field_edge()).collect();
                 markers.sort_by_key(|m| m.at);
                 for m in markers {
-                    let MarkerKind::Raw(xml) = &m.kind else { continue };
-                    let count = |what: &str| xml.matches(what).count();
-                    match count("w:fldCharType=\"begin\"").cmp(&count("w:fldCharType=\"end\"")) {
-                        Ordering::Greater => open.push(m),
-                        Ordering::Equal => {}
-                        Ordering::Less if open.pop().is_some() => {}
-                        Ordering::Less => _ = loose.insert(m),
+                    if matches!(m.kind, MarkerKind::FieldStart(_)) {
+                        open.push(m);
+                    } else if open.pop().is_none() {
+                        loose.insert(m);
                     }
                 }
             }
@@ -1538,7 +1534,10 @@ fn whole_fields<'a>(doc: &'a Document, p: &Paragraph, markers: &[&Marker]) -> (V
         let n = source.objects.len();
         let (Some(first), Some(from)) = (object.checked_sub(n), at.checked_sub(n * OBJ.len_utf8())) else { continue };
         let kept = source.objects.iter().enumerate().all(|(i, (o, c))| places[first + i] == from + i * OBJ.len_utf8() && p.objects[first + i] == *o && props(places[first + i]) == Some(c));
-        if *f != source.field || props(at) != Some(&source.props) || !kept {
+        // (How one looks that shows nothing makes no difference.)
+        let shows = !f.instr.split_whitespace().next().is_some_and(|c| ["SET", "ASK", "TC", "XE", "TA", "RD", "PRIVATE", "PRINT"].iter().any(|h| c.eq_ignore_ascii_case(h)));
+        let alike = |c: &Arc<CharProps>| *c == source.props || !shows && c.rev == source.props.rev;
+        if *f != source.field || !props(at).is_some_and(alike) || !kept {
             continue;
         }
         let mut own = Vec::new();
@@ -1601,15 +1600,47 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     cuts.dedup();
     let whole_at = |a: usize| whole.iter().find(|w| (w.from..=w.at).contains(&a));
     let around = |a: usize| whole_at(a).map(|w| &w.source.around).or_else(|| p.run_at(a, false).map(|i| &p.runs[i].props));
+    // Where the link at `a` ends.
+    let link_end = |a: usize| {
+        let link = around(a).and_then(|c| link_of(c));
+        cuts.iter().copied().filter(|c| *c > a).find(|&c| c >= p.text.len() || around(c).and_then(|c| link_of(c)) != link).unwrap_or(a)
+    };
     // Validate inline wrapper markers (`WrapOpen`/`WrapClose`) so only properly nested pairs emit.
+    // So do `w:fldSimple`s, which are else written as runs.
     let mut valid_wrap = vec![false; markers.len()];
+    // The start of each field that ends here, or its end.
+    let mut other_edge: HashMap<usize, usize> = HashMap::new();
     {
-        let mut stack: Vec<(u32, usize)> = Vec::new();
+        let mut open_fields = Vec::new();
+        for (idx, m) in markers.iter().enumerate() {
+            match m.kind {
+                MarkerKind::FieldStart(_) => open_fields.push(idx),
+                MarkerKind::FieldEnd(_) => {
+                    if let Some(start) = open_fields.pop() {
+                        other_edge.extend([(start, idx), (idx, start)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let simple = |m: &Marker| m.field_edge().is_some_and(|e| e.xml.contains("w:fldSimple"));
+        let mut stack: Vec<(Option<u32>, usize)> = Vec::new();
         for (idx, m) in markers.iter().enumerate() {
             match &m.kind {
-                MarkerKind::WrapOpen { id, .. } => stack.push((*id, idx)),
+                MarkerKind::FieldStart(_) if simple(m) && other_edge.contains_key(&idx) => stack.push((None, idx)),
+                MarkerKind::FieldEnd(_) if simple(m) => {
+                    if let Some(&open) = other_edge.get(&idx)
+                        && let Some(pos) = stack.iter().rposition(|s| s.1 == open)
+                    {
+                        if pos + 1 == stack.len() {
+                            (valid_wrap[open], valid_wrap[idx]) = (true, true);
+                        }
+                        stack.truncate(pos);
+                    }
+                }
+                MarkerKind::WrapOpen { id, .. } => stack.push((Some(*id), idx)),
                 MarkerKind::WrapClose { id, .. } => {
-                    if let Some(pos) = stack.iter().rposition(|&(sid, _)| sid == *id) {
+                    if let Some(pos) = stack.iter().rposition(|&(sid, _)| sid == Some(*id)) {
                         let (_, open_idx) = stack[pos];
                         if pos + 1 == stack.len() {
                             stack.pop();
@@ -1664,36 +1695,65 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 }
             }
             MarkerKind::Raw(xml) => {
-                if !LOOSE_FIELDS.with_borrow(|l| l.contains(&std::ptr::from_ref(m))) {
-                    out.push_str(xml);
+                out.push_str(xml);
+            }
+            MarkerKind::FieldStart(edge) | MarkerKind::FieldEnd(edge) => {
+                if LOOSE_FIELDS.with_borrow(|l| l.contains(&std::ptr::from_ref(m))) {
+                    return;
                 }
+                let xml = match (&m.kind, edge.xml.strip_prefix("<w:fldSimple")) {
+                    _ if valid_wrap[idx] => edge.xml.as_ref().into(),
+                    (MarkerKind::FieldStart(_), Some(tag)) => {
+                        let value = |name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, v)| v.split_once('"')).map(|v| v.0);
+                        let locked = matches!(value("w:fldLock"), Some("1" | "true" | "on"));
+                        std::borrow::Cow::from(super::read::field_head(value("w:instr").unwrap_or(""), locked))
+                    }
+                    (MarkerKind::FieldEnd(_), _) if edge.xml.starts_with("</") => super::read::FIELD_END.into(),
+                    _ => edge.xml.as_ref().into(),
+                };
+                match &edge.rev {
+                    Some(r) if r.kind == RevKind::Insert => write!(out, "<w:ins{}>{xml}</w:ins>", rev_attrs(r)).ok(),
+                    Some(r) => write!(out, "<w:del{}>{}</w:del>", rev_attrs(r), xml.replace("w:instrText", "w:delInstrText")).ok(),
+                    None => write!(out, "{xml}").ok(),
+                };
             }
         }
+    };
+    // Those written with the link they're in still open.
+    let mut in_link: HashSet<usize> = HashSet::new();
+    let mut put_markers = |a: usize, more: bool, open_link: &mut Option<_>, open_rev: &mut Option<Arc<Revision>>, out: &mut String| {
+        let to = marker_i + markers[marker_i..].partition_point(|m| m.at as usize <= a);
+        // A field in a link ends there too.
+        let ends = (marker_i..to).rfind(|i| matches!(markers[*i].kind, MarkerKind::FieldEnd(_)) && other_edge.get(i).is_some_and(|s| in_link.contains(s)));
+        for i in marker_i..to {
+            let m = markers[i];
+            if held.contains(&i) {
+                continue;
+            }
+            close_rev(open_rev, out);
+            // A link may have bookmarks, comments and whole fields inside.
+            let goes_on = || more && *open_link == around(a).and_then(|c| link_of(c));
+            let inside = open_link.is_some() && (ends.is_some_and(|e| i <= e) || goes_on());
+            let parts = || match &m.kind {
+                MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } | MarkerKind::Raw(_) => true,
+                MarkerKind::FieldStart(_) => other_edge.get(&i).is_none_or(|e| markers[*e].at as usize > link_end(a)),
+                MarkerKind::FieldEnd(_) => other_edge.get(&i).is_none_or(|s| !in_link.contains(s)),
+                _ => false,
+            };
+            if !inside || parts() {
+                close_link(open_link, out);
+                in_link.clear();
+            } else if matches!(m.kind, MarkerKind::FieldStart(_)) {
+                in_link.insert(i);
+            }
+            emit_marker(i, m, &valid_wrap, out);
+        }
+        marker_i = to;
     };
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
         // Markers at `a`.
-        while marker_i < markers.len() && markers[marker_i].at as usize <= a {
-            let m = markers[marker_i];
-            if held.contains(&marker_i) {
-                marker_i += 1;
-                continue;
-            }
-            close_rev(&mut open_rev, out);
-            // A link may have bookmarks and comments inside.
-            let inside = a < b && open_link.is_some() && open_link == around(a).and_then(|c| link_of(c));
-            // (And fields, if it isn't one itself.)
-            let parts = match &m.kind {
-                MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } => true,
-                MarkerKind::Raw(xml) => !xml.contains("w:fldChar") || matches!(open_link, Some((_, Some(LinkForm::Field(_))))),
-                _ => false,
-            };
-            if !inside || parts {
-                close_link(&mut open_link, out);
-            }
-            emit_marker(marker_i, m, &valid_wrap, out);
-            marker_i += 1;
-        }
+        put_markers(a, a < b, &mut open_link, &mut open_rev, out);
         if a >= b {
             continue;
         }
@@ -1870,13 +1930,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         write_text_run(&run, &seg[last..], props.clear, out);
     }
+    put_markers(usize::MAX, false, &mut open_link, &mut open_rev, out);
     close_rev(&mut open_rev, out);
     close_link(&mut open_link, out);
-    while marker_i < markers.len() {
-        let m = markers[marker_i];
-        emit_marker(marker_i, m, &valid_wrap, out);
-        marker_i += 1;
-    }
     out.push_str("</w:p>");
 }
 

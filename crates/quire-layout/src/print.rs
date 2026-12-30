@@ -14,7 +14,7 @@ use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
 /// Whether `c` is a letter or sign of the scripts whose places have been measured.
 fn measured(c: char) -> bool {
-    matches!(c, ' '..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}')
+    matches!(c, ' '..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2002}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}')
         && c != '\u{AD}'
 }
 

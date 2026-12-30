@@ -34,7 +34,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, stretch: Stretch::new(), seams: Seams::default(), rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_sources: Vec::new(), finished: None, left_open: None, custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
+    let mut r = Reader { pkg: &pkg, stretch: Stretch::new(), seams: Seams::default(), rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_sources: Vec::new(), finished: None, extents: Extents::default(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -619,6 +619,8 @@ struct FieldState {
     composed: bool,
     /// Its start and end are markers in the text, where it began and which marker of its paragraph it is.
     marked: bool,
+    /// The tracked change its start is in.
+    rev: Option<Arc<Revision>>,
     start: (u32, usize, usize),
     /// Inside a complex field: collecting instruction text.
     in_instr: bool,
@@ -666,6 +668,18 @@ struct Finished {
     source: Option<FieldSource>,
 }
 
+/// Whether Quire shows something of its own for this field, or nothing, whatever result was saved.
+fn is_worked_out(instr: &str) -> bool {
+    let cmd = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    let cmds = "PAGE NUMPAGES SECTION SECTIONPAGES PAGEREF STYLEREF SEQ FORMCHECKBOX FORMDROPDOWN MACROBUTTON GOTOBUTTON SET ASK TC XE TA RD PRIVATE PRINT";
+    cmd.is_empty() || cmds.split(' ').any(|c| c == cmd) || EqField::is_one(instr)
+}
+
+/// Whether Word refreshes this field when it prints. Quire does some of them.
+fn is_refreshed(instr: &str) -> bool {
+    instr.split_whitespace().next().is_some_and(|c| ["REF", "NOTEREF", "DATE", "TIME", "IF"].iter().any(|r| c.eq_ignore_ascii_case(r)))
+}
+
 /// Whether the result of the field that `nodes` are is more than a run of text. `in_result` says that
 /// they're only its result.
 fn is_rich<'a>(nodes: impl Iterator<Item = &'a El>, mut in_result: bool) -> bool {
@@ -703,11 +717,6 @@ impl Link {
     fn written(target: Arc<str>, form: Option<LinkForm>) -> Self {
         Link { source: form.map(|form| Arc::new(LinkSource { target: target.clone(), form })), target }
     }
-
-    /// Whether it's written as a `HYPERLINK` field.
-    fn is_field(&self) -> bool {
-        self.source.as_ref().is_some_and(|s| matches!(s.form, LinkForm::Field(_)))
-    }
 }
 
 /// How a `w:hyperlink` is written, unless that's the usual way. `target` is its relationship's.
@@ -723,12 +732,16 @@ fn link_form(e: &El, target: Option<&str>) -> Option<LinkForm> {
 }
 
 /// The runs that start a field, up to its result.
-fn field_head(instr: &str, locked: bool) -> String {
+pub(super) fn field_head(instr: &str, locked: bool) -> String {
     let lock = if locked { r#" w:fldLock="1""# } else { "" };
     format!(r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#)
 }
 
-const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+fn field_start(at: usize, head: &str, rev: &Option<Arc<Revision>>) -> Marker {
+    Marker { at: at as u32, kind: MarkerKind::FieldStart(FieldEdge { xml: head.replace("w:delInstrText", "w:instrText").into(), rev: rev.clone() }) }
+}
+
+pub(super) const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
 
 impl FieldState {
     /// The runs from the field's start to the one that ends its instruction, as they were if nothing
@@ -736,8 +749,19 @@ impl FieldState {
     fn head(&self, last: &El) -> String {
         match &self.source {
             Some(s) if last.elements().last().is_some_and(|c| c.attr("w:fldCharType") == Some("separate")) && !s.contains(" r:") => s.clone() + &last.to_xml(),
-            _ => field_head(&xml::escape(&self.instr), self.locked),
+            _ => {
+                let head = field_head(&xml::escape(&self.instr), self.locked);
+                match &self.form {
+                    Some(form) => head.replacen("/>", &format!(">{form}</w:fldChar>"), 1),
+                    None => head,
+                }
+            }
         }
+    }
+
+    /// Whether what's read next goes into the paragraph as it is, with the marks around it.
+    fn as_text(&self) -> bool {
+        self.depth == 0 || self.in_result && (self.marked || self.link.is_some()) && self.nested.iter().all(|n| n.marked || n.link.is_some())
     }
 
     /// Marks the start of a field that goes on past `previous`, where its result stays as text.
@@ -751,7 +775,7 @@ impl FieldState {
             && let Some(head) = self.source.take()
         {
             self.marked = true;
-            previous.markers.insert(marker, Marker { at: at as u32, kind: MarkerKind::Raw(head.into()) });
+            previous.markers.insert(marker, field_start(at, &head, &self.rev));
         }
     }
 
@@ -785,6 +809,9 @@ struct NestedField {
     /// The runs of its instruction as written, if its start and end can be markers in the text.
     source: Option<String>,
     marked: bool,
+    rev: Option<Arc<Revision>>,
+    /// Its result is a link.
+    link: Option<Link>,
 }
 
 /// Whether Word sets a new result of this field like its instruction: it works the field out again
@@ -823,28 +850,70 @@ fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
     *fields = FieldState::default();
 }
 
-/// The run, by address, that ends the instruction of the outermost field left open at the end of `p`,
-/// before which `depth` were.
-fn left_open(p: &El, depth: u32) -> Option<usize> {
-    fn walk(e: &El, open: &mut Vec<Option<usize>>) {
-        for e in e.elements() {
-            if e.name != "w:r" {
-                walk(e, open);
-                continue;
-            }
-            for c in e.elements().filter(|c| c.name == "w:fldChar") {
-                match c.attr("w:fldCharType") {
-                    Some("begin") => open.push(None),
-                    Some("separate") => open.last_mut().into_iter().for_each(|s| *s = Some(std::ptr::from_ref(e) as usize)),
-                    Some("end") => _ = open.pop(),
-                    _ => {}
+/// The fields of a paragraph, by the address of the run that ends their instruction.
+#[derive(Default)]
+struct Extents {
+    /// The outermost one left open at its end.
+    left_open: Option<usize>,
+    /// Those that end in it, and whether their result is more than text that looks alike.
+    closed: HashMap<usize, bool>,
+}
+
+impl Extents {
+    /// Those of `p`, before which `depth` were open.
+    fn new(p: &El, depth: u32) -> Self {
+        #[derive(Default)]
+        struct Open {
+            separate: Option<usize>,
+            look: Option<Option<String>>,
+            rich: bool,
+        }
+        fn walk(e: &El, open: &mut Vec<Open>, closed: &mut HashMap<usize, bool>) {
+            let rich = |open: &mut Vec<Open>| open.iter_mut().filter(|o| o.separate.is_some()).for_each(|o| o.rich = true);
+            for e in e.elements() {
+                if e.name != "w:r" {
+                    if !matches!(e.name.as_str(), "w:proofErr" | "w:pPr") {
+                        rich(open);
+                    }
+                    walk(e, open, closed);
+                    continue;
+                }
+                for c in e.elements() {
+                    match (c.name.as_str(), c.attr("w:fldCharType")) {
+                        ("w:fldChar", Some("begin")) => {
+                            rich(open);
+                            open.push(Open::default());
+                        }
+                        ("w:fldChar", Some("separate")) => open.last_mut().into_iter().for_each(|o| o.separate = Some(std::ptr::from_ref(e) as usize)),
+                        ("w:fldChar", Some("end")) => {
+                            if let Some(Open { separate: Some(at), rich, .. }) = open.pop() {
+                                closed.insert(at, rich);
+                            }
+                        }
+                        ("w:rPr" | "w:lastRenderedPageBreak", _) => {}
+                        ("w:t" | "w:delText" | "w:tab" | "w:cr" | "w:noBreakHyphen" | "w:softHyphen", _) => {
+                            for o in open.iter_mut().filter(|o| o.separate.is_some() && !o.rich) {
+                                let look = e.child("w:rPr").map(El::to_xml);
+                                o.rich = *o.look.get_or_insert_with(|| look.clone()) != look;
+                            }
+                        }
+                        _ => rich(open),
+                    }
                 }
             }
         }
+        let mut open: Vec<Open> = (0..depth).map(|_| Open::default()).collect();
+        let mut closed = HashMap::new();
+        walk(p, &mut open, &mut closed);
+        Extents { left_open: open.first().and_then(|o| o.separate), closed }
     }
-    let mut open = vec![None; depth as usize];
-    walk(p, &mut open);
-    open.first().copied().flatten()
+
+    /// Whether the field that run `r` ends the instruction of ends in the paragraph, with a result that
+    /// is to stay text.
+    fn stays_text(&self, r: &El, instr: &str) -> bool {
+        let rich = self.closed.get(&(std::ptr::from_ref(r) as usize));
+        !is_worked_out(instr) && rich.is_some_and(|rich| *rich || !is_refreshed(instr))
+    }
 }
 
 /// Whether run `r` starts with the start of a field.
@@ -1038,8 +1107,8 @@ struct Reader<'a> {
     split_refs: Vec<SplitRef>,
     field_sources: Vec<FieldSource>,
     finished: Option<Finished>,
-    /// The run that [`left_open`] finds in the paragraph being read.
-    left_open: Option<usize>,
+    /// Of the paragraph being read.
+    extents: Extents,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -1101,6 +1170,17 @@ fn word_template_styles(sheet: StyleSheet, theme: &Theme) -> StyleSheet {
 
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
 /// (`w:sdt`, `w:customXml`, or `w:smartTag`).
+/// The start tag of a `w:fldSimple`, and its data.
+fn simple_field_tag(e: &El) -> String {
+    let mut tag = "<w:fldSimple".to_owned();
+    for (name, v) in &e.attrs {
+        write!(tag, " {name}=\"{}\"", xml::escape(v)).ok();
+    }
+    tag.push('>');
+    e.elements().filter(|c| c.name == "w:fldData").for_each(|c| c.write_to(&mut tag));
+    tag
+}
+
 fn wrap_xml_tags(e: &El) -> Option<(Arc<str>, Arc<str>)> {
     let mut open = String::new();
     match e.name.as_str() {
@@ -2489,12 +2569,12 @@ impl Reader<'_> {
             fields.spans_paragraphs = true;
         }
         fields.para = fields.para.wrapping_add(1);
-        let around_open = std::mem::replace(&mut self.left_open, left_open(e, fields.depth));
+        let around_extents = std::mem::replace(&mut self.extents, Extents::new(e, fields.depth));
         if let Some(o) = &enclosing {
             self.read_inline(&o.content, &mut p, fields, None, &Arc::new(CharProps::default()));
         }
         self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
-        self.left_open = around_open;
+        self.extents = around_extents;
         p.normalize_runs();
         std::mem::replace(&mut self.seams, around).cut(&mut p);
         p.check();
@@ -2561,9 +2641,22 @@ impl Reader<'_> {
                             fields.began = Some((whole, i));
                         }
                         self.read_run(&run("w:instrText", &[], &instr), p, fields, link);
-                        self.read_run(&run("w:fldChar", &[("w:fldCharType", "separate")], ""), p, fields, link);
+                        let separate = run("w:fldChar", &[("w:fldCharType", "separate")], "");
+                        self.extents.closed.insert(std::ptr::from_ref(&separate) as usize, is_rich(e.elements(), true));
+                        let marks = p.markers.len();
+                        self.read_run(&separate, p, fields, link);
+                        self.extents.closed.remove(&(std::ptr::from_ref(&separate) as usize));
+                        let mark = p.markers.get_mut(marks..).and_then(|m| m.last_mut()).and_then(Marker::field_edge_mut);
+                        let simple = mark.is_some();
+                        if let Some(mark) = mark {
+                            mark.xml = simple_field_tag(e).into();
+                        }
                         self.read_inline(e, p, fields, link, _base);
+                        let marks = p.markers.len();
                         self.read_run(&run("w:fldChar", &[("w:fldCharType", "end")], ""), p, fields, link);
+                        if simple && let Some(end) = p.markers.get_mut(marks..).and_then(|m| m.last_mut()).and_then(Marker::field_edge_mut) {
+                            end.xml = "</w:fldSimple>".into();
+                        }
                     }
                 }
                 // Tracked changes: the runs inside carry the revision.
@@ -2576,7 +2669,7 @@ impl Reader<'_> {
                 "w:dir" | "w:bdo" => {
                     // Word keeps them as the characters they stand for, and reads those alike.
                     let marks = match (e.name.as_str(), e.attr("w:val")) {
-                        _ if fields.depth > 0 => ["", ""],
+                        _ if !fields.as_text() => ["", ""],
                         ("w:dir", Some("rtl")) => ["\u{202B}", "\u{202C}"],
                         ("w:dir", _) => ["\u{202A}", "\u{202C}"],
                         (_, Some("rtl")) => ["\u{202E}", "\u{202C}"],
@@ -2588,14 +2681,15 @@ impl Reader<'_> {
                     p.insert_str(p.len(), marks[1], &props);
                 }
                 "w:smartTag" | "w:customXml" => {
-                    let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
+                    let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.as_text() && fields.link.is_none();
+                    let open_fields = (fields.depth, fields.start);
                     if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
                         let id = self.next_wrap_id;
                         self.next_wrap_id = self.next_wrap_id.wrapping_add(1);
                         let m_idx = p.markers.len();
                         p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapOpen { id, xml: open } });
                         self.read_inline(e, p, fields, link, _base);
-                        if fields.depth == 0 {
+                        if (fields.depth, fields.start) == open_fields {
                             p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapClose { id, xml: close } });
                         } else {
                             p.markers.remove(m_idx);
@@ -2608,14 +2702,15 @@ impl Reader<'_> {
                     if let Some(c) = e.child("w:sdtContent") {
                         let bound = super::databind::bound_inline(self.pkg, e, c);
                         let c = bound.as_ref().unwrap_or(c);
-                        let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
+                        let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.as_text() && fields.link.is_none();
+                    let open_fields = (fields.depth, fields.start);
                         if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
                             let id = self.next_wrap_id;
                             self.next_wrap_id = self.next_wrap_id.wrapping_add(1);
                             let m_idx = p.markers.len();
                             p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapOpen { id, xml: open } });
                             self.read_inline(c, p, fields, link, _base);
-                            if fields.depth == 0 {
+                            if (fields.depth, fields.start) == open_fields {
                                 p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapClose { id, xml: close } });
                             } else {
                                 p.markers.remove(m_idx);
@@ -2739,7 +2834,7 @@ impl Reader<'_> {
         if self.cur_rev.is_some() {
             props.rev = self.cur_rev.clone();
         }
-        if let Some(l) = link.or(fields.link.as_ref()) {
+        if let Some(l) = link.or(fields.link.as_ref()).or_else(|| fields.nested.iter().rev().find_map(|n| n.link.as_ref())) {
             props.link = Some(l.target.clone());
             props.link_source = l.source.clone();
             props.toc_link = fields.toc_result;
@@ -2758,8 +2853,8 @@ impl Reader<'_> {
                                 let para = fields.para;
                                 let block = fields.block;
                                 let first = r.elements().find(|c| c.name != "w:rPr").is_some_and(|f| std::ptr::eq(f, c));
-                                let source = (first && self.cur_rev.is_none()).then(String::new);
-                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), source, start: (para, p.len(), p.markers.len()), ..Default::default() };
+                                let source = first.then(String::new);
+                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), source, rev: self.cur_rev.clone(), start: (para, p.len(), p.markers.len()), ..Default::default() };
                                 fields.begin = block.map(|b| (b, p.len(), props.clone()));
                                 fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
@@ -2767,8 +2862,8 @@ impl Reader<'_> {
                                 let locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                                 fields.composed |= fields.in_instr;
                                 // Among the text of a field that is marked, it can be too.
-                                let markable = fields.in_result && fields.marked && fields.link.is_none() && !link.is_some_and(Link::is_field) && self.cur_rev.is_none() && fields.nested.iter().all(|n| n.marked) && begins_field(r);
-                                fields.nested.push(NestedField { in_instr: true, para, locked, source: markable.then(String::new), ..Default::default() });
+                                let markable = fields.as_text() && begins_field(r);
+                                fields.nested.push(NestedField { in_instr: true, para, locked, source: markable.then(String::new), rev: self.cur_rev.clone(), ..Default::default() });
                             }
                         }
                         Some("separate") if fields.depth == 1 => {
@@ -2779,45 +2874,60 @@ impl Reader<'_> {
                             if let Some(url) = hyperlink_instr(&fields.instr) {
                                 let form = self.cur_rev.is_none().then(|| LinkForm::Field(head.into()));
                                 fields.link = Some(Link::written(url.into(), form));
-                            } else if is_container_field(&fields.instr) || self.left_open == Some(std::ptr::from_ref(r) as usize) && !is_reference(&fields.instr) {
-                                fields.spans_paragraphs |= !is_container_field(&fields.instr);
+                            } else if is_container_field(&fields.instr) || self.extents.left_open == Some(std::ptr::from_ref(r) as usize) && !is_reference(&fields.instr) || self.extents.stays_text(r, &fields.instr) {
+                                fields.spans_paragraphs |= self.extents.left_open == Some(std::ptr::from_ref(r) as usize) && !is_container_field(&fields.instr);
                                 // Keep it around its editable result: flattening a TOC on save
                                 // would turn its links into ordinary styled hyperlinks on reopen.
                                 fields.toc_result = fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC"));
                                 fields.marked = true;
-                                p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(head.into()) });
+                                p.markers.push(field_start(p.len(), &head, &fields.rev));
                             } else {
                                 fields.source = Some(head);
                             }
                         }
                         Some("separate") => {
                             // Word refreshes a PAGEREF or REF inside a TOC or hyperlink: its result is a live field.
-                            let kept = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                            let kept = fields.marked || fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                            let linked = link.is_some() || fields.link.is_some();
                             let only = fields.nested.len() == 1;
                             let para = fields.para;
                             if let Some(n) = fields.nested.last_mut() {
                                 n.in_instr = false;
-                                n.collect = kept && only && n.refreshed(para);
+                                let extent = self.extents.closed.get(&(std::ptr::from_ref(r) as usize));
+                                n.collect = kept && only && n.refreshed(para) && extent != Some(&true);
                                 let closes = r.elements().last().is_some_and(|l| std::ptr::eq(l, c));
                                 if let Some(mut head) = n.source.take().filter(|s| closes && !n.collect && !s.contains(" r:")) {
                                     r.write_to(&mut head);
-                                    n.marked = true;
-                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(head.into()) });
+                                    let url = hyperlink_instr(&n.instr).filter(|_| extent.is_some() && !linked && self.cur_rev.is_none());
+                                    if let Some(url) = url {
+                                        n.link = Some(Link::written(url.into(), Some(LinkForm::Field(head.into()))));
+                                    } else {
+                                        n.marked = true;
+                                        p.markers.push(field_start(p.len(), &head, &n.rev));
+                                    }
                                 }
                             }
                         }
                         Some("end") => {
                             if fields.depth == 1 {
+                                // One without a result may still show something.
+                                if fields.marked && !fields.spans_paragraphs && !is_container_field(&fields.instr) && fields.start.0 == fields.para
+                                    && p.len() == fields.start.1 && p.markers.len() == fields.start.2 + 1
+                                {
+                                    let start = p.markers.pop().unwrap();
+                                    fields.marked = false;
+                                    fields.source = start.field_edge().map(|e| e.xml.to_string());
+                                }
                                 if fields.marked {
                                     let alone = r.elements().filter(|c| c.name != "w:rPr").count() == 1;
                                     let xml = if alone { r.to_xml().into() } else { FIELD_END.into() };
-                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml) });
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::FieldEnd(FieldEdge { xml, rev: self.cur_rev.clone() }) });
                                 }
                                 if let Some(n) = fields.split_ref {
                                     p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
                                 }
                                 let kind = field_kind(fields.instr.trim());
-                                let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                                let keep_text = fields.marked || fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
                                 // Word works these out whatever their result says.
                                 if let Some(code) = fields.eq.take().filter(|_| !keep_text && EqField::is_one(&fields.instr)) {
                                     p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &props);
@@ -2834,7 +2944,7 @@ impl Reader<'_> {
                                     let at = p.len();
                                     let instr: Arc<str> = fields.instr.trim().into();
                                     let usual = fields.instr.strip_prefix(' ').and_then(|s| s.strip_suffix(' ')) == Some(&*instr);
-                                    let head = fields.source.take().filter(|_| fields.composed && fields.in_result && fields.form.is_none());
+                                    let head = fields.source.take().filter(|_| fields.composed && fields.in_result && fields.form.is_none() && fields.rev.is_none());
                                     let unusual = fields.body && !(usual && fields.in_result && !fields.locked && head.is_none());
                                     if unusual || fields.began.is_some() {
                                         let source = FieldSource {
@@ -2863,7 +2973,7 @@ impl Reader<'_> {
                                 *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
-                                let kept = fields.in_result && (fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr));
+                                let kept = fields.in_result && (fields.marked || fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr));
                                 let only = fields.nested.len() == 1;
                                 let n = fields.nested.pop();
                                 if let Some(n) = n.as_ref().and_then(|n| n.split_ref) {
@@ -2871,12 +2981,15 @@ impl Reader<'_> {
                                 }
                                 let alone = r.elements().filter(|c| c.name != "w:rPr").count() == 1;
                                 let marker = match &n {
-                                    Some(n) if n.marked => Some(if alone { r.to_xml() } else { FIELD_END.into() }),
+                                    Some(n) if n.marked => Some(MarkerKind::FieldEnd(FieldEdge { xml: if alone { r.to_xml().into() } else { FIELD_END.into() }, rev: self.cur_rev.clone() })),
                                     // (One without a result, as an index entry is.)
-                                    Some(n) if n.in_instr && alone && !(kept && only && n.refreshed(fields.para)) => n.source.as_ref().filter(|s| !s.contains(" r:")).map(|s| s.clone() + &r.to_xml()),
+                                    Some(n) if n.in_instr && alone && !(kept && only && n.refreshed(fields.para)) => n.source.as_ref().filter(|s| !s.contains(" r:")).map(|s| {
+                                        p.markers.push(field_start(p.len(), s, &n.rev));
+                                        MarkerKind::FieldEnd(FieldEdge { xml: r.to_xml().into(), rev: self.cur_rev.clone() })
+                                    }),
                                     _ => None,
                                 };
-                                p.markers.extend(marker.map(|xml| Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) }));
+                                p.markers.extend(marker.map(|kind| Marker { at: p.len() as u32, kind }));
                                 if let Some(n) = n
                                     // (Without a separator it never had a result.)
                                     && (n.collect || n.in_instr && kept && only && n.refreshed(fields.para))
@@ -2943,7 +3056,7 @@ impl Reader<'_> {
             }
             // Result text of a simple, single-paragraph field is collected into the field object;
             // hyperlinks and multi-paragraph fields (TOC) keep their result as ordinary text.
-            let collect = fields.depth > 0 && fields.in_result && fields.link.is_none() && !fields.spans_paragraphs && !is_container_field(&fields.instr);
+            let collect = fields.depth > 0 && fields.in_result && !fields.marked && fields.link.is_none() && !fields.spans_paragraphs && !is_container_field(&fields.instr);
             let nested_collect = fields.nested.last().is_some_and(|n| n.collect);
             let push_text = |p: &mut Paragraph, s: &str, fields: &mut FieldState| {
                 if nested_collect {

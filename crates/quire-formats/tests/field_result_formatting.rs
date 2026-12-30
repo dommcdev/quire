@@ -18,7 +18,7 @@ fn size(field: &str) -> Option<u16> {
     file("word/document.xml", format!("<w:document {ns}><w:body><w:p>{field}</w:p></w:body></w:document>"));
     let d = quire_formats::open(&zip.finish().unwrap().into_inner(), "a.docx").unwrap();
     let p = d.para(Story::Body, &[0]).unwrap();
-    assert!(matches!(p.objects[0], Inline::Field(_)));
+    assert!(matches!(p.objects.first(), Some(Inline::Field(_))) || p.fields().len() == 1);
     p.props_at(0).size.map(|s| s as u16)
 }
 

@@ -458,6 +458,8 @@ pub struct Shaped {
     pub objects: Vec<ObjBox>,
     /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
     pub(crate) blank_fields: Vec<u16>,
+    /// The en spaces of text form fields that aren't filled in, which do size it.
+    pub(crate) form_blanks: Vec<std::ops::Range<u32>>,
     /// Nothing but an embedded (OLE) object, and spaces after it.
     pub(crate) embedded: bool,
     /// Word recognizes the OLE payload rather than just its preview image.
@@ -1852,6 +1854,11 @@ impl Shaper {
                 blank_fields.push(k);
             }
         }
+        let unfilled = |f: &FieldSpan| {
+            let start = para.markers[f.markers[0]].field_edge().is_some_and(|e| e.xml.contains("FORMTEXT"));
+            start && para.text.get(f.start..f.end).is_some_and(|t| t.chars().all(|c| c == '\u{2002}'))
+        };
+        let form_blanks = para.fields().iter().filter(|f| unfilled(f)).map(|f| f.start as u32..f.end as u32).collect();
         self.space_scripts(&text, &objects, &styles, &mut clusters);
         let bidi = text.contains(crate::bidi::MARKS) && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true);
         let lang = |at: usize| langs[..langs.partition_point(|l| l.0 <= at)].last().and_then(|l| l.1.as_deref()).unwrap_or("");
@@ -1881,7 +1888,7 @@ impl Shaper {
             }
             _ => None,
         };
-        let controls = para.markers.iter().filter(|m| matches!(&m.kind, MarkerKind::WrapOpen { xml, .. } | MarkerKind::WrapClose { xml, .. } if xml.contains("w:sdt"))).map(|m| m.at);
+        let controls = para.markers.iter().filter(|m| m.is_field_edge() || matches!(&m.kind, MarkerKind::WrapOpen { xml, .. } | MarkerKind::WrapClose { xml, .. } if xml.contains("w:sdt"))).map(|m| m.at);
         let runs = para.runs.split_last().map_or(&[][..], |(_, r)| r).iter().map(|r| r.end).chain(controls).collect();
         Shaped {
             wrap_kerns: if doc.settings.compat_mode >= 15 { self.wrap_kerning(&text, &styles, &clusters) } else { Vec::new() },
@@ -1900,6 +1907,7 @@ impl Shaper {
             styles,
             objects,
             blank_fields,
+            form_blanks,
             outlines,
             mark_ascent,
             mark_descent,

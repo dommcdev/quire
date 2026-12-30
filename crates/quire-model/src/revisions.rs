@@ -150,7 +150,14 @@ impl Document {
                 let pfc_match = p.props.format_change.as_ref().is_some_and(|f| id.is_none_or(|i| f.rev.id == i));
                 let mark_matches = matches(&p.mark.rev);
                 let move_matches = matches(&p.mark.mark_move);
-                if !p.runs.iter().any(|r| matches(&r.props.rev) || fc_match(&r.props.format_change)) && !mark_matches && !move_matches && !pfc_match {
+                // A field's edges are in changes of their own in the file, next to that of its result.
+                let near = |at: u32| [at as usize, at as usize + 1].map(|at| p.props_at(at.min(p.len())).rev.clone());
+                let edge_matches = |m: &Marker| {
+                    let same = |a: &Revision, b: &Revision| (a.kind, &a.author, &a.date) == (b.kind, &b.author, &b.date);
+                    m.field_edge().is_some_and(|e| matches(&e.rev) || e.rev.as_ref().is_some_and(|e| near(m.at).iter().any(|r| matches(r) && same(e, r.as_ref().unwrap()))))
+                };
+                let edges: Vec<usize> = (0..p.markers.len()).filter(|i| edge_matches(&p.markers[*i])).collect();
+                if edges.is_empty() && !p.runs.iter().any(|r| matches(&r.props.rev) || fc_match(&r.props.format_change)) && !mark_matches && !move_matches && !pfc_match {
                     continue;
                 }
                 let mut remove: Vec<(usize, usize)> = Vec::new();
@@ -189,6 +196,12 @@ impl Document {
                         })
                     });
                 let Some(pm) = self.para_mut(story, &path) else { continue };
+                for &i in edges.iter().rev() {
+                    let edge = pm.markers[i].field_edge_mut().unwrap();
+                    if edge.rev.take().is_some_and(|r| (r.kind == RevKind::Delete) == accept) {
+                        pm.markers.remove(i);
+                    }
+                }
                 for (a, b) in fmt_ranges {
                     pm.format_range(a, b, &|c| {
                         if let Some(fc) = c.format_change.take()
@@ -414,9 +427,10 @@ impl Editor {
                 let d = del.clone();
                 pm.format_range(s, e, &move |c| c.rev = d.clone());
             }
+            pm.mark_fields(lo, hi, &del, |c| c.rev.as_ref().is_some_and(|r| r.kind == RevKind::Delete || r.author == author));
             let mut removed = 0;
             for &(s, e) in own.iter().rev() {
-                pm.remove_range(s, e);
+                pm.remove_with_fields(s, e);
                 if last {
                     removed += e - s;
                 }
@@ -460,6 +474,13 @@ impl Editor {
     /// Marks `a..b` as our suggested insertion.
     pub(crate) fn mark_inserted(&mut self, a: &Pos, b: &Pos) {
         let Some(rev) = self.insertion_at(a) else { return };
+        for path in self.doc.paras_in(a, b) {
+            let Some(p) = self.doc.para(a.story, &path).filter(|p| p.markers.iter().any(Marker::is_field_edge)) else { continue };
+            let (lo, hi) = (if path == a.path { a.off() } else { 0 }, if path == b.path { b.off() } else { p.len() });
+            if let Some(p) = self.doc.para_mut(a.story, &path) {
+                p.mark_fields(lo, hi, &Some(rev.clone()), |_| true);
+            }
+        }
         self.doc.format_chars(a, b, &move |c| c.rev = Some(rev.clone()));
     }
 }

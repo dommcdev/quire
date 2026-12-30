@@ -217,8 +217,9 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
     };
 
     let mut push_piece = |s: &str, from: &Paragraph, at: usize, rev: Option<Arc<Revision>>| {
+        let start = out.text.len();
         if s.is_empty() {
-            return;
+            return start;
         }
         let mut props = (*from.props_at(at)).clone();
         props.rev = rev;
@@ -234,13 +235,16 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
         } else {
             out.runs.push(Run { end, sessions, props });
         }
+        start
     };
 
+    // Where the tokens of `base` land, and its markers with them.
+    let mut landed: Vec<usize> = Vec::with_capacity(a_toks.len());
     let mut idx = 0;
     while idx < ops.len() {
         match ops[idx] {
             Op::Eq(ai, _) => {
-                push_piece(a_toks[ai], base, a_off[ai], None);
+                landed.push(push_piece(a_toks[ai], base, a_off[ai], None));
                 idx += 1;
             }
             Op::Del(_) => {
@@ -248,7 +252,7 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
                 let rev = Arc::new(Revision { kind: RevKind::Delete, id: *rev_id, author: author.clone(), date: date.clone() });
                 while idx < ops.len() {
                     let Op::Del(ai) = ops[idx] else { break };
-                    push_piece(a_toks[ai], base, a_off[ai], Some(rev.clone()));
+                    landed.push(push_piece(a_toks[ai], base, a_off[ai], Some(rev.clone())));
                     idx += 1;
                 }
             }
@@ -262,6 +266,12 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
                 }
             }
         }
+    }
+    for m in &mut out.markers {
+        let opens = matches!(m.kind, MarkerKind::BookmarkStart { .. } | MarkerKind::CommentStart(_) | MarkerKind::WrapOpen { .. } | MarkerKind::FieldStart(_));
+        let at = m.at as usize;
+        let i = a_off.partition_point(|o| if opens { *o <= at } else { *o < at });
+        m.at = i.checked_sub(1).map_or(0, |i| landed[i] + (at - a_off[i]).min(a_toks[i].len())) as u32;
     }
     if out.runs.is_empty() && !out.text.is_empty() {
         out.runs.push(Run::new(out.text.len() as u32, base.mark.clone()));

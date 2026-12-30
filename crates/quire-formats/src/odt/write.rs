@@ -568,7 +568,7 @@ impl Ctx<'_> {
                         )
                         .ok();
                     }
-                    MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } | MarkerKind::Raw(_) => {}
+                    MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } | MarkerKind::Raw(_) | MarkerKind::FieldStart(_) | MarkerKind::FieldEnd(_) => {}
                 }
                 mi += 1;
             }

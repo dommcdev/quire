@@ -35,9 +35,9 @@ fn paragraph_marks_in_an_instruction_do_not_break_the_line() {
     ));
     let paras: Vec<&Paragraph> = doc.body.iter().filter_map(|b| b.as_para()).collect();
     assert_eq!(paras.len(), 2);
-    assert_eq!(paras[0].text, format!("Pre{OBJ}Two"));
+    assert_eq!(paras[0].text, "PreResTwo");
     assert_eq!(paras[0].props.align, Some(Align::Right));
-    assert!(matches!(&paras[0].objects[0], Inline::Field(f) if &*f.result == "Res"));
+    assert_eq!(paras[0].fields().iter().map(|f| f.start..f.end).collect::<Vec<_>>(), [3..6]);
     assert_eq!(paras[1].text, "Last");
 }
 

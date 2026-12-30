@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::field::FieldEdge;
 use crate::eq::EqField;
 use crate::numbering::Numbering;
 use crate::props::*;
@@ -1053,6 +1054,9 @@ pub enum MarkerKind {
     WrapClose { id: u32, xml: Arc<str> },
     /// Self-contained inline XML marker (`<w:permStart …/>`, `<w:permEnd …/>`).
     Raw(Arc<str>),
+    /// Around a field's result that is text.
+    FieldStart(FieldEdge),
+    FieldEnd(FieldEdge),
 }
 
 /// Preserved structural XML wrapper boundaries (`<w:sdt>`, `<w:customXml>`) attached to blocks,
