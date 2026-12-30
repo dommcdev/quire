@@ -4,7 +4,7 @@
 {"id": "E2", "what": "column edges", "fixed": "23b8d75", "kind": "line start", "with": ["page.columns"]},
 {"id": "E3", "what": "place and thickness of underlines", "fixed": "23b8d75", "kind": "line (position|down|across)|(extra|missing) line", "with": ["text.underline"]},
 {"id": "E4", "what": "letter spacing in whole dots", "fixed": "23b8d75", "kind": "advance", "with": ["text.spacing"]},
-{"id": "E5", "what": "font size in whole dots", "fixed": "23b8d75", "kind": "size", "with": []},
+{"id": "E5", "what": "font size in whole dots", "fixed": "23b8d75", "kind": "^size", "with": []},
 {"id": "E6", "what": "letter spacing of half a dot", "fixed": "8d7e174"},
 {"id": "E7", "what": "text cut at hyphens, accented letters", "fixed": "fb79631"},
 {"id": "E8", "what": "space between paragraphs after page breaks", "fixed": "f9dbf7a"},
