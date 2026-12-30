@@ -362,9 +362,12 @@ pub fn write_markdown(doc: &Document) -> String {
                     continue;
                 }
                 let mut obj_idx = 0usize;
-                for (i, r) in p.runs.iter().enumerate() {
+                let mut start = 0;
+                for r in p.looks().iter() {
                     let mut seg = String::new();
-                    for ch in p.text[p.run_range(i)].chars() {
+                    let range = start..r.end as usize;
+                    start = range.end;
+                    for ch in p.text[range].chars() {
                         if ch == OBJ {
                             if let Some(o) = p.objects.get(obj_idx) {
                                 match o {

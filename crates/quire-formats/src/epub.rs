@@ -34,8 +34,10 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let emit_runs = |p: &Paragraph, out: &mut String, used_media: &mut Vec<String>| {
         let pstyle = doc.styles.para_style_id(&p.props);
         let mut obj_idx = 0usize;
-        for (ri, run) in p.runs.iter().enumerate() {
-            let range = p.run_range(ri);
+        let mut start = 0;
+        for run in p.looks().iter() {
+            let range = start..run.end as usize;
+            start = range.end;
             let rc = doc.styles.resolve_char(pstyle, &run.props);
             let mut seg = String::new();
             for ch in p.text[range].chars() {

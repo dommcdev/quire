@@ -2494,7 +2494,7 @@ pub(crate) fn run_in(doc: &Document, blocks: &[Block], i: usize, styles_have_fra
         let base = joined.text.len() as u32;
         joined.text.push_str(&p.text);
         // Keep even identically formatted runs separate at style boundaries.
-        joined.runs.extend(p.runs.iter().map(|r| Run { end: base + r.end, props: r.props.clone() }));
+        joined.runs.extend(p.runs.iter().map(|r| Run { end: base + r.end, ..r.clone() }));
         joined.objects.extend(p.objects.iter().cloned());
         joined.markers.extend(p.markers.iter().map(|m| Marker { at: base + m.at, kind: m.kind.clone() }));
     }

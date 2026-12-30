@@ -17,7 +17,7 @@ impl Paragraph {
         let n = s.len() as u32;
         self.text.insert_str(at, s);
         if self.runs.is_empty() {
-            self.runs.push(Run { end: n, props: props.clone() });
+            self.runs.push(Run::new(n, props.clone()));
         } else {
             // Extend the run before the caret if it has the same formatting.
             let i = self.run_at(at, true).unwrap_or(0);
@@ -40,19 +40,19 @@ impl Paragraph {
                     start = run.end;
                     if !inserted && (at as u32) >= s0 && (at as u32) < e0 {
                         if (at as u32) > s0 {
-                            self.runs.push(Run { end: at as u32, props: run.props.clone() });
+                            self.runs.push(Run { end: at as u32, ..run.clone() });
                         }
-                        self.runs.push(Run { end: at as u32 + n, props: props.clone() });
-                        self.runs.push(Run { end: e0 + n, props: run.props });
+                        self.runs.push(Run::new(at as u32 + n, props.clone()));
+                        self.runs.push(Run { end: e0 + n, ..run });
                         inserted = true;
                     } else if inserted {
-                        self.runs.push(Run { end: e0 + n, props: run.props });
+                        self.runs.push(Run { end: e0 + n, ..run });
                     } else {
-                        self.runs.push(Run { end: e0, props: run.props });
+                        self.runs.push(Run { end: e0, ..run });
                     }
                 }
                 if !inserted {
-                    self.runs.push(Run { end: at as u32 + n, props: props.clone() });
+                    self.runs.push(Run::new(at as u32 + n, props.clone()));
                 }
             }
         }
@@ -121,6 +121,7 @@ impl Paragraph {
             mark: self.mark.clone(),
             section: self.section.take(),
             sdt: tail_sdt,
+            sessions: self.sessions,
             ..Default::default()
         };
         let first_obj = self.text[..at].matches(OBJ).count();
@@ -129,7 +130,7 @@ impl Paragraph {
         let mut start = 0u32;
         for r in &self.runs {
             if r.end > at32 {
-                tail.runs.push(Run { end: r.end - at32, props: r.props.clone() });
+                tail.runs.push(Run { end: r.end - at32, ..r.clone() });
             }
             let _ = start;
             start = r.end;
@@ -156,7 +157,7 @@ impl Paragraph {
         let base = self.text.len() as u32;
         self.text.push_str(&o.text);
         for r in &o.runs {
-            self.runs.push(Run { end: r.end + base, props: r.props.clone() });
+            self.runs.push(Run { end: r.end + base, sessions: r.sessions.moved(o.sessions, self.sessions), props: r.props.clone() });
         }
         self.objects.extend(o.objects.iter().cloned());
         self.markers.extend(o.markers.iter().map(|m| Marker { at: m.at + base, kind: m.kind.clone() }));

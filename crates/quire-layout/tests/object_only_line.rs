@@ -20,7 +20,7 @@ fn para(parts: &[(Result<&str, (f32, f32)>, u16)], mark: u16, line: LineSpacing)
         match part {
             Ok(s) => {
                 p.text.push_str(s);
-                p.runs.push(Run { end: p.text.len() as u32, props: chars(*size) });
+                p.runs.push(Run::new(p.text.len() as u32, chars(*size)));
             }
             Err((w, h)) => {
                 let img = Image {

@@ -11,7 +11,7 @@ fn widths(change: fn(&mut CharProps)) -> [f32; 2] {
     change(&mut other);
     let (plain, other) = (Arc::new(plain), Arc::new(other));
     let mut p = Paragraph::new("AVA", plain.clone());
-    p.runs = vec![Run { end: 1, props: plain.clone() }, Run { end: 2, props: other }, Run { end: 3, props: plain }];
+    p.runs = vec![Run::new(1, plain.clone()), Run::new(2, other), Run::new(3, plain)];
     let mut d = Document::default();
     d.body = vec![Block::para(p)];
     let l = Engine::new().layout(&d);

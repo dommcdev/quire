@@ -171,8 +171,8 @@ pub fn operations(
     let (mut run, mut part) = (0, line.start);
     for i in line.clone() {
         let c = paragraph[i];
-        if i == line.start || runs.contains(&i) {
-            run = runs.iter().copied().filter(|&r| r <= i).max().unwrap_or(0);
+        if i == line.start || runs.binary_search(&i).is_ok() {
+            run = runs[..runs.partition_point(|&r| r <= i)].last().copied().unwrap_or(0);
             part = i;
             starts.push(i);
             if c == ' ' && i > line.start {

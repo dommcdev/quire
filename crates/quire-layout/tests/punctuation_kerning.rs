@@ -12,7 +12,7 @@ fn width(kern: [Option<u16>; 2], own: &str, no_kerning: bool) -> f32 {
     Arc::make_mut(&mut doc.styles).default_chars.fonts.east_asia = Fonts::all(own).east_asia;
     let props = |kern| Arc::new(CharProps { fonts: Fonts::all("SimSun"), size: Some(32), kern, ..Default::default() });
     let mut p = Paragraph::new("中》、中", props(kern[0]));
-    p.runs = vec![Run { end: 6, props: props(kern[0]) }, Run { end: 12, props: props(kern[1]) }];
+    p.runs = vec![Run::new(6, props(kern[0])), Run::new(12, props(kern[1]))];
     doc.body = vec![Block::para(p)];
     let l = Engine::new().layout(&doc);
     let line = l.pages[0].items.iter().find_map(|i| if let Item::Para(p) = i { Some(p.layout.clone()) } else { None }).unwrap();

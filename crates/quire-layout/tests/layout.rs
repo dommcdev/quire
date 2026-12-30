@@ -1765,8 +1765,8 @@ fn drop_cap_retains_explicit_initial_size() {
     let mut p = Paragraph::new("L", cap.clone());
     p.text.push_str(&"orem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(8));
     p.runs = vec![
-        Run { end: 1, props: cap },
-        Run { end: p.text.len() as u32, props: Arc::default() },
+        Run::new(1, cap),
+        Run::new(p.text.len() as u32, Arc::default()),
     ];
     p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3, h_space: None });
     d.body = vec![Block::para(p)];

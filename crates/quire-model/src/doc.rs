@@ -2,12 +2,14 @@
 //! (paragraphs, tables). Paragraphs and tables sit behind `Arc` so cloning a document for undo
 //! is a shallow copy, and an edit copies only the paragraph it touches (`Arc::make_mut`).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::eq::EqField;
 use crate::numbering::Numbering;
 use crate::props::*;
+use crate::sessions::Sessions;
 use crate::style::StyleSheet;
 use crate::units::{Emu, Twips};
 
@@ -31,7 +33,15 @@ pub fn next_rev() -> u64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub end: u32,
+    /// Runs that differ only in these look alike, but Word doesn't join them.
+    pub sessions: Sessions,
     pub props: Arc<CharProps>,
+}
+
+impl Run {
+    pub fn new(end: u32, props: Arc<CharProps>) -> Self {
+        Run { end, sessions: Sessions::default(), props }
+    }
 }
 
 /// Something embedded in a paragraph at a `U+FFFC` in its text.
@@ -991,6 +1001,22 @@ pub struct Field {
     pub form: Option<Arc<str>>,
 }
 
+/// How a field was written in its file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldSource {
+    /// Shared with the field, so identical commands can retain distinct spellings and replacing a
+    /// command invalidates only its own entry.
+    pub instr: Arc<str>,
+    /// The instruction with its padding.
+    pub written: Arc<str>,
+    /// A mark ends the instruction. A field without one has no result.
+    pub separated: bool,
+    /// `w:fldLock`.
+    pub locked: bool,
+    /// Its runs up to the result, if there are fields within the instruction.
+    pub head: Option<Box<str>>,
+}
+
 /// A zero-width marker at a byte offset in a paragraph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
@@ -1039,6 +1065,7 @@ pub struct Paragraph {
     pub section: Option<Arc<Section>>,
     /// Preserved block-level `<w:sdt>` content-control boundaries around this paragraph.
     pub sdt: Option<Arc<SdtWrap>>,
+    pub sessions: Sessions,
     /// Bumped on every change; layout caches key on it.
     pub rev: u64,
 }
@@ -1054,6 +1081,7 @@ impl Default for Paragraph {
             markers: Vec::new(),
             section: None,
             sdt: None,
+            sessions: Sessions::default(),
             rev: next_rev(),
         }
     }
@@ -1064,7 +1092,7 @@ impl Paragraph {
         let mut p = Paragraph { mark: props.clone(), ..Default::default() };
         if !text.is_empty() {
             p.text = text.to_string();
-            p.runs.push(Run { end: text.len() as u32, props });
+            p.runs.push(Run::new(text.len() as u32, props));
         }
         p
     }
@@ -1140,11 +1168,53 @@ impl Paragraph {
         if r.start == at {
             return;
         }
-        let props = self.runs[i].props.clone();
-        self.runs.insert(i, Run { end: at as u32, props });
+        let first = Run { end: at as u32, ..self.runs[i].clone() };
+        self.runs.insert(i, first);
     }
 
-    /// Merges adjacent runs with identical formatting and drops empty ones.
+    /// Gives the text from each of these places on, in order, its sessions.
+    pub fn set_sessions(&mut self, starts: &[(usize, Sessions)]) {
+        if starts.iter().all(|s| s.1 == Sessions::default()) {
+            return;
+        }
+        let mut starts = starts.iter().peekable();
+        let mut now = Sessions::default();
+        let mut out: Vec<Run> = Vec::with_capacity(self.runs.len() + starts.len());
+        let mut at = 0;
+        for r in std::mem::take(&mut self.runs) {
+            while at < r.end as usize {
+                while let Some(s) = starts.next_if(|s| s.0 <= at) {
+                    now = s.1;
+                }
+                let end = starts.peek().map_or(r.end as usize, |s| s.0.min(r.end as usize));
+                match out.last_mut() {
+                    Some(l) if l.end as usize == at && l.sessions == now && Arc::ptr_eq(&l.props, &r.props) => l.end = end as u32,
+                    _ => out.push(Run { end: end as u32, sessions: now, props: r.props.clone() }),
+                }
+                at = end;
+            }
+        }
+        out.shrink_to_fit();
+        self.runs = out;
+    }
+
+    /// Its runs, those that look alike as one.
+    pub fn looks(&self) -> Cow<'_, [Run]> {
+        let alike = |a: &Run, b: &Run| Arc::ptr_eq(&a.props, &b.props) || *a.props == *b.props;
+        if !self.runs.windows(2).any(|r| alike(&r[0], &r[1])) {
+            return Cow::Borrowed(&self.runs);
+        }
+        let mut out: Vec<Run> = Vec::new();
+        for r in &self.runs {
+            match out.last_mut() {
+                Some(l) if alike(l, r) => l.end = r.end,
+                _ => out.push(r.clone()),
+            }
+        }
+        Cow::Owned(out)
+    }
+
+    /// Merges adjacent runs with identical formatting and sessions and drops empty ones.
     pub fn normalize_runs(&mut self) {
         let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
         let mut start = 0u32;
@@ -1154,6 +1224,7 @@ impl Paragraph {
             }
             start = r.end;
             if let Some(last) = out.last_mut()
+                && last.sessions == r.sessions
                 && (Arc::ptr_eq(&last.props, &r.props) || *last.props == *r.props)
             {
                 last.end = r.end;
@@ -1309,6 +1380,7 @@ pub struct RowProps {
     pub borders: Option<Borders>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
+    pub sessions: Sessions,
     pub extra: Extra,
 }
 
@@ -2183,10 +2255,8 @@ pub struct Preserved {
     pub hf_paths: Vec<Arc<str>>,
     /// Imported stories, shared until an edit, in the same order as `hf_paths`.
     pub original_header_footers: Arc<Vec<HeaderFooter>>,
-    /// Imported field instructions with nonstandard padding. The first Arc
-    /// is shared with the field, so identical commands can retain distinct
-    /// spellings and replacing a command invalidates only its own entry.
-    pub field_instructions: Vec<(Arc<str>, Arc<str>)>,
+    /// How imported fields were written, if not in the usual way.
+    pub field_sources: Vec<FieldSource>,
     /// Imported (type, target, ID) for parts the DOCX writer regenerates.
     pub document_part_ids: Vec<(String, String, String)>,
     /// The source had tracked changes (accepted on import).

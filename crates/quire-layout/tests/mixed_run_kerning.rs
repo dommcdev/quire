@@ -16,14 +16,8 @@ fn lines(lead: &str, width: i32, first: bool, second: bool) -> Vec<String> {
     let text = format!("{lead}AV AV AV Z more");
     let mut p = Paragraph::new(&text, props(first));
     p.runs = vec![
-        Run {
-            end: lead.len() as u32,
-            props: props(first),
-        },
-        Run {
-            end: text.len() as u32,
-            props: props(second),
-        },
+        Run::new(lead.len() as u32, props(first)),
+        Run::new(text.len() as u32, props(second)),
     ];
     let s = &doc.final_section;
     p.props.indent_right = Some(s.page_w - s.margin_left - s.margin_right - width);

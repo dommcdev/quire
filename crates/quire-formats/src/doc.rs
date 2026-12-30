@@ -2098,6 +2098,8 @@ impl Ctx<'_> {
         let mut page_ref: Option<(usize, String, Option<CharProps>)> = None;
         let mut buf = String::new();
         let mut cur: Option<CharProps> = None;
+        let mut starts: Vec<(usize, Sessions)> = Vec::new();
+        let mut own = 0..0;
         let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
             if !buf.is_empty() {
                 let at = p.len();
@@ -2259,6 +2261,13 @@ impl Ctx<'_> {
                 flush(&mut p, &mut buf, &cur);
                 cur = Some(props.clone());
             }
+            if !own.contains(&fc)
+                && let Some(r) = self.chpx.at(fc)
+            {
+                own = r.0..r.1;
+                let id = |op| sprms(&r.2).iter().rev().find(|s| s.op == op && s.arg.len() >= 4).map_or(0, |s| u32_at(s.arg, 0));
+                starts.push((p.len() + buf.len(), Sessions::new([id(0x6816), id(0x6815), id(0x6817), 0, 0])));
+            }
             // Any other character where a footnote's number would be is the note's own mark.
             let own_mark = self.footnote_refs.get(&(cp as u32)).copied().filter(|_| ch >= 0x20);
             // sprmCSymbol: the character is a symbol font's glyph (its text holds a placeholder).
@@ -2361,6 +2370,7 @@ impl Ctx<'_> {
         }
         flush(&mut p, &mut buf, &cur);
         p.normalize_runs();
+        p.set_sessions(&starts);
         // Full-width marks never hang past the end of a line in a .doc, whatever it says, only Western
         // ones do (measured in Word).
         let extra = p.props.extra.as_deref().unwrap_or_default();

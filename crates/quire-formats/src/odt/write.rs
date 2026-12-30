@@ -460,7 +460,7 @@ impl Ctx<'_> {
             text_attrs(&p.mark, &theme, &mut self.fonts)
         } else if p.props.numbering.is_some() {
             let m = text_attrs(&p.mark, &theme, &mut self.fonts);
-            let runs: Vec<String> = p.runs.iter().map(|r| text_attrs(&r.props, &theme, &mut self.fonts)).collect();
+            let runs: Vec<String> = p.looks().iter().map(|r| text_attrs(&r.props, &theme, &mut self.fonts)).collect();
             // ` name="value"` attributes.
             let parts: Vec<&str> = m.split('"').collect();
             let tokens: Vec<String> = parts.chunks(2).filter(|c| c.len() == 2).map(|c| format!("{}\"{}\"", c[0], c[1])).collect();
@@ -512,8 +512,10 @@ impl Ctx<'_> {
         let mut markers: Vec<&Marker> = p.markers.iter().collect();
         markers.sort_by_key(|m| m.at);
         let mut mi = 0;
-        let mut cuts: Vec<usize> = (0..p.runs.len())
-            .map(|i| p.run_range(i).end)
+        let mut cuts: Vec<usize> = p
+            .looks()
+            .iter()
+            .map(|r| r.end as usize)
             .chain(markers.iter().map(|m| m.at as usize))
             .chain([0])
             .collect();

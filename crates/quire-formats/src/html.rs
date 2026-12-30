@@ -96,9 +96,10 @@ fn para_html(doc: &Document, p: &Paragraph, out: &mut String) {
         out.push_str("<br>");
     }
     let mut obj = 0;
-    for (i, run) in p.runs.iter().enumerate() {
-        let range = p.run_range(i);
-        let text = &p.text[range];
+    let mut start = 0;
+    for run in p.looks().iter() {
+        let text = &p.text[start..run.end as usize];
+        start = run.end as usize;
         let style = run_css(doc, ps.as_deref(), &run.props);
         if let Some(l) = &run.props.link {
             write!(out, "<a href=\"{}\">", escape(l)).ok();

@@ -24,7 +24,7 @@ fn doc(runs: &[(&str, CharProps)], mark: CharProps) -> Document {
     p.runs.clear();
     for (t, props) in runs {
         end += t.len() as u32;
-        p.runs.push(Run { end, props: Arc::new(props.clone()) });
+        p.runs.push(Run::new(end, Arc::new(props.clone())));
     }
     Document { body: vec![Block::para(p)], ..Default::default() }
 }

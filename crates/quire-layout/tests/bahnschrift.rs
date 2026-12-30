@@ -24,10 +24,7 @@ fn bahnschrift_matches_word_at_the_following_run() {
                 ..Default::default()
             };
             p.text.push('|');
-            p.runs.push(Run {
-                end: p.text.len() as u32,
-                props: Arc::new(marker),
-            });
+            p.runs.push(Run::new(p.text.len() as u32, Arc::new(marker)));
             let doc = Document {
                 body: vec![Block::para(p)],
                 ..Default::default()

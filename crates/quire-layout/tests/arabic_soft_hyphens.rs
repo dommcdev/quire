@@ -12,7 +12,7 @@ fn lay(runs: &[(&str, u32, bool)], room: i32) -> Arc<ParaLayout> {
     for (t, size, rtl) in runs {
         p.text.push_str(t);
         let props = CharProps { rtl: Some(*rtl), fonts: Fonts::all("Arial"), size: Some(*size as _), cs_size: Some(*size as _), ..Default::default() };
-        p.runs.push(Run { end: p.text.len() as u32, props: Arc::new(props) });
+        p.runs.push(Run::new(p.text.len() as u32, Arc::new(props)));
     }
     let l = Engine::new().layout(&Document { body: vec![Block::para(p)], ..Default::default() });
     let Item::Para(p) = &l.pages[0].items[0] else { panic!() };

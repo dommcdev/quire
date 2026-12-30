@@ -63,6 +63,9 @@ fn what_things_count_as() {
         (format!("<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>", letters(5)), 7),
         (format!(r#"<w:hyperlink w:anchor="a" w:history="1">{}</w:hyperlink>"#, letters(5)), 25),
         (format!(r#"<w:hyperlink r:id="lnk" w:history="1">{}</w:hyperlink>"#, letters(5)), 35),
+        (format!(r#"<w:hyperlink r:id="lnk">{}</w:hyperlink>"#, letters(5)), 38),
+        (format!(r#"<w:hyperlink r:id="lnk" w:history="1" w:tooltip="tip">{}</w:hyperlink>"#, letters(5)), 44),
+        (format!(r#"<w:hyperlink r:id="lnk" w:history="1" w:tgtFrame="_top">{}</w:hyperlink>"#, letters(5)), 45),
     ] {
         let d = read(&format!("<w:p>{}{what}{}</w:p>", letters(100), letters(1200)));
         let Some(Block::Para(p)) = d.body.last() else { panic!() };
@@ -87,11 +90,8 @@ fn nothing_is_counted_past_what_saving_changes() {
     let field = |c: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{c}"/></w:r>"#);
     let instr = |s: &str| format!(r#"<w:r><w:instrText xml:space="preserve">{s}</w:instrText></w:r>"#);
     for what in [
-        r#"<w:hyperlink r:id="lnk"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#.to_owned(),
-        r#"<w:hyperlink r:id="lnk" w:history="1" w:tooltip="tip"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#.to_owned(),
-        r#"<w:hyperlink r:id="lnk" w:history="1" w:tgtFrame="_blank"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#.to_owned(),
-        field("begin") + &instr(r#" HYPERLINK "http://a.test/" "#) + &field("separate") + &letters(1) + &field("end"),
-        field("begin") + &instr(" FORMCHECKBOX ") + &field("end"),
+        field("begin") + &instr(r#" HYPERLINK "http://a.test/" "#) + &field("separate") + &letters(1) + "</w:p><w:p>" + &letters(1) + &field("end"),
+        field("begin") + &instr(" IF 1 = 1 ") + &field("separate") + &field("begin") + &instr(" PAGE ") + &field("separate") + &letters(1) + &field("end") + &field("end"),
     ] {
         let d = read(&format!("<w:p>{what}</w:p><w:p>{}</w:p>", letters(1200)));
         assert_eq!(starts(&d), [0; 0], "{what}");

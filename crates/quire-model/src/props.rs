@@ -574,6 +574,22 @@ impl Emphasis {
     }
 }
 
+/// How a link was written in its file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkSource {
+    pub target: Arc<str>,
+    pub form: LinkForm,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkForm {
+    /// The target of a `w:hyperlink`'s relationship, if it has one, and its other attributes, but
+    /// for the anchor if that's the whole target.
+    Element(Option<Box<str>>, Box<str>),
+    /// The runs that start a `HYPERLINK` field, up to its result.
+    Field(Box<str>),
+}
+
 /// Run (character) properties. `None` = inherit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharProps {
@@ -641,6 +657,8 @@ pub struct CharProps {
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
     pub link: Option<Arc<str>>,
+    /// How the link was written, if not in the usual way. It holds while the target is the same.
+    pub link_source: Option<Arc<LinkSource>>,
     /// Link in a TOC field result. Word retains its Hyperlink style but does not apply it.
     pub toc_link: bool,
     /// Line breaks in the run go below floating objects beside them on their left, right (`w:br
@@ -748,6 +766,7 @@ impl CharProps {
         );
         if o.link.is_some() {
             self.toc_link = o.toc_link;
+            self.link_source = o.link_source.clone();
         }
         self.fonts.merge_from(&o.fonts);
     }
@@ -762,6 +781,7 @@ impl CharProps {
         let style = self.style.clone().filter(|s| &**s != "Hyperlink");
         CharProps {
             link: None,
+            link_source: None,
             toc_link: false,
             clear: None,
             style,

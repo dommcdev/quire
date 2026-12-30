@@ -11,6 +11,7 @@ pub mod numbering;
 mod pos;
 pub mod props;
 mod revisions;
+mod sessions;
 pub mod style;
 mod symbol_ink;
 pub mod symbols;
@@ -24,6 +25,7 @@ pub use numbering::{Counter, ListKind, NumFormat, Numbering};
 pub use pos::*;
 pub use props::*;
 pub use revisions::Change;
+pub use sessions::Sessions;
 pub use style::{CondKind, Style, StyleKind, StyleSheet, TableCond};
 
 #[cfg(test)]

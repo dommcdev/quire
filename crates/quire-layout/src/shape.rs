@@ -859,11 +859,21 @@ impl Shaper {
         // The average letter of the fonts of its spaces.
         let mut average: Vec<(u32, f32)> = Vec::new();
         let mut emoji = emoji(&para.text);
-        let mut rtl_runs = Vec::with_capacity(para.runs.len());
+        // Letters join and kern across runs that look alike, but not into a paragraph of another style.
+        let mut looks: Vec<(std::ops::Range<usize>, &Run)> = Vec::new();
+        let mut start = 0;
+        for r in &para.runs {
+            let end = r.end as usize;
+            match looks.last_mut() {
+                Some((range, l)) if (Arc::ptr_eq(&l.props, &r.props) || l.props == r.props) && joins.binary_search(&start).is_err() => range.end = end,
+                _ => looks.push((start..end, r)),
+            }
+            start = end;
+        }
+        let mut rtl_runs = Vec::with_capacity(looks.len());
         // The languages of right-to-left runs, by where they start.
         let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
-        for (i, run) in para.runs.iter().enumerate() {
-            let r = para.run_range(i);
+        for (r, run) in looks.iter().map(|(r, run)| (r.clone(), *run)) {
             let para_style = style_at(r.start);
             let (st, _full) = self.draw_style(doc, para_style, &run.props);
             let c = doc.styles.resolve_char(para_style, &run.props);
@@ -1746,12 +1756,11 @@ impl Shaper {
                     .suppress_auto_hyphens
                     .unwrap_or(false);
             let langs: Vec<(std::ops::Range<usize>, Option<hypher::Lang>)> = if auto {
-                para.runs
+                looks
                     .iter()
-                    .enumerate()
-                    .map(|(i, run)| {
-                        let c = doc.styles.resolve_char(style_at(para.run_range(i).start), &run.props);
-                        (para.run_range(i), hyph_lang(c.lang.as_deref()))
+                    .map(|(range, run)| {
+                        let c = doc.styles.resolve_char(style_at(range.start), &run.props);
+                        (range.clone(), hyph_lang(c.lang.as_deref()))
                     })
                     .collect()
             } else {
@@ -1764,12 +1773,11 @@ impl Shaper {
                 doc.settings.do_not_hyphenate_caps,
             );
         }
-        for i in 0..para.runs.len() {
-            let range = para.run_range(i);
+        for (range, run) in &looks {
             if !text.get(range.clone()).is_some_and(|t| t.contains(|c| hanging_mark(c, "zh-CN"))) {
                 continue;
             }
-            let c = doc.styles.resolve_char(style_at(range.start), &para.runs[i].props);
+            let c = doc.styles.resolve_char(style_at(range.start), &run.props);
             let Some(lang) = c.east_asian_lang.as_deref() else { continue };
             for c in clusters.iter_mut().filter(|c| range.contains(&(c.start as usize)) && c.kind == Kind::Text) {
                 // (Not the full-width ones of a proportional font, narrower than that.)

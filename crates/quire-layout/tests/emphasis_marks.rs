@@ -11,7 +11,7 @@ fn place(runs: &[Part], line: LineSpacing) -> ParaPlace {
     let mut p = Paragraph::new(runs[0].0, props(&runs[0]));
     for r in &runs[1..] {
         p.text.push_str(r.0);
-        p.runs.push(quire_model::Run { end: p.text.len() as u32, props: props(r) });
+        p.runs.push(quire_model::Run::new(p.text.len() as u32, props(r)));
     }
     p.props = ParaProps { space_before: Some(0), space_after: Some(0), line: Some(line), ..Default::default() };
     let doc = Document { body: vec![Block::para(p)], ..Default::default() };

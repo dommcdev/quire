@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::sessions::Sessions;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,23 +212,27 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
         markers: base.markers.clone(),
         section: base.section.clone(),
         sdt: base.sdt.clone(),
+        sessions: base.sessions,
         rev: next_rev(),
     };
 
-    let mut push_piece = |s: &str, mut props: CharProps, rev: Option<Arc<Revision>>| {
+    let mut push_piece = |s: &str, from: &Paragraph, at: usize, rev: Option<Arc<Revision>>| {
         if s.is_empty() {
             return;
         }
+        let mut props = (*from.props_at(at)).clone();
         props.rev = rev;
         let props = Arc::new(props);
+        let sessions = from.run_at(at, true).map_or_else(Sessions::default, |i| from.runs[i].sessions.moved(from.sessions, base.sessions));
         out.text.push_str(s);
         let end = out.text.len() as u32;
         if let Some(last) = out.runs.last_mut()
             && last.props == props
+            && last.sessions == sessions
         {
             last.end = end;
         } else {
-            out.runs.push(Run { end, props });
+            out.runs.push(Run { end, sessions, props });
         }
     };
 
@@ -235,8 +240,7 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
     while idx < ops.len() {
         match ops[idx] {
             Op::Eq(ai, _) => {
-                let props = (*base.props_at(a_off[ai])).clone();
-                push_piece(a_toks[ai], props, None);
+                push_piece(a_toks[ai], base, a_off[ai], None);
                 idx += 1;
             }
             Op::Del(_) => {
@@ -244,8 +248,7 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
                 let rev = Arc::new(Revision { kind: RevKind::Delete, id: *rev_id, author: author.clone(), date: date.clone() });
                 while idx < ops.len() {
                     let Op::Del(ai) = ops[idx] else { break };
-                    let props = (*base.props_at(a_off[ai])).clone();
-                    push_piece(a_toks[ai], props, Some(rev.clone()));
+                    push_piece(a_toks[ai], base, a_off[ai], Some(rev.clone()));
                     idx += 1;
                 }
             }
@@ -254,15 +257,14 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
                 let rev = Arc::new(Revision { kind: RevKind::Insert, id: *rev_id, author: author.clone(), date: date.clone() });
                 while idx < ops.len() {
                     let Op::Ins(bi) = ops[idx] else { break };
-                    let props = (*revised.props_at(b_off[bi])).clone();
-                    push_piece(b_toks[bi], props, Some(rev.clone()));
+                    push_piece(b_toks[bi], revised, b_off[bi], Some(rev.clone()));
                     idx += 1;
                 }
             }
         }
     }
     if out.runs.is_empty() && !out.text.is_empty() {
-        out.runs.push(Run { end: out.text.len() as u32, props: base.mark.clone() });
+        out.runs.push(Run::new(out.text.len() as u32, base.mark.clone()));
     }
     out.touch();
     out

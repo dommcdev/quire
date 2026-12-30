@@ -803,7 +803,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                 row_close.push(close);
             }
         }
-        out.push_str("<w:tr>");
+        write!(out, "<w:tr{}>", session_attributes(row.props.sessions, "Tr")).ok();
         if let Some(b) = &row.props.borders {
             out.push_str(&format!("<w:tblPrEx>{}</w:tblPrEx>", borders_xml("w:tblBorders", b, "w:insideH")));
         }
@@ -951,18 +951,20 @@ fn mark_rpr_xml(m: &CharProps) -> String {
 thread_local! {
     /// Text is being written inside `w:del` (as `w:delText`).
     static IN_DEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The markers `loose_fields` found, by address.
+    static LOOSE_FIELDS: std::cell::RefCell<HashSet<*const Marker>> = std::cell::RefCell::default();
     /// Text of a complex script has the size of other text where it has none itself: the document
     /// isn't from a DOCX.
     static ONE_SIZE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-fn write_text_run(rpr: &str, text: &str, clear: Option<[bool; 2]>, out: &mut String) {
+/// `run` is its start and formatting.
+fn write_text_run(run: &str, text: &str, clear: Option<[bool; 2]>, out: &mut String) {
     if text.is_empty() {
         return;
     }
     let text_tag = if IN_DEL.with(|d| d.get()) { "w:delText" } else { "w:t" };
-    out.push_str("<w:r>");
-    out.push_str(rpr);
+    out.push_str(run);
     let mut buf = String::new();
     let flush = |buf: &mut String, out: &mut String| {
         if !buf.is_empty() {
@@ -976,7 +978,7 @@ fn write_text_run(rpr: &str, text: &str, clear: Option<[bool; 2]>, out: &mut Str
             buf.clear();
         }
     };
-    let symbols = ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3"].into_iter().find(|f| rpr.contains(&format!("w:ascii=\"{f}\"")));
+    let symbols = ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3"].into_iter().find(|f| run.contains(&format!("w:ascii=\"{f}\"")));
     for ch in text.chars() {
         if !ch.is_ascii()
             && let Some(font) = symbols
@@ -1460,6 +1462,53 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
     s
 }
 
+/// The link of a run, and how it was written if that isn't the usual way.
+fn link_of(c: &CharProps) -> Option<(&Arc<str>, Option<&LinkForm>)> {
+    let target = c.link.as_ref()?;
+    Some((target, c.link_source.as_deref().filter(|s| s.target == *target).map(|s| &s.form)))
+}
+
+/// The `w:rsid…` attributes; `own` is the one only a paragraph or row has.
+fn session_attributes(s: Sessions, own: &str) -> String {
+    let mut out = String::new();
+    for (name, id) in ["R", "RPr", "Del", own, "P"].into_iter().zip(s.ids()) {
+        if id != 0 {
+            write!(out, " w:rsid{name}=\"{id:08X}\"").ok();
+        }
+    }
+    out
+}
+
+fn run_start(s: Sessions) -> String {
+    if s == Sessions::default() { "<w:r>".into() } else { format!("<w:r{}>", session_attributes(s, "")) }
+}
+
+/// The marked field starts and ends in `blocks` whose other end is gone.
+fn loose_fields(blocks: &[Block], open: &mut Vec<*const Marker>, loose: &mut HashSet<*const Marker>) {
+    for b in blocks {
+        match b {
+            Block::Para(p) => {
+                let mut markers: Vec<&Marker> = p.markers.iter().filter(|m| matches!(&m.kind, MarkerKind::Raw(x) if x.contains("w:fldChar"))).collect();
+                markers.sort_by_key(|m| m.at);
+                for m in markers {
+                    let MarkerKind::Raw(xml) = &m.kind else { continue };
+                    let count = |what: &str| xml.matches(what).count();
+                    if count("w:fldCharType=\"begin\"") > count("w:fldCharType=\"end\"") {
+                        open.push(m);
+                    } else if open.pop().is_none() {
+                        loose.insert(m);
+                    }
+                }
+            }
+            Block::Table(t) => {
+                for c in t.rows.iter().flat_map(|r| &r.cells) {
+                    loose_fields(&c.blocks, open, loose);
+                }
+            }
+        }
+    }
+}
+
 fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: &mut String) {
     // Word represents drop caps as a 1-char framed paragraph (`w:framePr w:dropCap`) immediately
     // followed by the body paragraph. Split single-paragraph Quire drop caps into that canonical
@@ -1485,7 +1534,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         write_para(ctx, &rest_p, media_prefix, top, out);
         return;
     }
-    out.push_str("<w:p>");
+    write!(out, "<w:p{}>", session_attributes(p.sessions, "RDefault")).ok();
     let sect = if top { p.section.as_deref() } else { None };
     let ppr = ppr_xml(ctx, &p.props, Some(&p.mark), sect);
     out.push_str(&ppr);
@@ -1527,10 +1576,12 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             }
         }
     }
-    let mut open_link: Option<Arc<str>> = None;
-    let close_link = |open: &mut Option<Arc<str>>, out: &mut String| {
-        if open.take().is_some() {
-            out.push_str("</w:hyperlink>");
+    let mut open_link: Option<(&Arc<str>, Option<&LinkForm>)> = None;
+    let close_link = |open: &mut Option<(&Arc<str>, Option<&LinkForm>)>, out: &mut String| {
+        match open.take() {
+            Some((_, Some(LinkForm::Field(_)))) => out.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#),
+            Some(_) => out.push_str("</w:hyperlink>"),
+            None => {}
         }
     };
     // Tracked changes wrap their runs in w:ins / w:del (inside any hyperlink).
@@ -1563,7 +1614,11 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     out.push_str(xml);
                 }
             }
-            MarkerKind::Raw(xml) => out.push_str(xml),
+            MarkerKind::Raw(xml) => {
+                if !LOOSE_FIELDS.with_borrow(|l| l.contains(&std::ptr::from_ref(m))) {
+                    out.push_str(xml);
+                }
+            }
         }
     };
     for w in cuts.windows(2) {
@@ -1572,7 +1627,11 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         while marker_i < markers.len() && markers[marker_i].at as usize <= a {
             let m = markers[marker_i];
             close_rev(&mut open_rev, out);
-            close_link(&mut open_link, out);
+            // A link may have bookmarks and comments inside.
+            let inside = a < b && open_link.is_some() && open_link == p.run_at(a, false).and_then(|i| link_of(&p.runs[i].props));
+            if !inside || matches!(m.kind, MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } | MarkerKind::Raw(_)) {
+                close_link(&mut open_link, out);
+            }
             emit_marker(marker_i, m, &valid_wrap, p, out);
             marker_i += 1;
         }
@@ -1581,21 +1640,33 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         let ri = p.run_at(a, false).unwrap_or(0);
         let props = p.runs.get(ri).map(|r| r.props.clone()).unwrap_or_default();
+        let sessions = p.runs.get(ri).map(|r| r.sessions).unwrap_or_default();
         // Hyperlink and tracked-change wrapping.
-        if props.link != open_link || props.rev != open_rev {
+        let link = p.runs.get(ri).and_then(|r| link_of(&r.props));
+        if link != open_link || props.rev != open_rev {
             close_rev(&mut open_rev, out);
         }
-        if props.link != open_link {
+        if link != open_link {
             close_link(&mut open_link, out);
-            if let Some(url) = &props.link {
-                if let Some(anchor) = url.strip_prefix('#') {
-                    write!(out, "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">", escape(anchor)).ok();
-                } else {
-                    let rid = ctx.add_rel(REL_HYPERLINK, url, true);
-                    write!(out, "<w:hyperlink r:id=\"{rid}\" w:history=\"1\">").ok();
+            match link {
+                Some((_, Some(LinkForm::Field(head)))) => out.push_str(head),
+                Some((url, form)) => {
+                    let (target, attributes) = match form {
+                        Some(LinkForm::Element(t, a)) => (t.as_deref(), &**a),
+                        _ => (None, r#" w:history="1""#),
+                    };
+                    if target.is_none()
+                        && let Some(anchor) = url.strip_prefix('#')
+                    {
+                        write!(out, "<w:hyperlink w:anchor=\"{}\"{attributes}>", escape(anchor)).ok();
+                    } else {
+                        let rid = ctx.add_rel(REL_HYPERLINK, target.unwrap_or(url), true);
+                        write!(out, "<w:hyperlink r:id=\"{rid}\"{attributes}>").ok();
+                    }
                 }
-                open_link = Some(url.clone());
+                None => {}
             }
+            open_link = link;
         }
         if props.rev != open_rev
             && let Some(r) = &props.rev
@@ -1607,8 +1678,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         let mut run_props = (*props).clone();
         run_props.link = None;
+        run_props.link_source = None;
         run_props.rev = None;
-        let rpr = rpr_xml(&run_props);
+        let run = run_start(sessions) + &rpr_xml(&run_props);
         // Text and objects within a..b.
         let seg = &p.text[a..b];
         let mut last = 0;
@@ -1616,7 +1688,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             if ch != OBJ {
                 continue;
             }
-            write_text_run(&rpr, &seg[last..i], props.clear, out);
+            write_text_run(&run, &seg[last..i], props.clear, out);
             last = i + ch.len_utf8();
             let Some(obj) = p.objects.get(obj_index) else { continue };
             obj_index += 1;
@@ -1624,7 +1696,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 // A picture whose part was missing in the source keeps its original XML.
                 Inline::Image(img) if img.media.is_empty() => {
                     if let Some(src) = &img.source_xml {
-                        write!(out, "<w:r>{rpr}{src}</w:r>").ok();
+                        write!(out, "{run}{src}</w:r>").ok();
                     }
                 }
                 Inline::Image(img) => {
@@ -1636,52 +1708,60 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                         Some(src) => patched_drawing(src, img, &rid),
                         None => new_drawing_xml(img, &rid, ctx.drawing_id),
                     };
-                    write!(out, "<w:r>{rpr}{xml}</w:r>").ok();
+                    write!(out, "{run}{xml}</w:r>").ok();
                 }
                 Inline::Field(f) => {
-                    match &f.form {
-                        Some(form) => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\">{form}</w:fldChar></w:r>").ok(),
-                        None => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok(),
-                    };
-                    let originals = &ctx.doc.preserved.field_instructions;
-                    let (before, after) = match originals.binary_search_by_key(&f.instr.as_ptr(), |(instr, _)| instr.as_ptr()) {
-                        Ok(i) => {
-                            let raw = &originals[i].1;
+                    let sources = &ctx.doc.preserved.field_sources;
+                    let source = sources.binary_search_by_key(&f.instr.as_ptr(), |s| s.instr.as_ptr()).ok().map(|i| &sources[i]);
+                    let separated = source.is_none_or(|s| s.separated) || !f.result.is_empty();
+                    if let Some(head) = source.and_then(|s| s.head.as_deref()) {
+                        out.push_str(head);
+                    } else {
+                        let lock = if source.is_some_and(|s| s.locked) { " w:fldLock=\"1\"" } else { "" };
+                        match &f.form {
+                            Some(form) => write!(out, "{run}<w:fldChar w:fldCharType=\"begin\"{lock}>{form}</w:fldChar></w:r>").ok(),
+                            None => write!(out, "{run}<w:fldChar w:fldCharType=\"begin\"{lock}/></w:r>").ok(),
+                        };
+                        let (before, after) = source.map_or((" ", " "), |s| {
+                            let raw = &*s.written;
                             (&raw[..raw.len() - raw.trim_start().len()], &raw[raw.trim_end().len()..])
+                        });
+                        write!(out, "{run}<w:instrText xml:space=\"preserve\">{before}{}{after}</w:instrText></w:r>", escape(&f.instr)).ok();
+                        if separated {
+                            write!(out, "{run}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
                         }
-                        Err(_) => (" ", " "),
-                    };
-                    write!(out, "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{before}{}{after}</w:instrText></w:r>", escape(&f.instr)).ok();
-                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
-                    write_text_run(&rpr, &f.result, None, out);
-                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
+                    }
+                    if separated {
+                        write_text_run(&run, &f.result, None, out);
+                    }
+                    write!(out, "{run}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
                 Inline::FootnoteRef(id) => {
                     if ctx.in_note {
-                        write!(out, "<w:r>{rpr}<w:footnoteRef/></w:r>").ok();
+                        write!(out, "{run}<w:footnoteRef/></w:r>").ok();
                     } else if let Some(mark) = ctx.doc.footnotes.iter().find(|n| n.id == *id).and_then(|n| n.mark.clone()) {
                         // A custom mark stands in for the number, in the reference's own run.
-                        let mut run = String::new();
-                        write_text_run(&rpr, &mark, None, &mut run);
-                        let reference = format!("<w:r>{rpr}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/>");
-                        if run.is_empty() {
+                        let mut marked = String::new();
+                        write_text_run(&run, &mark, None, &mut marked);
+                        let reference = format!("{run}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/>");
+                        if marked.is_empty() {
                             write!(out, "{reference}</w:r>").ok();
                         } else {
-                            out.push_str(&run.replacen(&format!("<w:r>{rpr}"), &reference, 1));
+                            out.push_str(&marked.replacen(&run, &reference, 1));
                         }
                     } else {
-                        write!(out, "<w:r>{rpr}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
+                        write!(out, "{run}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
                     }
                 }
                 Inline::EndnoteRef(id) => {
                     if ctx.in_note {
-                        write!(out, "<w:r>{rpr}<w:endnoteRef/></w:r>").ok();
+                        write!(out, "{run}<w:endnoteRef/></w:r>").ok();
                     } else {
-                        write!(out, "<w:r>{rpr}<w:endnoteReference w:id=\"{id}\"/></w:r>").ok();
+                        write!(out, "{run}<w:endnoteReference w:id=\"{id}\"/></w:r>").ok();
                     }
                 }
                 Inline::CommentRef(id) => {
-                    write!(out, "<w:r>{rpr}<w:commentReference w:id=\"{id}\"/></w:r>").ok();
+                    write!(out, "{run}<w:commentReference w:id=\"{id}\"/></w:r>").ok();
                 }
                 Inline::Shape(sh) if sh.source_xml.contains(MEDIA_PLACEHOLDER) => {
                     let mut x = sh.source_xml.to_string();
@@ -1692,33 +1772,33 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                         let rid = ctx.media_rid(&name, media_prefix);
                         x.replace_range(i..name_at + end, &rid);
                     }
-                    write!(out, "<w:r>{rpr}{x}</w:r>").ok();
+                    write!(out, "{run}{x}</w:r>").ok();
                 }
                 Inline::Shape(sh) => {
-                    write!(out, "<w:r>{rpr}{}</w:r>", sh.source_xml).ok();
+                    write!(out, "{run}{}</w:r>", sh.source_xml).ok();
                 }
                 Inline::Eq(eq) => {
-                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok();
-                    for (i, run) in eq.code.runs.iter().enumerate() {
+                    write!(out, "{run}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok();
+                    for (i, part) in eq.code.runs.iter().enumerate() {
                         let text = escape(&eq.code.text[eq.code.run_range(i)]);
-                        write!(out, "<w:r>{}<w:instrText xml:space=\"preserve\">{text}</w:instrText></w:r>", rpr_xml(&run.props)).ok();
+                        write!(out, "<w:r>{}<w:instrText xml:space=\"preserve\">{text}</w:instrText></w:r>", rpr_xml(&part.props)).ok();
                     }
-                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
+                    write!(out, "{run}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
                 Inline::Ruby(r) => {
-                    write!(out, "<w:r>{rpr}{}</w:r>", r.source_xml).ok();
+                    write!(out, "{run}{}</w:r>", r.source_xml).ok();
                 }
                 Inline::Opaque(x) => {
                     if x.starts_with("<m:") {
                         close_link(&mut open_link, out);
                         out.push_str(x);
                     } else {
-                        write!(out, "<w:r>{rpr}{x}</w:r>").ok();
+                        write!(out, "{run}{x}</w:r>").ok();
                     }
                 }
             }
         }
-        write_text_run(&rpr, &seg[last..], props.clear, out);
+        write_text_run(&run, &seg[last..], props.clear, out);
     }
     close_rev(&mut open_rev, out);
     close_link(&mut open_link, out);
@@ -3008,8 +3088,8 @@ fn comments_xml(ctx: &mut Ctx, comments: &[Comment]) -> String {
             body.push_str("<w:p></w:p>");
         }
         // The last paragraph carries the id commentsExtended refers to.
-        if let Some(i) = body.rfind("<w:p>") {
-            body.replace_range(i..i + 5, &format!("<w:p w14:paraId=\"{:08X}\" w14:textId=\"77777777\">", comment_para_id(c)));
+        if let Some(i) = body.rfind("<w:p>").max(body.rfind("<w:p ")) {
+            body.insert_str(i + 4, &format!(" w14:paraId=\"{:08X}\" w14:textId=\"77777777\"", comment_para_id(c)));
         }
         out.push_str(&body);
         out.push_str("</w:comment>");
@@ -3294,6 +3374,15 @@ fn same_document_xml(source: &[u8], written: &str) -> bool {
 /// Serializes `doc` as a DOCX package.
 pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     ONE_SIZE.with(|o| o.set(doc.styles.default_chars.cs_size.is_none()));
+    let mut loose = HashSet::new();
+    let notes = doc.footnotes.iter().chain(doc.endnotes.iter()).map(|n| &n.blocks);
+    let stories = std::iter::once(&doc.body).chain(doc.header_footers.iter().map(|h| &h.blocks)).chain(notes).chain(doc.comments.iter().map(|c| &c.blocks));
+    for blocks in stories {
+        let mut open = Vec::new();
+        loose_fields(blocks, &mut open, &mut loose);
+        loose.extend(open);
+    }
+    LOOSE_FIELDS.set(loose);
     let src = Package::from_document(doc);
     let main = src.as_ref().map(|p| p.main.clone()).unwrap_or_else(|| "word/document.xml".into());
     let word_dir = main.rsplit_once('/').map_or("word".to_owned(), |(d, _)| d.to_owned());

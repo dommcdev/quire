@@ -87,18 +87,18 @@ fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
 /// A paragraph's characters on a page, for where Word cuts its text operations.
 struct Chars {
     chars: Vec<char>,
-    /// Where the runs start. What goes on from the page before starts one.
+    /// Where the runs start, in order. What goes on from the page before starts one.
     runs: Vec<usize>,
 }
 
 impl Chars {
     fn new(pp: &ParaPlace) -> Self {
         let sh = &pp.layout.shaped;
-        let at = |byte: usize| sh.text[..byte].chars().count();
+        let (places, chars): (Vec<usize>, Vec<char>) = sh.text.char_indices().unzip();
+        let at = |byte: usize| places.partition_point(|&p| p < byte);
         let changes = sh.clusters.windows(2).filter(|w| w[0].style != w[1].style).map(|w| at(w[1].start as usize));
         let line = |i: u32| at(pp.layout.lines[i as usize].bytes.start as usize);
         let own = sh.runs.iter().map(|&r| at(r as usize));
-        let chars: Vec<char> = sh.text.chars().collect();
         // A tab or an object is a run of its own, and so is what follows it or a line break.
         let signs = chars.iter().enumerate().flat_map(|(i, c)| match c {
             '\t' => i..i + 1,
@@ -107,12 +107,13 @@ impl Chars {
             _ => 0..0,
         });
         let mut runs: Vec<usize> = [0, line(pp.lines.start)].into_iter().chain(changes).chain(own).chain(signs).collect();
+        runs.sort_unstable();
         if pp.layout.geom.legacy && sh.text.len() > 512 {
             for i in pp.lines.start + 1..pp.lines.end {
                 let start = line(i);
-                let run = runs.iter().copied().filter(|&r| r <= start).max().unwrap_or(0);
-                if quire_place::pdf::restarts(run, start) {
-                    runs.push(start);
+                let next = runs.partition_point(|&r| r <= start);
+                if quire_place::pdf::restarts(runs[next - 1], start) {
+                    runs.insert(next, start);
                 }
             }
         }

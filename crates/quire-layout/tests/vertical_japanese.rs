@@ -91,7 +91,7 @@ fn east_asian_letters_stand_upright_in_vertical_text() {
         let mut big = font("Arial");
         big.size = Some(40);
         let mut p = Paragraph::new("漢字Abc", Arc::new(font("Arial")));
-        p.runs.push(Run { end: p.text.len() as u32 + 3, props: Arc::new(big) });
+        p.runs.push(Run::new(p.text.len() as u32 + 3, Arc::new(big)));
         p.text.push_str("Big");
         doc.body = vec![Block::para(p)].into();
         doc

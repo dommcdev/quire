@@ -21,6 +21,11 @@ pub(super) struct Stretch {
 /// Something whose length in Word isn't known.
 struct Unknown;
 
+/// Whether a field's instruction is one of these.
+fn is(instruction: &str, names: &[&str]) -> bool {
+    instruction.split_whitespace().next().is_some_and(|i| names.iter().any(|n| i.eq_ignore_ascii_case(n)))
+}
+
 type Known = Result<(), Unknown>;
 
 fn len(text: &str) -> usize {
@@ -56,9 +61,12 @@ impl Stretch {
         match e.name.as_str() {
             "w:p" => {
                 self.inline(e, rels)?;
-                // (One that goes on is lost in saving, except a table of contents.)
-                if self.fields.iter().any(|(i, _)| !i.trim_start().starts_with("TOC")) {
-                    return Err(Unknown);
+                // (Saving takes links and references that go on apart, and paragraph marks from
+                // instructions.)
+                match self.fields.as_slice() {
+                    [] => {}
+                    [(i, true)] if !is(i, &["HYPERLINK", "REF", "PAGEREF"]) => {}
+                    _ => return Err(Unknown),
                 }
                 self.run(1);
             }
@@ -114,7 +122,7 @@ impl Stretch {
                         self.starts.insert(e as *const El as usize);
                     }
                 }
-                "w:hyperlink" => self.field(hyperlink_len(e, rels)?, e, rels)?,
+                "w:hyperlink" => self.field(hyperlink_len(e, rels), e, rels)?,
                 "w:fldSimple" => self.field(len(e.attr("w:instr").unwrap_or("")), e, rels)?,
                 "w:sdt" => {
                     self.run(1);
@@ -141,13 +149,20 @@ impl Stretch {
         Ok(())
     }
 
-    /// Follows the fields made of runs. One without a separator gets one in saving.
+    /// Follows the fields made of runs. Most of those in another's result lose their marks in saving.
     fn field_marks(&mut self, run: &El) -> Known {
         for c in run.elements() {
             match (c.name.as_str(), c.attr("w:fldCharType")) {
                 ("w:fldChar", Some("begin")) => self.fields.push(Default::default()),
                 ("w:fldChar", Some("separate")) => self.fields.last_mut().into_iter().for_each(|f| f.1 = true),
-                ("w:fldChar", Some("end")) if self.fields.pop().is_some_and(|f| !f.1) => return Err(Unknown),
+                ("w:fldChar", Some("end")) => {
+                    let field = self.fields.pop();
+                    if let (Some((outer, true)), Some((i, _))) = (self.fields.last(), field)
+                        && !(is(outer, &["TOC", "INDEX", "BIBLIOGRAPHY", "HYPERLINK"]) && is(&i, &["REF", "PAGEREF"]))
+                    {
+                        return Err(Unknown);
+                    }
+                }
                 ("w:instrText", _) => self.fields.last_mut().into_iter().for_each(|f| f.0 += &c.text()),
                 _ => {}
             }
@@ -166,25 +181,23 @@ impl Stretch {
     }
 }
 
-/// The length of the field a `w:hyperlink` stands for. Those whose tooltip, frame or missing history
-/// Quire doesn't save count as unknown, so a document looks the same after saving.
-fn hyperlink_len(e: &El, rels: &[Rel]) -> Result<usize, Unknown> {
-    let target = e.attr("r:id").and_then(|id| rels.iter().find(|r| r.id == id && r.ty == REL_HYPERLINK)).map(|r| r.target.as_str());
-    let history = matches!(e.attr("w:history"), Some("1" | "true" | "on"));
-    let anchor = e.attr("w:anchor");
-    if !history || e.attr("w:tooltip").is_some() || e.attr("w:tgtFrame").is_some() || target.is_some_and(|t| t.contains('#')) && anchor.is_some() || target.is_some_and(|t| t.starts_with('#')) {
-        return Err(Unknown);
-    }
+/// The length of the field a `w:hyperlink` stands for.
+fn hyperlink_len(e: &El, rels: &[Rel]) -> usize {
+    let target = e.attr("r:id").and_then(|id| rels.iter().find(|r| r.id == id && r.ty == REL_HYPERLINK));
     let quoted = |switch: &str, s: Option<&str>| s.map_or(0, |s| switch.len() + 2 + len(s));
-    Ok(len(" HYPERLINK") + quoted(" ", target) + quoted(r" \l ", anchor))
+    let history = matches!(e.attr("w:history"), Some("1" | "true" | "on"));
+    len(" HYPERLINK")
+        + quoted(" ", target.map(|r| r.target.as_str()))
+        + quoted(r" \l ", e.attr("w:anchor"))
+        + quoted(r" \o ", e.attr("w:tooltip"))
+        + quoted(r" \t ", e.attr("w:tgtFrame"))
+        + if history { 0 } else { len(r" \h") }
 }
 
 fn run_len(run: &El) -> Result<usize, Unknown> {
     let mut n = 0;
     for c in run.elements() {
         n += match c.name.as_str() {
-            // (Saved as a `w:hyperlink`.)
-            "w:instrText" if c.text().contains("HYPERLINK") => return Err(Unknown),
             "w:t" | "w:delText" | "w:instrText" | "w:delInstrText" => {
                 let text = c.text();
                 len(if c.attr("xml:space") == Some("preserve") { &text } else { text.trim_matches([' ', '\t', '\r', '\n']) })

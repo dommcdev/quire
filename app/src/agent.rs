@@ -345,7 +345,7 @@ fn para_json(doc: &Document, story: Story, path: &[u32], p: &Paragraph, formatti
         }
         let mut start = 0usize;
         let runs: Vec<Value> = p
-            .runs
+            .looks()
             .iter()
             .map(|r| {
                 let end = r.end as usize;

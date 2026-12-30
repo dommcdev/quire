@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::sync::Arc;
 
 use quire_model::numbering::*;
@@ -33,7 +34,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, stretch: Stretch::new(), stretch_starts: Vec::new(), rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_instructions: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
+    let mut r = Reader { pkg: &pkg, stretch: Stretch::new(), seams: Seams::default(), rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_sources: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -398,8 +399,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         preserved.latent_styles = Some(ls.to_xml().into());
     }
-    preserved.field_instructions = std::mem::take(&mut r.field_instructions);
-    preserved.field_instructions.sort_unstable_by_key(|(instr, _)| instr.as_ptr());
+    preserved.field_sources = std::mem::take(&mut r.field_sources);
+    preserved.field_sources.sort_unstable_by_key(|f| f.instr.as_ptr());
     drop(r);
     preserved.parts = pkg.into_preserved();
     doc.preserved = Arc::new(preserved);
@@ -611,6 +612,14 @@ fn read_theme(x: &El, cs_lang: Option<&str>, ea_lang: Option<&str>) -> Theme {
 struct FieldState {
     /// A legacy form field's `w:ffData`, from its `begin` character.
     form: Option<Arc<str>>,
+    /// The runs of the instruction as written, unless something else is in the first, or a part is
+    /// that names others.
+    source: Option<String>,
+    /// Its instruction has fields inside.
+    composed: bool,
+    /// Its start and end are markers in the text, where it began and which marker of its paragraph it is.
+    marked: bool,
+    start: (u32, usize, usize),
     /// Inside a complex field: collecting instruction text.
     in_instr: bool,
     instr: String,
@@ -633,7 +642,7 @@ struct FieldState {
     spans_paragraphs: bool,
     /// A `REF` or `PAGEREF` whose result runs over paragraphs: its number in [`SPLIT_REF`] markers.
     split_ref: Option<u32>,
-    link: Option<Arc<str>>,
+    link: Option<Link>,
     /// The top-level block the paragraph being read will occupy.
     block: Option<usize>,
     /// Where the open field began: top-level block, offset in its paragraph, run props.
@@ -646,7 +655,70 @@ struct FieldState {
     nested: Vec<NestedField>,
 }
 
+#[derive(Clone)]
+struct Link {
+    target: Arc<str>,
+    source: Option<Arc<LinkSource>>,
+}
+
+impl Link {
+    fn written(target: Arc<str>, form: Option<LinkForm>) -> Self {
+        Link { source: form.map(|form| Arc::new(LinkSource { target: target.clone(), form })), target }
+    }
+}
+
+/// How a `w:hyperlink` is written, unless that's the usual way. `target` is its relationship's.
+fn link_form(e: &El, target: Option<&str>) -> Option<LinkForm> {
+    let mut out = String::new();
+    for (name, v) in &e.attrs {
+        if name.starts_with("w:") && (target.is_some() || name != "w:anchor") {
+            write!(out, " {name}=\"{}\"", xml::escape(v)).ok();
+        }
+    }
+    let usual = out == r#" w:history="1""# && target.is_none_or(|t| !t.starts_with('#'));
+    (!usual).then(|| LinkForm::Element(target.map(Into::into), out.into()))
+}
+
+/// The runs that start a field, up to its result.
+fn field_head(instr: &str, locked: bool) -> String {
+    let lock = if locked { r#" w:fldLock="1""# } else { "" };
+    format!(r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#)
+}
+
+const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+
 impl FieldState {
+    /// The runs from the field's start to the one that ends its instruction, as they were if nothing
+    /// else is in them.
+    fn head(&self, last: &El) -> String {
+        match &self.source {
+            Some(s) if last.elements().last().is_some_and(|c| c.attr("w:fldCharType") == Some("separate")) && !s.contains(" r:") => s.clone() + &last.to_xml(),
+            _ => field_head(&xml::escape(&self.instr), self.locked),
+        }
+    }
+
+    /// Marks the start of a field that goes on past `previous`, where its result stays as text.
+    /// (Links and references have ways of their own.)
+    fn mark(&mut self, previous: &mut Paragraph) {
+        let (para, at, marker) = self.start;
+        if para == self.para
+            && !self.marked
+            && self.link.is_none()
+            && !is_reference(&self.instr)
+            && let Some(head) = self.source.take()
+        {
+            self.marked = true;
+            previous.markers.insert(marker, Marker { at: at as u32, kind: MarkerKind::Raw(head.into()) });
+        }
+    }
+
+    /// Takes in a run read with the field's instruction open.
+    fn keep_source(&mut self, r: &El) {
+        if let Some(s) = &mut self.source {
+            r.write_to(s);
+        }
+    }
+
     /// Whether what's read next is part of a field's instruction (its own or a nested one's).
     fn in_instruction(&self) -> bool {
         self.in_instr || self.nested.iter().any(|n| n.in_instr)
@@ -779,6 +851,60 @@ fn is_split_ref(m: &Marker) -> bool {
     matches!(&m.kind, MarkerKind::Raw(x) if x.starts_with(SPLIT_REF))
 }
 
+/// Where runs of the paragraph being read start that may look like the one before.
+#[derive(Default)]
+struct Seams {
+    /// The paragraph's own.
+    paragraph: Sessions,
+    /// Where text of other sessions starts.
+    sessions: Vec<(usize, Sessions)>,
+    /// Where one of Word's stretches does.
+    stretches: Vec<usize>,
+}
+
+impl Seams {
+    fn run(&mut self, r: &El, at: usize) {
+        let [added, formatted, deleted, ..] = sessions(r, "");
+        let new = Sessions::of_run([added, formatted, deleted], self.paragraph);
+        match self.sessions.last_mut() {
+            Some(l) if l.0 == at => l.1 = new,
+            l => {
+                if l.map_or(Sessions::default(), |l| l.1) != new {
+                    self.sessions.push((at, new));
+                }
+            }
+        }
+    }
+
+    fn cut(self, p: &mut Paragraph) {
+        p.set_sessions(&self.sessions);
+        for at in self.stretches {
+            if p.text.is_char_boundary(at) {
+                p.split_run_at(at);
+            }
+        }
+    }
+}
+
+/// The editing sessions of a run, paragraph or row, whose own attribute is `w:rsid…`. (Word takes a
+/// malformed one as none.)
+fn sessions(e: &El, own: &str) -> [u32; 5] {
+    let mut ids = [0; 5];
+    for (name, v) in &e.attrs {
+        let Some(which) = name.strip_prefix("w:rsid") else { continue };
+        let at = match which {
+            "R" => 0,
+            "RPr" => 1,
+            "Del" => 2,
+            _ if which == own => 3,
+            "P" => 4,
+            _ => continue,
+        };
+        ids[at] = u32::from_str_radix(v, 16).unwrap_or(0);
+    }
+    ids
+}
+
 struct Reader<'a> {
     pkg: &'a Package,
     rels: Vec<Rel>,
@@ -816,7 +942,7 @@ struct Reader<'a> {
     pending_markers: Vec<MarkerKind>,
     /// The instructions of the `REF`s whose results run over paragraphs.
     split_refs: Vec<SplitRef>,
-    field_instructions: Vec<(Arc<str>, Arc<str>)>,
+    field_sources: Vec<FieldSource>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -831,8 +957,7 @@ struct Reader<'a> {
     /// The names and ids of the document's styles, in lower case.
     style_names: std::collections::HashSet<String>,
     stretch: Stretch,
-    /// Where the paragraph's runs that start a stretch do.
-    stretch_starts: Vec<usize>,
+    seams: Seams,
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
@@ -1915,6 +2040,7 @@ impl Reader<'_> {
                     && let Some(Block::Para(previous)) = out.last_mut()
                 {
                     self.split_reference(Arc::make_mut(previous), fields);
+                    fields.mark(Arc::make_mut(previous));
                 }
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
@@ -1930,12 +2056,19 @@ impl Reader<'_> {
                     p.insert_str(0, &ch.to_string(), &props);
                 }
                 if !self.pending_markers.is_empty() {
+                    if fields.start.0 == fields.para {
+                        fields.start.2 += self.pending_markers.len();
+                    }
                     let mut markers: Vec<Marker> = self.pending_markers.drain(..).map(|kind| Marker { at: 0, kind }).collect();
                     markers.append(&mut p.markers);
                     p.markers = markers;
                 }
                 if joins && let Some(Block::Para(previous)) = out.last_mut() {
                     let base = previous.len();
+                    if fields.start.0 == fields.para {
+                        fields.start.1 += base;
+                        fields.start.2 += previous.markers.len();
+                    }
                     Arc::make_mut(previous).append(&p);
                     if let Some((block, at, _)) = &mut fields.begin
                         && *block == out.len()
@@ -1957,6 +2090,13 @@ impl Reader<'_> {
                 }
             }
             "w:tbl" => {
+                if fields.depth > 0
+                    && !fields.in_instruction()
+                    && fields.result.is_empty()
+                    && let Some(Block::Para(previous)) = out.last_mut()
+                {
+                    fields.mark(Arc::make_mut(previous));
+                }
                 let brk = self.pending_break.take();
                 if let Some(mut t) = self.read_table(e, fields) {
                     // A page break before a table starts the table on a new page.
@@ -2050,7 +2190,7 @@ impl Reader<'_> {
         let mut row_els = Vec::new();
         collect_wrapped(self.pkg, e, "w:tr", &mut row_els);
         for (tr, row_sdt) in row_els {
-            let mut rp = RowProps { sdt: row_sdt, ..Default::default() };
+            let mut rp = RowProps { sdt: row_sdt, sessions: Sessions::new(sessions(&tr, "Tr")), ..Default::default() };
             rp.align = tr.child("w:tblPrEx").and_then(|x| x.child("w:jc")).and_then(El::val).map(Align::parse_ooxml);
             rp.borders = tr.child("w:tblPrEx").and_then(|x| x.child("w:tblBorders")).map(|b| self.borders(b));
             if let Some(trpr) = tr.child("w:trPr") {
@@ -2231,7 +2371,8 @@ impl Reader<'_> {
     fn read_para(&mut self, e: &El, fields: &mut FieldState, top: bool) -> Paragraph {
         let mut p = Paragraph::default();
         let enclosing = self.enclosing.take();
-        let around = std::mem::take(&mut self.stretch_starts);
+        p.sessions = Sessions::new(sessions(e, "RDefault"));
+        let around = std::mem::replace(&mut self.seams, Seams { paragraph: p.sessions, ..Default::default() });
         if let Some(ppr) = e.child("w:pPr") {
             let (props, mark, _) = self.read_ppr(ppr);
             p.props = props;
@@ -2256,22 +2397,18 @@ impl Reader<'_> {
         self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
         // Flush a field still open at the paragraph end: its result so far stays as text.
         p.normalize_runs();
-        for at in std::mem::replace(&mut self.stretch_starts, around) {
-            if p.text.is_char_boundary(at) {
-                p.split_run_at(at);
-            }
-        }
+        std::mem::replace(&mut self.seams, around).cut(&mut p);
         p.check();
         p
     }
 
     /// Reads paragraph content (runs, hyperlinks, fields, markers) into `p`.
-    fn read_inline(&mut self, parent: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>, _base: &Arc<CharProps>) {
+    fn read_inline(&mut self, parent: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Link>, _base: &Arc<CharProps>) {
         for e in parent.elements() {
             match e.name.as_str() {
                 "w:r" => {
                     if self.stretch.starts_at(e) {
-                        self.stretch_starts.push(p.len());
+                        self.seams.stretches.push(p.len());
                     }
                     self.read_run(e, p, fields, link)
                 }
@@ -2283,8 +2420,10 @@ impl Reader<'_> {
                     self.read_run(&r, p, fields, link);
                 }
                 "w:hyperlink" => {
-                    let target: Option<Arc<str>> = match e.attr("r:id").and_then(|id| self.rel(id)) {
-                        Some(r) if r.ty == REL_HYPERLINK => {
+                    let rel = e.attr("r:id").and_then(|id| self.rel(id)).filter(|r| r.ty == REL_HYPERLINK);
+                    let form = link_form(e, rel.map(|r| &*r.target));
+                    let target: Option<Arc<str>> = match rel {
+                        Some(r) => {
                             let mut t = r.target.clone();
                             if let Some(a) = e.attr("w:anchor") {
                                 t.push('#');
@@ -2294,13 +2433,15 @@ impl Reader<'_> {
                         }
                         _ => e.attr("w:anchor").map(|a| format!("#{a}").into()),
                     };
+                    let target = target.map(|t| Link::written(t, form));
                     self.read_inline(e, p, fields, target.as_ref().or(link), _base);
                 }
                 "w:fldSimple" => {
                     let instr = e.attr("w:instr").unwrap_or("").trim().to_owned();
                     if let Some(url) = hyperlink_instr(&instr) {
-                        let url: Arc<str> = url.into();
-                        self.read_inline(e, p, fields, Some(&url), _base);
+                        let instr = xml::escape(e.attr("w:instr").unwrap_or(""));
+                        let form = LinkForm::Field(field_head(&instr, false).into());
+                        self.read_inline(e, p, fields, Some(&Link::written(url.into(), Some(form))), _base);
                     } else if !instr.is_empty() {
                         // Its result is runs like any field's, so it's read as the characters it
                         // stands for.
@@ -2415,7 +2556,9 @@ impl Reader<'_> {
         let mut read = |name: &str| {
             let mut p = Paragraph::default();
             if let Some(c) = e.child(name) {
+                let around = std::mem::take(&mut self.seams);
                 self.read_inline(c, &mut p, &mut FieldState::default(), None, &Arc::default());
+                std::mem::replace(&mut self.seams, around).cut(&mut p);
             }
             p
         };
@@ -2455,13 +2598,22 @@ impl Reader<'_> {
         cmd.eq_ignore_ascii_case("STYLEREF") && name.is_some_and(|n| n.trim().parse::<u32>().is_err() && !self.style_names.contains(&n.trim().to_lowercase()))
     }
 
-    fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>) {
+    fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Link>) {
+        self.seams.run(r, p.len());
+        self.read_run_content(r, p, fields, link);
+        if fields.depth > 0 && fields.in_instr {
+            fields.keep_source(r);
+        }
+    }
+
+    fn read_run_content(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Link>) {
         let mut props = r.child("w:rPr").map(|rp| self.read_rpr(rp)).unwrap_or_default();
         if self.cur_rev.is_some() {
             props.rev = self.cur_rev.clone();
         }
         if let Some(l) = link.or(fields.link.as_ref()) {
-            props.link = Some(l.clone());
+            props.link = Some(l.target.clone());
+            props.link_source = l.source.clone();
             props.toc_link = fields.toc_result;
         }
         let props = Arc::new(props);
@@ -2477,12 +2629,15 @@ impl Reader<'_> {
                             if fields.depth == 1 {
                                 let para = fields.para;
                                 let block = fields.block;
-                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
+                                let first = r.elements().find(|c| c.name != "w:rPr").is_some_and(|f| std::ptr::eq(f, c));
+                                let source = (first && self.cur_rev.is_none()).then(String::new);
+                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), source, start: (para, p.len(), p.markers.len()), ..Default::default() };
                                 fields.begin = block.map(|b| (b, p.len(), props.clone()));
                                 fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
                                 let para = fields.para;
                                 let locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
+                                fields.composed |= fields.in_instr;
                                 fields.nested.push(NestedField { in_instr: true, para, locked, ..Default::default() });
                             }
                         }
@@ -2490,17 +2645,18 @@ impl Reader<'_> {
                             fields.in_instr = false;
                             fields.in_result = true;
                             fields.separate_props = Some(props.clone());
-                            // Keep the TOC around its editable result: flattening it on save
-                            // would turn its links into ordinary styled hyperlinks on reopen.
-                            if fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC")) {
-                                fields.toc_result = true;
-                                let lock = if fields.locked { r#" w:fldLock="1""# } else { "" };
-                                let instr = xml::escape(&fields.instr);
-                                let xml = format!(r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#);
-                                p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
-                            }
+                            let head = fields.head(r);
                             if let Some(url) = hyperlink_instr(&fields.instr) {
-                                fields.link = Some(url.into());
+                                let form = self.cur_rev.is_none().then(|| LinkForm::Field(head.into()));
+                                fields.link = Some(Link::written(url.into(), form));
+                            } else if is_container_field(&fields.instr) {
+                                // Keep it around its editable result: flattening a TOC on save
+                                // would turn its links into ordinary styled hyperlinks on reopen.
+                                fields.toc_result = fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC"));
+                                fields.marked = true;
+                                p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(head.into()) });
+                            } else {
+                                fields.source = Some(head);
                             }
                         }
                         Some("separate") => {
@@ -2515,9 +2671,10 @@ impl Reader<'_> {
                         }
                         Some("end") => {
                             if fields.depth == 1 {
-                                if fields.toc_result {
-                                    let xml = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
-                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
+                                if fields.marked {
+                                    let alone = r.elements().filter(|c| c.name != "w:rPr").count() == 1;
+                                    let xml = if alone { r.to_xml().into() } else { FIELD_END.into() };
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml) });
                                 }
                                 if let Some(n) = fields.split_ref {
                                     p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
@@ -2539,8 +2696,16 @@ impl Reader<'_> {
                                     let props = new.or(fields.result_props.take()).unwrap_or_else(|| props.clone());
                                     let at = p.len();
                                     let instr: Arc<str> = fields.instr.trim().into();
-                                    if fields.body && fields.instr.strip_prefix(' ').and_then(|s| s.strip_suffix(' ')) != Some(&*instr) {
-                                        self.field_instructions.push((instr.clone(), std::mem::take(&mut fields.instr).into()));
+                                    let usual = fields.instr.strip_prefix(' ').and_then(|s| s.strip_suffix(' ')) == Some(&*instr);
+                                    let head = fields.source.take().filter(|_| fields.composed && fields.in_result && fields.form.is_none());
+                                    if fields.body && !(usual && fields.in_result && !fields.locked && head.is_none()) {
+                                        self.field_sources.push(FieldSource {
+                                            instr: instr.clone(),
+                                            written: std::mem::take(&mut fields.instr).into(),
+                                            separated: fields.in_result,
+                                            locked: fields.locked,
+                                            head: head.map(Into::into),
+                                        });
                                     }
                                     p.insert_object(
                                         at,

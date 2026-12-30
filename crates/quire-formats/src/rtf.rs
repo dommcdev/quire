@@ -618,8 +618,10 @@ pub fn write(doc: &Document) -> Vec<u8> {
         }
         out.push(' ');
         let pstyle = doc.styles.para_style_id(&p.props);
-        for (ri, run) in p.runs.iter().enumerate() {
-            let txt = &p.text[p.run_range(ri)];
+        let mut start = 0;
+        for run in p.looks().iter() {
+            let txt = &p.text[start..run.end as usize];
+            start = run.end as usize;
             let rc = doc.styles.resolve_char(pstyle, &run.props);
             let font_name = rc
                 .fonts

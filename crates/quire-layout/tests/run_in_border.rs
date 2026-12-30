@@ -10,7 +10,7 @@ fn lines(first: &str, hidden: &str, bordered: bool, mode: u16) -> (Vec<f32>, f32
     let mut a = Paragraph::new(first, Arc::default());
     let style = CharProps { hidden: Some(true), ..Default::default() };
     a.text.push_str(hidden);
-    a.runs.push(Run { end: a.text.len() as u32, props: Arc::new(style.clone()) });
+    a.runs.push(Run::new(a.text.len() as u32, Arc::new(style.clone())));
     a.mark = Arc::new(style);
     let mut b = Paragraph::default();
     if bordered {

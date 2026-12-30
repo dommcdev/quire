@@ -10,7 +10,7 @@ fn height(font: &str, half_points: u16, fixed: &str, text: &str) -> f32 {
     let mut p = Paragraph::new("\u{FFFC}", run(half_points));
     p.text.push_str(text);
     if !text.is_empty() {
-        p.runs.push(Run { end: p.text.len() as _, props: run(22) });
+        p.runs.push(Run::new(p.text.len() as _, run(22)));
     }
     p.mark = run(if fixed.is_empty() { 10 } else { half_points });
     let form = (!fixed.is_empty()).then(|| format!(r#"<w:ffData><w:checkBox>{fixed}<w:default w:val="0"/></w:checkBox></w:ffData>"#));
