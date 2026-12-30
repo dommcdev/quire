@@ -29,7 +29,7 @@ fn second_fonts_only_change_the_slots_they_name() {
     ] {
         let c = props("", &format!("{courier}{second}")).1;
         assert_eq!((c.fonts.ascii, c.fonts.h_ansi, c.fonts.cs), (ascii, h_ansi, cs), "{second}");
-        assert_eq!(c.east_asian_hint, Some(true), "{second}");
+        assert_eq!(c.font_hint, Some(quire_model::FontHint::EastAsia), "{second}");
     }
 }
 

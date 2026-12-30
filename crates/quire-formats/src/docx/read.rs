@@ -171,6 +171,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(hex_or_name) {
                 settings.background = Some(c);
+                let theme: String = bg.attrs.iter().filter(|(k, _)| k.starts_with("w:theme")).map(|(k, v)| format!(" {k}=\"{}\"", xml::escape(v))).collect();
+                settings.background_theme = (!theme.is_empty()).then(|| theme.into());
                 settings.hide_background = !display_background;
                 if let Some(vml) = bg.child("v:background") {
                     settings.background_vml = Some(vml.to_xml().into());
@@ -679,11 +681,16 @@ fn is_refreshed(instr: &str) -> bool {
 /// they're only its result.
 fn is_rich<'a>(nodes: impl Iterator<Item = &'a El>, mut in_result: bool) -> bool {
     let (mut runs, mut begun) = (0, in_result);
+    let mut look = None;
     for e in nodes {
         if e.name == "w:proofErr" {
             continue;
         }
         if e.name != "w:r" {
+            return true;
+        }
+        // (An object has one look, its result's or its instruction's.)
+        if *look.get_or_insert_with(|| e.child("w:rPr")) != e.child("w:rPr") {
             return true;
         }
         let mut has_text = false;
@@ -915,6 +922,9 @@ impl Extents {
 fn begins_field(r: &El) -> bool {
     r.elements().find(|c| c.name != "w:rPr").is_some_and(|c| c.attr("w:fldCharType") == Some("begin"))
 }
+
+/// Where a `w:shd` in [`Extra`] has its file's own colours, when the theme's take their place.
+pub(super) const FILE_COLORS: [(&str, &str); 2] = [("w:color", "fileColor"), ("w:fill", "fileFill")];
 
 /// Whether run `r` ends with the end of a field.
 fn ends_field(r: &El) -> bool {
@@ -1562,7 +1572,13 @@ impl Reader<'_> {
         };
         let themed = e.attr(theme).and_then(|name| match name {
             "none" => Some(Color::Auto),
-            _ => self.theme_color(name, e.attr(tint), e.attr(shade)).map(Color::Rgb),
+            _ => self.theme_color(name, e.attr(tint), e.attr(shade)).map(|rgb| match THEME_COLORS.iter().position(|n| *n == name) {
+                Some(slot) => {
+                    let part = |k| u8::from_str_radix(e.attr(k)?, 16).ok();
+                    Color::Theme(rgb, ThemeColor { slot: slot as u8, tint: part(tint), shade: part(shade), written: e.attr(key).and_then(hex_or_name) })
+                }
+                None => Color::Rgb(rgb),
+            }),
         });
         themed.or_else(|| match e.attr(key)? {
             "auto" => Some(Color::Auto),
@@ -1594,15 +1610,17 @@ impl Reader<'_> {
         Some(Rgb(r << 16 | g << 8 | b))
     }
 
-    /// A `w:shd` with the theme's colours filled in.
+    /// A `w:shd` with the theme's colours filled in, and those it gave in [`FILE_COLORS`].
     fn themed(&self, shd: &El) -> El {
         let mut e = shd.clone();
-        for key in ["w:color", "w:fill"] {
-            let value = match self.color(shd, key) {
-                Some(Color::Rgb(c)) => c.hex(),
-                Some(Color::Auto) => "auto".into(),
-                None => continue,
-            };
+        for (key, kept) in FILE_COLORS {
+            let Some(color) = self.color(shd, key) else { continue };
+            let value = color.rgb().map_or("auto".into(), |c| c.hex());
+            if let (Color::Theme(..), Some(own)) = (color, shd.attr(key))
+                && own != value
+            {
+                e.attrs.push((kept.into(), own.into()));
+            }
             match e.attrs.iter_mut().find(|(k, _)| k == key) {
                 Some(a) => a.1 = value,
                 None => e.attrs.push((key.into(), value)),
@@ -1658,7 +1676,12 @@ impl Reader<'_> {
                         east_asia: f("w:eastAsia", "w:eastAsiaTheme").or(before.east_asia),
                         cs: f("w:cs", "w:cstheme").or(before.cs),
                     };
-                    c.east_asian_hint = e.attr("w:hint").map(|h| h == "eastAsia").or(c.east_asian_hint);
+                    let hint = e.attr("w:hint").map(|h| match h {
+                        "eastAsia" => FontHint::EastAsia,
+                        "cs" => FontHint::Complex,
+                        _ => FontHint::Default,
+                    });
+                    c.font_hint = hint.or(c.font_hint);
                 }
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
@@ -2199,7 +2222,7 @@ impl Reader<'_> {
         }
         t.no_overlap = e.child("w:tblOverlap").is_some_and(|o| o.attr("w:val") == Some("never"));
         // tblpPr stays in extra too, so it's written back as it was.
-        t.extra = e.extra_children(KNOWN);
+        t.extra = self.with_shading(e.extra_children(KNOWN), e);
         t
     }
 
@@ -2374,6 +2397,7 @@ impl Reader<'_> {
             self.pending_markers.extend(row_marks.extract_if(.., |m| m.0 <= i).map(|m| m.1));
             let mut rp = RowProps { sdt: row_sdt, sessions: Sessions::new(sessions(&tr, "Tr")), ..Default::default() };
             rp.align = tr.child("w:tblPrEx").and_then(|x| x.child("w:jc")).and_then(El::val).map(Align::parse_ooxml);
+            rp.exceptions = tr.child("w:tblPrEx").filter(|x| x.elements().next().is_some()).map(|x| x.to_xml().into());
             rp.borders = tr.child("w:tblPrEx").and_then(|x| x.child("w:tblBorders")).map(|b| self.borders(b));
             if let Some(trpr) = tr.child("w:trPr") {
                 for c in trpr.elements() {
@@ -2397,7 +2421,6 @@ impl Reader<'_> {
                         "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:jc" => rp.align = c.val().map(Align::parse_ooxml),
                         "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
-            rp.exceptions = tr.child("w:tblPrEx").filter(|x| x.elements().next().is_some()).map(|x| x.to_xml().into());
                             rp.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
                         }
                         _ => {}
@@ -2758,7 +2781,7 @@ impl Reader<'_> {
         let nodes = &nodes[done.began.1..];
         let elements = || nodes.iter().filter_map(|n| if let Node::El(e) = n { Some(e) } else { None });
         let rich = match elements().next() {
-            Some(e) if e.name == "w:fldSimple" => is_rich(e.elements(), true),
+            Some(e) if e.name == "w:fldSimple" => true,
             _ if !elements().last().is_some_and(ends_field) => return,
             _ => is_rich(elements(), false),
         };

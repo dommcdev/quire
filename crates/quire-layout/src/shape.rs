@@ -374,7 +374,8 @@ impl DrawStyle {
 
     /// Whether `other`'s text next to this one shares its character border's box.
     pub(crate) fn same_box(&self, other: &DrawStyle) -> bool {
-        self.border == other.border && self.border_shadow == other.border_shadow
+        let plain = |b: Option<Border>| b.map(|b| Border { color: b.color.plain(), ..b });
+        plain(self.border) == plain(other.border) && self.border_shadow == other.border_shadow
     }
 }
 
@@ -736,8 +737,8 @@ impl Shaper {
         let (size, shift) = script_metrics(&name, full, vert, c.bold.unwrap_or(false), c.italic.unwrap_or(false));
         let raise = c.position.map_or(0.0, |p| p as f32 / 2.0);
         let shift = shift + raise;
-        let color = match c.color {
-            Some(Color::Rgb(rgb)) => rgb,
+        let color = match c.color.and_then(Color::rgb) {
+            Some(rgb) => rgb,
             // On its own shading, else its paragraph's, else what's behind that; highlights don't
             // count (measured in Word).
             _ => c.shading.map_or(self.ink, ink_on),
@@ -747,10 +748,7 @@ impl Shaper {
             _ => c.shading,
         };
         // Suggestions: the author's colour, insertions underlined, deletions struck through.
-        let underline_color = match c.underline_color {
-            Some(Color::Rgb(rgb)) => Some(rgb),
-            _ => None,
-        };
+        let underline_color = c.underline_color.and_then(Color::rgb);
         let (color, underline, underline_color, strike) = match &c.rev {
             Some(r) => (
                 author_color(&r.author),
@@ -933,7 +931,7 @@ impl Shaper {
                 };
                 let size = if rtl { st.size } else { size };
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
-                let hint = c.east_asian_hint == Some(true);
+                let hint = c.font_hint == Some(FontHint::EastAsia);
                 let east_asian = |ch| is_east_asian(ch) || hint && is_shared_sign(ch);
                 let ea_st = para.text[r.clone()].chars().any(east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
                 let ea_st = if doc.settings.balance_double_byte && st.letter_spacing != 0.0 {

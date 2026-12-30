@@ -50,10 +50,7 @@ fn border(b: &Option<Border>) -> Option<String> {
         BorderStyle::Dashed => "dashed",
         _ => "solid",
     };
-    let c = match b.color {
-        Color::Rgb(r) => r,
-        Color::Auto => Rgb::BLACK,
-    };
+    let c = b.color.rgb().unwrap_or(Rgb::BLACK);
     Some(format!("{}pt {style} {}", b.size as f32 / 8.0, color(c)))
 }
 
@@ -215,8 +212,8 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
             if u != Underline::Thick {
                 s.push_str(" style:text-underline-width=\"auto\"");
             }
-            match c.underline_color {
-                Some(Color::Rgb(rgb)) => {
+            match c.underline_color.and_then(Color::rgb) {
+                Some(rgb) => {
                     write!(s, " style:text-underline-color=\"#{}\"", rgb.hex()).ok();
                 }
                 _ => s.push_str(" style:text-underline-color=\"font-color\""),
@@ -237,7 +234,7 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
         );
     }
     match c.color {
-        Some(Color::Rgb(r)) => {
+        Some(Color::Rgb(r) | Color::Theme(r, _)) => {
             write!(s, " fo:color=\"{}\"", color(r)).ok();
         }
         Some(Color::Auto) => s.push_str(" style:use-window-font-color=\"true\""),

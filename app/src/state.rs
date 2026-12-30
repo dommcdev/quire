@@ -161,7 +161,7 @@ pub struct PrintDialog {
 pub struct TableDialog {
     pub fields: [TextEdit; 4],
     pub initial: [String; 4],
-    pub border: Option<(u16, Rgb)>,
+    pub border: Option<(u16, Color)>,
     pub border_set: bool,
     pub v_align: Option<VAlign>,
     pub align: Option<Align>,
@@ -174,7 +174,7 @@ pub struct BorderDialog {
     pub sides: [bool; 5],
     pub width: u16,
     pub style: BorderStyle,
-    pub color: Option<Rgb>,
+    pub color: Option<Color>,
     pub shading: Option<Rgb>,
     pub shading_changed: bool,
     pub padding: TextEdit,
@@ -191,6 +191,7 @@ impl BorderDialog {
         if self.shading_changed {
             p.shading = Some(self.shading);
             p.shade_pattern = None;
+            quire_model::without_shading(&mut p.extra);
         }
     }
 }
@@ -388,7 +389,7 @@ pub struct App {
     pub ruler_drag: Option<(crate::chrome::RulerMark, f32)>,
     pub quit_after_save: bool,
     /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
-    pub clip: Option<(String, Vec<Block>)>,
+    pub clip: Option<(String, Vec<Block>, Theme)>,
     pub paste_plain_next: bool,
     /// Where the right-click menu opened.
     pub ctx_menu: Option<rune::PointerPress>,

@@ -54,7 +54,7 @@ impl ParaBox {
         let sides = if g.bidi { [g.left, g.right + hang] } else { [g.left + hang, g.right] };
         // A side that isn't given is the same as one of `none` with no size, space or colour (measured in Word).
         let b = g.borders;
-        let given = |b: Option<Border>| b.or(Some(Border::NONE));
+        let given = |b: Option<Border>| Some(b.map_or(Border::NONE, |b| Border { color: b.color.plain(), ..b }));
         let borders = Borders { top: given(b.top), left: given(b.left), bottom: given(b.bottom), right: given(b.right), between: given(b.between), ..b };
         ParaBox { borders, sides, shaded: g.shading.is_some(), div: g.div }
     }
@@ -576,8 +576,7 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
     let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, stroke: usize, corners: (f32, f32)| {
         let color = match (relief(b), b.color) {
             (Some(c), _) => c[stroke],
-            (_, Color::Rgb(c)) => c,
-            (_, Color::Auto) => Rgb::BLACK,
+            (_, c) => c.rgb().unwrap_or(Rgb::BLACK),
         };
         let mut line = |from: f32, to: f32, style: BorderStyle| {
             if to > from {

@@ -53,10 +53,7 @@ fn tile(border: Border, size: f32) -> Arc<Drawing> {
     let parts = if border.style == BorderStyle::CrossStitch {
         // Four diagonals join the thirds of the square. Word keeps the same
         // 0.14 pt stroke at 5, 12 and 20 pt, using the page border colour.
-        let ink = match border.color {
-            Color::Auto => 0x000000FF,
-            Color::Rgb(rgb) => rgb.0 << 8 | 0xFF,
-        };
+        let ink = border.color.rgb().unwrap_or(Rgb::BLACK).0 << 8 | 0xFF;
         let d = "M 1 0 L 3 2 M 0 1 L 2 3 M 0 2 L 2 0 M 1 3 L 3 1";
         vec![
             part(

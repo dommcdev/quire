@@ -295,7 +295,7 @@ fn char_json(doc: &Document, para_style: Option<&str>, c: &CharProps) -> Map<Str
         }
         _ => {}
     }
-    if let Some(Color::Rgb(c)) = r.color {
+    if let Some(c) = r.color.and_then(Color::rgb) {
         m.insert("color".into(), json!(rgb_hex(c)));
     }
     if let Some(Highlight::Rgb(c)) = r.highlight {

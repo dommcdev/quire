@@ -361,10 +361,7 @@ pub struct TableOut {
 }
 
 fn rgb(c: Color) -> Rgb {
-    match c {
-        Color::Rgb(r) => r,
-        Color::Auto => Rgb::BLACK,
-    }
+    c.rgb().unwrap_or(Rgb::BLACK)
 }
 
 /// Which conditional formats of its style a table uses (`w:tblLook`).
@@ -1498,10 +1495,7 @@ fn layout_table_inner(
                         let cw = (x1 - x0).max(1.0);
                         let ch = span_h.max(1.0);
                         let sw = (b.size as f32 / 8.0).max(0.5);
-                        let rgb = match b.color {
-                            Color::Rgb(c) => c,
-                            Color::Auto => Rgb::BLACK,
-                        };
+                        let rgb = rgb(b.color);
                         let dash = match b.style {
                             BorderStyle::Dotted => LineDash::SysDot,
                             BorderStyle::Dashed => LineDash::Dash,
@@ -1785,10 +1779,10 @@ fn sep_border_rgb(b: Border, top_or_left: bool, outer: bool) -> Rgb {
         BorderStyle::Inset => !(top_or_left ^ outer),
         _ => return rgb(b.color),
     };
-    match b.color {
+    match b.color.plain() {
         Color::Auto => Rgb(if dark { 0xA0A0A0 } else { 0xF0F0F0 }),
         Color::Rgb(Rgb(c)) if dark => Rgb((((c >> 16) & 255) / 2) << 16 | (((c >> 8) & 255) / 2) << 8 | ((c & 255) / 2)),
-        Color::Rgb(c) => c,
+        Color::Rgb(c) | Color::Theme(c, _) => c,
     }
 }
 

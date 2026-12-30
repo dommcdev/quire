@@ -215,6 +215,45 @@ impl Rgb {
 pub enum Color {
     Auto,
     Rgb(Rgb),
+    /// One of the theme's, as it shows.
+    Theme(Rgb, ThemeColor),
+}
+
+/// A reference to a colour of the theme (`w:themeColor`), kept for saving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ThemeColor {
+    /// Its place in [`THEME_COLORS`].
+    pub slot: u8,
+    pub tint: Option<u8>,
+    pub shade: Option<u8>,
+    /// The colour its file gives beside it, for programs without themes: `None` is automatic.
+    pub written: Option<Rgb>,
+}
+
+pub const THEME_COLORS: [&str; 16] = [
+    "dark1", "light1", "dark2", "light2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hyperlink", "followedHyperlink", "background1", "text1", "background2", "text2",
+];
+
+impl Color {
+    pub fn rgb(self) -> Option<Rgb> {
+        match self {
+            Color::Auto => None,
+            Color::Rgb(c) | Color::Theme(c, _) => Some(c),
+        }
+    }
+
+    /// The colour alone, without what it refers to.
+    pub fn plain(self) -> Color {
+        self.rgb().map_or(Color::Auto, Color::Rgb)
+    }
+}
+
+/// Which font shows characters that more than one of [`Fonts`] could (`w:rFonts/@w:hint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FontHint {
+    Default,
+    EastAsia,
+    Complex,
 }
 
 /// A font reference: a concrete family, or a theme slot that resolves through the theme.
@@ -648,8 +687,7 @@ pub struct CharProps {
     pub rtl: Option<bool>,
     /// Complex script run (`w:cs`): it takes the complex script font and size.
     pub complex: Option<bool>,
-    /// Signs that are in Latin and East Asian fonts alike take the East Asian one (`w:rFonts/@w:hint`).
-    pub east_asian_hint: Option<bool>,
+    pub font_hint: Option<FontHint>,
     /// Bold and italic of right-to-left and complex script runs (`w:bCs`, `w:iCs`), and their
     /// language (`w:lang/@w:bidi`).
     pub cs_bold: Option<bool>,
@@ -764,7 +802,7 @@ impl CharProps {
             text_fill,
             rtl,
             complex,
-            east_asian_hint,
+            font_hint,
             cs_bold,
             cs_italic,
             cs_lang,
@@ -809,6 +847,18 @@ impl CharProps {
         (self.link, self.link_source, self.toc_link) = (old.link, old.link_source, old.toc_link);
         (self.symbol, self.clear) = (old.symbol, old.clear);
         (self.rev, self.mark_move, self.format_change) = (old.rev, old.mark_move, old.format_change);
+    }
+}
+
+/// Takes the file's own `w:shd` out of `extra`, for a shading that is picked.
+pub fn without_shading(extra: &mut Extra) {
+    if let Some(x) = extra
+        && let Some(at) = x.find("<w:shd")
+        // (Not what a tracked change replaced.)
+        && !x[..at].contains("PrChange")
+        && let Some(len) = x[at..].find("/>").map(|i| i + 2)
+    {
+        *extra = Some([&x[..at], &x[at + len..]].concat().into()).filter(|x: &Arc<str>| !x.is_empty());
     }
 }
 

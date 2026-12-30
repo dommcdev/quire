@@ -39,7 +39,7 @@ fn run_css(doc: &Document, para_style: Option<&str>, props: &CharProps) -> Strin
     if !deco.is_empty() {
         write!(s, "text-decoration:{};", deco.join(" ")).ok();
     }
-    if let Some(Color::Rgb(col)) = c.color {
+    if let Some(col) = c.color.and_then(Color::rgb) {
         write!(s, "color:{};", css_color(col)).ok();
     }
     match (c.highlight, c.shading) {

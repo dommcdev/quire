@@ -554,8 +554,8 @@ fn style_preview(s: &App, id: &str, name: &str) -> El {
     if c.italic == Some(true) {
         ts = ts.italic();
     }
-    let color = match c.color {
-        Some(quire_model::Color::Rgb(rgb)) if rgb.0 != 0 => theme::ink(rgb.0),
+    let color = match c.color.and_then(quire_model::Color::rgb) {
+        Some(rgb) if rgb.0 != 0 => theme::ink(rgb.0),
         _ => theme::text(),
     };
     let el = font_preview(name, size).font(ts.family(rune::tok::Family::Named(match family.as_str() {
@@ -2935,14 +2935,14 @@ fn table_dialog(s: &App) -> El {
     for (w, label) in [(0u16, "None"), (4, "½ pt"), (8, "1 pt"), (12, "1½ pt"), (16, "2 pt"), (24, "3 pt")] {
         let on = d.border.map(|b| b.0) == Some(w);
         widths = widths.child(chip(label, on, Box::new(move |s: &mut App| {
-            let c = s.table_dialog.border.map_or(Rgb(0), |b| b.1);
+            let c = s.table_dialog.border.map_or(quire_model::Color::Rgb(Rgb(0)), |b| b.1);
             s.table_dialog.border = Some((w, c));
             s.table_dialog.border_set = true;
         })));
     }
     let mut colors = row().gap(6.0).center_y().child(text("Color".to_owned()).font(theme::UI).color(theme::text()).w(70.0));
     for c in [0x000000u32, 0x5F6368, 0x9AA0A6, 0xDADCE0, 0x1A73E8, 0x0B8043, 0xD93025, 0xF29900] {
-        let on = d.border.is_some_and(|b| b.1 .0 == c && b.0 > 0);
+        let on = d.border.is_some_and(|b| b.1.rgb().map_or(0, |x| x.0) == c && b.0 > 0);
         colors = colors.child(
             el().size(24.0, 24.0)
                 .radius(12.0)
@@ -2952,7 +2952,7 @@ fn table_dialog(s: &App) -> El {
                 .help(format!("#{c:06X}"))
                 .on_press(move |s: &mut App| {
                     let w = s.table_dialog.border.map(|b| b.0).filter(|w| *w > 0).unwrap_or(4);
-                    s.table_dialog.border = Some((w, Rgb(c)));
+                    s.table_dialog.border = Some((w, quire_model::Color::Rgb(Rgb(c))));
                     s.table_dialog.border_set = true;
                 }),
         );
@@ -3165,7 +3165,7 @@ fn border_dialog(s: &App) -> El {
             .child(sides)
             .child(widths)
             .child(dash)
-            .child(row().gap(6.0).center_y().child(label("Border color")).child(swatches(Some(d.color.unwrap_or(Rgb(0))), false, |s, c| s.border_dialog.color = c)))
+            .child(row().gap(6.0).center_y().child(label("Border color")).child(swatches(Some(d.color.and_then(quire_model::Color::rgb).unwrap_or(Rgb(0))), false, |s, c| s.border_dialog.color = c.map(quire_model::Color::Rgb))))
             .child(row().gap(6.0).center_y().child(label("Background")).child(swatches(d.shading, true, |s, c| s.border_dialog.set_shading(c))))
             .child(
                 row()
@@ -3346,7 +3346,7 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     tx.blur();
     let d = s.border_dialog.clone();
     let space = d.padding.text.trim().trim_end_matches("pt").trim().parse::<f32>().ok().map_or(1, |v| v.clamp(0.0, 31.0).round() as u16);
-    let b = Border { style: d.style, size: d.width, space, color: quire_model::Color::Rgb(d.color.unwrap_or(Rgb(0))) };
+    let b = Border { style: d.style, size: d.width, space, color: d.color.unwrap_or(quire_model::Color::Rgb(Rgb(0))) };
     // (Off, it takes the place of the style's.)
     let side = |on: bool| Some(if on { b } else { Border::NONE });
     let borders = d.sides.iter().any(|x| *x).then(|| Borders { top: side(d.sides[0]), bottom: side(d.sides[1]), left: side(d.sides[2]), right: side(d.sides[3]), between: side(d.sides[4]), ..Default::default() });
@@ -3452,7 +3452,7 @@ pub fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     s.ed.checkpoint(EditKind::Other);
     if s.ed.doc.settings.page_color() != color {
         let st = std::sync::Arc::make_mut(&mut s.ed.doc.settings);
-        st.background = color;
+        (st.background, st.background_theme) = (color, None);
         st.background_vml = None;
         st.background_tile = None;
         st.hide_background = false;

@@ -31,8 +31,8 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 
 - Saving a DOCX still takes links and references apart that go on past a paragraph. `docx/stretch.rs` stops counting there.
 - The result of a field Quire works out (`PAGE`, `SEQ`, `PAGEREF`, plain `REF`) is still one object, so nothing can be typed inside it, and formatting applies to all of it.
-- Theme colours are saved as plain RGB, sometimes one unit off, wherever Quire rewrites a paragraph, border or table. The color no longer follows the theme.
-- Rare losses once a header or footer is edited (the body has them on every save): `w:hint="cs"` (11 documents), the result of a page number looking different from its field (Word redoes it anyway), `w:displacedByCustomXml`, fractions in line spacing, and an empty `w:shd`. A tracked change on a tracked paragraph mark (`tdf123460`) changes on every save.
+- Rare losses once a header or footer is edited (the body has them on every save): `w:displacedByCustomXml`, bookmarks that end between a table and a paragraph, `w:cr` (saved as `w:br`), the row and cell properties of a few tables and fractions in line spacing. A tracked change on a tracked paragraph mark (`tdf123460`) changes on every save.
+- Colours the user picks are always plain RGB: there are no theme colours to pick from. Quire's own tints and shades are one unit off Word's for over half of the tinted colours, so a colour is saved with the value its file had.
 - A date control bound to a document property and set in another language shows its stored date, as Quire can't write the names of months and days in it.
 - Text one person inserted and another deleted keeps only one of the two changes. A bookmark over table columns loses its `w:colFirst` and `w:colLast`.
 - MuPDF sometimes hints a TrueType glyph differently in two PDFs with the same outlines, places and lines, so `tools/exact.py` finds pixels in 25 of 630 underline cases. Poppler draws 23 of them alike. Compare with a second renderer before calling such a page wrong.

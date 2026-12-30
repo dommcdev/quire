@@ -73,7 +73,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
                 continue;
             }
             let mut styles = Vec::new();
-            if let Some(Color::Rgb(rgb)) = rc.color
+            if let Some(rgb) = rc.color.and_then(Color::rgb)
                 && rgb != Rgb::BLACK
             {
                 styles.push(format!("color:#{}", rgb.hex()));

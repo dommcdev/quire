@@ -417,10 +417,7 @@ pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32,
     let mut out = Vec::new();
     for ((x, w, top, bottom, b), shadow) in border_boxes(pl, li) {
         let b = b.off_page();
-        let c = match b.color {
-            Color::Rgb(c) => c,
-            _ => Rgb::BLACK,
-        };
+        let c = b.color.rgb().unwrap_or(Rgb::BLACK);
         // The left and top sides' strokes run from the outside in, the right and bottom ones in the
         // same order from the inside out (measured in Word): one box, or two inside each other.
         let ([a, gap, z], style) = match table::compound(b) {

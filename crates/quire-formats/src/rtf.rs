@@ -655,7 +655,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
                 Some(VertAlign::Sub) => out.push_str("\\sub"),
                 _ => {}
             }
-            if let Some(Color::Rgb(rgb)) = rc.color {
+            if let Some(rgb) = rc.color.and_then(Color::rgb) {
                 let ci = intern_color(rgb);
                 write!(out, "\\cf{ci}").ok();
             }

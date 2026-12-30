@@ -360,7 +360,7 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
                 }
             }
             // sprmCIdctHint
-            0x286F => c.east_asian_hint = Some(b == 1),
+            0x286F => c.font_hint = Some(if b == 1 { FontHint::EastAsia } else { FontHint::Default }),
             0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
             0x8840 => c.spacing = Some(i16_at(s.arg, 0) as i32),
             _ => {}
@@ -1530,7 +1530,7 @@ impl Pictures<'_> {
         let mut adjust = ImageAdjust::default();
         // Its border stands around it and takes room there (measured in Word).
         if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
-            let color = if let Color::Rgb(c) = b.color { c.0 << 8 | 0xFF } else { 0xFF };
+            let color = b.color.rgb().map_or(0xFF, |c| c.0 << 8 | 0xFF);
             let width = b.size as f32 / 8.0;
             (adjust.outline, adjust.pad) = (Some(PictureOutline { color, width, dash: LineDash::Solid }), [width; 4]);
         }

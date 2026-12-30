@@ -1,7 +1,7 @@
 //! Colours from the theme win over the ones written beside them (measured in Word).
 use std::io::{Cursor, Write};
 
-use quire_model::{Block, Color, Document, Rgb};
+use quire_model::{Block, Document, Rgb};
 
 const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -28,10 +28,7 @@ fn docx(body: &str, theme: bool, settings: &str) -> Vec<u8> {
 
 /// The colours of a document's text, `None` for automatic.
 fn inks(doc: &Document) -> Vec<Option<u32>> {
-    let of = |b: &Block| match b.as_para().unwrap().runs[0].props.color.unwrap() {
-        Color::Rgb(c) => Some(c.0),
-        Color::Auto => None,
-    };
+    let of = |b: &Block| b.as_para().unwrap().runs[0].props.color.unwrap().rgb().map(|c| c.0);
     doc.body.iter().map(of).collect()
 }
 

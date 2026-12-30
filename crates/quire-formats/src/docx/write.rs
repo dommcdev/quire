@@ -114,11 +114,17 @@ fn font_attr(f: &Option<FontRef>, name: &str, theme: &str, s: &mut String) {
     }
 }
 
-fn color_val(c: Color) -> String {
-    match c {
-        Color::Auto => "auto".into(),
-        Color::Rgb(r) => r.hex(),
+/// ` w:NAME="…"` for a colour, with the theme's it refers to.
+fn color_attrs(name: &str, c: Color) -> String {
+    let hex = |c: Option<Rgb>| c.map_or("auto".into(), |c| c.hex());
+    let Color::Theme(_, t) = c else { return format!(" w:{name}=\"{}\"", hex(c.rgb())) };
+    let mut s = format!(" w:{name}=\"{}\" w:themeColor=\"{}\"", hex(t.written), THEME_COLORS[t.slot as usize]);
+    for (name, v) in [("Tint", t.tint), ("Shade", t.shade)] {
+        if let Some(v) = v {
+            write!(s, " w:theme{name}=\"{v:02X}\"").ok();
+        }
     }
+    s
 }
 
 pub(crate) fn rpr_xml(c: &CharProps) -> String {
@@ -126,10 +132,15 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(s) = &c.style {
         k.push(("w:rStyle", format!("<w:rStyle w:val=\"{}\"/>", escape(s))));
     }
-    if !c.fonts.is_empty() || c.east_asian_hint.is_some() {
+    if !c.fonts.is_empty() || c.font_hint.is_some() {
         let mut s = String::from("<w:rFonts");
-        if let Some(east) = c.east_asian_hint {
-            write!(s, " w:hint=\"{}\"", if east { "eastAsia" } else { "default" }).ok();
+        if let Some(hint) = c.font_hint {
+            let hint = match hint {
+                FontHint::Default => "default",
+                FontHint::EastAsia => "eastAsia",
+                FontHint::Complex => "cs",
+            };
+            write!(s, " w:hint=\"{hint}\"").ok();
         }
         font_attr(&c.fonts.ascii, "ascii", "asciiTheme", &mut s);
         font_attr(&c.fonts.h_ansi, "hAnsi", "hAnsiTheme", &mut s);
@@ -152,7 +163,7 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     onoff("w:imprint", c.imprint, &mut k);
     onoff("w:vanish", c.hidden, &mut k);
     if let Some(col) = c.color {
-        k.push(("w:color", format!("<w:color w:val=\"{}\"/>", color_val(col))));
+        k.push(("w:color", format!("<w:color{}/>", color_attrs("val", col))));
     }
     if let Some(sp) = c.spacing {
         k.push(("w:spacing", format!("<w:spacing w:val=\"{sp}\"/>")));
@@ -188,12 +199,12 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         if let Some(col) = c.underline_color
             && col != Color::Auto
         {
-            k.push(("w:u", format!("<w:u w:val=\"{}\" w:color=\"{}\"/>", u.as_ooxml(), color_val(col))));
+            k.push(("w:u", format!("<w:u w:val=\"{}\"{}/>", u.as_ooxml(), color_attrs("color", col))));
         } else {
             k.push(("w:u", format!("<w:u w:val=\"{}\"/>", u.as_ooxml())));
         }
     } else if let Some(col) = c.underline_color {
-        k.push(("w:u", format!("<w:u w:color=\"{}\"/>", color_val(col))));
+        k.push(("w:u", format!("<w:u{}/>", color_attrs("color", col))));
     }
     if let Some(b) = &c.border {
         k.push(("w:bdr", border_xml("w:bdr", b, c.border_shadow == Some(true))));
@@ -241,9 +252,16 @@ fn shd_xml(shading: Option<Option<Rgb>>, extra: Option<&str>) -> Option<(&'stati
     let mut xml = shading.map(|s| format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex())));
     if let Some(extra) = extra.filter(|e| e.contains("<w:shd")) {
         let wrapped = format!("<x{}>{extra}</x>", xml::all_ooxml_decls());
-        let own = xml::parse(wrapped.as_bytes()).ok().and_then(|x| Some(super::read::shading(x.child("w:shd")?)));
-        if own == Some(shading.flatten()) {
-            return None;
+        let own = xml::parse(wrapped.as_bytes()).ok().and_then(|x| x.child("w:shd").cloned());
+        if let Some(mut own) = own.filter(|own| super::read::shading(own) == shading.flatten()) {
+            // The colours its file gives beside those of the theme.
+            for (key, kept) in super::read::FILE_COLORS {
+                if let Some(i) = own.attrs.iter().position(|(k, _)| k == kept) {
+                    let value = own.attrs.remove(i).1;
+                    own.attrs.iter_mut().filter(|(k, _)| k == key).for_each(|a| a.1 = value.clone());
+                }
+            }
+            return Some(("w:shd", own.to_xml()));
         }
         xml.get_or_insert_default();
     }
@@ -264,11 +282,11 @@ fn strip_known(extra: &str, known: &[(&'static str, String)]) -> String {
 
 fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
     format!(
-        "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"{}/>",
+        "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\"{}{}/>",
         b.style.as_ooxml(),
         b.size,
         b.space,
-        color_val(b.color),
+        color_attrs("color", b.color),
         if shadow { " w:shadow=\"1\"" } else { "" }
     )
 }
@@ -739,9 +757,7 @@ fn tblpr_xml(t: &TableProps) -> String {
     if let Some(b) = &t.borders {
         k.push(("w:tblBorders", borders_xml("w:tblBorders", b, "w:insideH")));
     }
-    if let Some(s) = t.shading {
-        k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
-    }
+    k.extend(shd_xml(t.shading.map(Some), t.extra.as_deref()));
     if t.fixed_layout {
         k.push(("w:tblLayout", "<w:tblLayout w:type=\"fixed\"/>".into()));
     }
@@ -2704,10 +2720,7 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
                     };
                     let cp = para.runs.first().map(|r| &*r.props).unwrap_or(&*para.mark);
                     let sz = cp.size.unwrap_or(18);
-                    let col = match cp.color {
-                        Some(Color::Rgb(r)) => r.hex(),
-                        _ => "595959".into(),
-                    };
+                    let col = cp.color.and_then(Color::rgb).map_or("595959".into(), |r| r.hex());
                     let bold = if cp.bold == Some(true) { "<w:b/>" } else { "" };
                     write!(
                         inner,
@@ -3687,10 +3700,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     body.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
     body.push_str(&document_root(doc));
     if let Some(bg) = doc.settings.background {
+        let theme = doc.settings.background_theme.as_deref().unwrap_or_default();
         if let Some(vml) = &doc.settings.background_vml {
-            write!(body, "<w:background w:color=\"{}\">{vml}</w:background>", bg.hex()).ok();
+            write!(body, "<w:background w:color=\"{}\"{theme}>{vml}</w:background>", bg.hex()).ok();
         } else {
-            write!(body, "<w:background w:color=\"{}\"/>", bg.hex()).ok();
+            write!(body, "<w:background w:color=\"{}\"{theme}/>", bg.hex()).ok();
         }
     }
     body.push_str("<w:body>");

@@ -547,6 +547,8 @@ impl Editor {
             c.rev = None;
             c.mark_move = None;
             c.format_change = None;
+            c.color = c.color.map(Color::plain);
+            c.underline_color = c.underline_color.map(Color::plain);
             c.extra = Default::default();
             c.bold = c.bold.filter(|b| *b);
             c.italic = c.italic.filter(|b| *b);

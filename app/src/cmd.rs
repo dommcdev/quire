@@ -877,7 +877,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 sides: sides.map(|x| x.is_some()),
                 width: first.map_or(8, |b| b.size.max(2)),
                 style: first.map_or(BorderStyle::Single, |b| if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) { b.style } else { BorderStyle::Single }),
-                color: first.and_then(|b| if let Color::Rgb(c) = b.color { Some(c) } else { None }),
+                color: first.map(|b| b.color).filter(|c| *c != Color::Auto),
                 shading: p.shading.flatten(),
                 shading_changed: false,
                 padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
@@ -1250,7 +1250,7 @@ pub fn copy(s: &mut App, tx: &mut Tx) {
     let text = s.ed.selected_text();
     let blocks = s.ed.selected_blocks();
     let html = quire_formats::html::write(&s.ed.doc, &blocks);
-    s.clip = Some((text.clone(), blocks));
+    s.clip = Some((text.clone(), blocks, (*s.ed.doc.theme).clone()));
     tx.copy_rich(ClipboardContent::new(text).with_html(html));
 }
 
@@ -1259,10 +1259,13 @@ pub fn paste(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
     let plain = std::mem::take(&mut s.paste_plain_next);
     let text = content.text().to_owned();
     if !plain
-        && let Some((t, blocks)) = &s.clip
+        && let Some((t, blocks, theme)) = &s.clip
         && *t == text
     {
-        let blocks = blocks.clone();
+        let mut blocks = blocks.clone();
+        if *theme != *s.ed.doc.theme {
+            theme.write_out(&mut blocks);
+        }
         s.ed.paste_blocks(blocks);
     } else if !plain && let Some(html) = content.html() {
         let mut doc = std::mem::take(&mut s.ed.doc);
@@ -1994,8 +1997,8 @@ fn open_table_dialog(s: &mut App, tx: &mut Tx) {
     }
     let b = t.props.borders.as_ref().and_then(|b| b.top.or(b.left));
     let border = b.map(|b| (if b.style == BorderStyle::None { 0 } else { b.size }, match b.color {
-        Color::Rgb(c) => c,
-        _ => Rgb(0),
+        Color::Auto => Color::Rgb(Rgb(0)),
+        c => c,
     }));
     let initial = [col_w, row_h, pad, indent];
     s.table_dialog = crate::state::TableDialog {
@@ -2074,7 +2077,7 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
     if d.border_set
         && let Some((w, c)) = d.border
     {
-        let b = if w == 0 { Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto } } else { Border::single(w, c) };
+        let b = if w == 0 { Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto } } else { Border { color: c, ..Border::single(w, Rgb(0)) } };
         t.props.borders = Some(Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: Some(b), inside_v: Some(b), ..Default::default() });
         for row in &mut t.rows {
             for cell in &mut row.cells {
@@ -2567,6 +2570,7 @@ fn cell_color(s: &mut App, color: Option<Rgb>) {
                 t.rows[r].cells[i].props.shading = Some(color);
                 t.rows[r].cells[i].props.shade_pattern = None;
             }
+                without_shading(&mut t.rows[r].cells[i].props.extra);
         }
     }
     t.touch();
