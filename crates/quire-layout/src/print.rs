@@ -234,7 +234,7 @@ impl ParaPlace {
         if line.placed[i] {
             return line.edges[i].map(edge);
         }
-        let meets = |a: usize| (pl.xs[a] + pl.advs[a] - pl.xs[a + 1]).abs() < 0.01;
+        let meets = |a: usize| (pl.xs[a] + pl.advs[a] - pl.xs[a + 1]).abs() < 0.0002;
         let start = if i > 0 && line.placed[i - 1] && meets(k - 1) { edge(line.edges[i - 1][1]) } else { own[0] };
         let end = if line.placed.get(i + 1) == Some(&true) && meets(k) { edge(line.edges[i + 1][0]) } else { own[1] };
         [start, if pl.advs[k] == 0.0 { start } else { end }]
@@ -395,7 +395,7 @@ impl<'a> Printer<'a> {
                 whole = false;
                 continue;
             }
-            if !open || (pl.xs[k] - end).abs() > 0.01 {
+            if !open || (pl.xs[k] - end).abs() > 0.0002 {
                 whole &= pieces.is_empty();
                 pieces.push(Piece::default());
             }

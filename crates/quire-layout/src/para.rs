@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use quire_place::{LineBox as Parts, Spacing, from_points, points, snap_points};
+use quire_place::{LineBox as Parts, dots, Spacing, from_points, points, snap_points};
 
 use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
 
@@ -224,6 +224,8 @@ pub struct Label {
     pub bounds: (f32, f32),
     /// The room its border takes before it, and above and below.
     pub room: f32,
+    /// How wide a space of its font is.
+    pub space: f32,
     /// From the start of that room to the paragraph's text, past the tab or space between them.
     pub span: f32,
     /// How far right of its place its text is drawn.
@@ -340,11 +342,15 @@ impl TabLeaderPlace {
     /// of an inch, so they line up whatever the text before them (measured in Word).
     pub fn on_page(&self, page_x: f32) -> (f32, String, f32) {
         let Some(([start, end], adv)) = self.gap else { return (self.x, self.text.to_string(), 0.0) };
-        const DOT: f32 = 0.12;
-        let step = (adv / DOT).round().max(1.0) * DOT;
-        let first = ((page_x + start - EPS) / step).ceil();
-        let count = (((page_x + end + DOT) / step).floor() - first).clamp(0.0, 400.0);
-        (first * step - page_x, self.text.chars().take(1).cycle().take(count as usize).collect(), step - adv)
+        // Dots of the grid. Leaders start up to 0.11 before the gap, but not 0.16; 0.58 past its end is
+        // too far (measured in Word).
+        const OVER: f64 = 0.13;
+        let at = |x: f32| from_points(page_x) + from_points(x);
+        let step = f64::from(dots(from_points(adv)).max(1));
+        let first = ((at(start) - OVER) / step).ceil();
+        let count = (((at(end) + OVER) / step).floor() - first).clamp(0.0, 400.0);
+        let points = |dots: f64| (dots * quire_place::DOT) as f32;
+        (points(first * step) - page_x, self.text.chars().take(1).cycle().take(count as usize).collect(), points(step) - adv)
     }
 }
 
@@ -469,14 +475,13 @@ impl ParaLayout {
     }
 }
 
-const EPS: f32 = 0.01;
+/// Less than the 1/4096 pt that heights are whole numbers of: it only takes up what `f32` loses.
+const EPS: f32 = 0.5 / 4096.0;
 
 /// Lines are broken in whole 1/1024 twips, as Word does: sums of those are exact. This many are a point.
 const UNITS: f64 = 20480.0;
-/// Text fits this far past the edge, but no further (measured in Word).
+/// A line fits this far past the edge, but no further (measured in Word).
 const FIT: i32 = 2;
-/// `EPS` for what isn't text.
-const NEAR: i32 = 205;
 /// No edge at all.
 const FAR: i32 = i32::MAX / 4;
 
@@ -585,7 +590,7 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
         // one across the whole width is in the way (measured in Word).
         let across = over.iter().find(|b| !b.poly && b.left <= lo && b.right >= hi);
         let next = across.map_or_else(|| over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min), |b| b.bottom);
-        gap = if across.is_none() && over.iter().any(|b| b.poly) { gap + step.max(1.0) } else { (next - top).max(gap + 1.0) };
+        gap = if across.is_none() && over.iter().any(|b| b.poly) { gap + step.max(EPS) } else { (next - top).max(gap + EPS) };
     }
     (gap, vec![(lo, hi)])
 }
@@ -1010,11 +1015,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     // Past the indent, older modes allow part of the cell margins.
                     // Modern Word ignores the indent only for a stop inside it.
                     let stop = tab.pos * 1024;
-                    let limit = if stop < right_edge - NEAR || right_edge < text_edge - NEAR {
+                    let limit = if stop < right_edge - FIT || right_edge < text_edge - FIT {
                         right_edge
                     } else if geom.legacy {
                         right_edge + units_of(geom.decimal_room)
-                    } else if stop <= whole + NEAR {
+                    } else if stop <= whole + FIT {
                         whole
                     } else {
                         right_edge
@@ -1068,14 +1073,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         // A hyphenation point: usable only if the hyphen itself still fits, which on
                         // a justified line may take the same space compression as a whole word.
                         let overflow = x + hyph_w(j) - right_edge;
-                        overflow <= NEAR
-                            || (geom.align == Align::Justify && geom.compress_justify && !has_more_segs && {
-                                let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
-                                let space_w: i32 = (after_tab..j).filter(|&k| cl[k].kind == Kind::Space).map(|k| advs[k]).sum();
-                                let word_start = (after_tab..j).rev().find(|&k| cl[k].kind == Kind::Space).map_or(after_tab, |k| k + 1);
-                                let word_w: i32 = (word_start..j).map(|k| advs[k]).sum::<i32>() + hyph_w(j);
-                                overflow <= space_w / 4 + NEAR && overflow <= (f64::from(word_w) * 0.418) as i32 + NEAR
-                            })
+                        overflow <= FIT || geom.align == Align::Justify && geom.compress_justify && !has_more_segs && squeezable(cl, overflow, seg_start..j, last_break, &xs, &advs, right_edge)
                     } {
                         last_break = Some(j);
                     }
@@ -1092,7 +1090,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             let beside = bands.iter().filter(|b| b.top < line + clear.line - EPS && b.bottom > line + EPS);
                             let [left, right] = shaped.styles[c.style as usize].clear.unwrap_or_default();
                             let (left, right) = if geom.bidi { (right, left) } else { (left, right) };
-                            let cleared = beside.filter(|b| if edge_units(b.right) <= span_l + NEAR { left } else { right && edge_units(b.left) >= right_edge - NEAR });
+                            let cleared = beside.filter(|b| if edge_units(b.right) <= span_l + FIT { left } else { right && edge_units(b.left) >= right_edge - FIT });
                             below = cleared.map(|b| b.bottom).fold(0.0, f32::max);
                         }
                         mandatory = c.kind != Kind::LineBreak || !has_more_segs || below > 0.0;
@@ -1106,7 +1104,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     // A tab with no stop left before the right edge goes on to the next line,
                     // whatever is after it. Before Word 2013 one starting at the edge or past it
                     // does so even with a stop left, unless the line runs on (measured in Word).
-                    Kind::Tab if forced.is_none() && j > seg_start && (geom.tabs_run_on && x >= right_edge - NEAR && eff_right < FAR || (!geom.tab_over_margin || x < right_edge - NEAR) && out_of_stops(&geom, in_points(x), in_points(right_edge.max(eff_right)))) => {
+                    Kind::Tab if forced.is_none() && j > seg_start && (geom.tabs_run_on && x >= right_edge - FIT && eff_right < FAR || (!geom.tab_over_margin || x < right_edge - FIT) && out_of_stops(&geom, in_points(x), in_points(right_edge.max(eff_right)))) => {
                         seg_end = j;
                         break;
                     }
@@ -1128,13 +1126,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 let stop = edge_units(stop);
                                 // A stop at or past the right indent, but not past the margin, has the line
                                 // reach the margin (Word 2013+).
-                                if !geom.tab_over_margin && !geom.tabs_run_on && whole > right_edge + NEAR && stop >= right_edge - NEAR && stop <= whole + NEAR && right_edge >= text_edge - NEAR && geom.tabs.iter().any(|t| t.pos * 1024 == stop) {
+                                if !geom.tab_over_margin && !geom.tabs_run_on && whole > right_edge + FIT && stop >= right_edge - FIT && stop <= whole + FIT && right_edge >= text_edge - FIT && geom.tabs.iter().any(|t| t.pos * 1024 == stop) {
                                     right_edge = whole;
                                     eff_right = whole;
                                 }
                                 // A right, centred or decimal stop past the right edge ends the text at the edge
                                 // (Word 2013+; `tabOverMargin` lets it run out to the stop).
-                                if matches!(align, TabAlign::Right | TabAlign::Center | TabAlign::Decimal) && !geom.tab_over_margin && stop > right_edge + NEAR {
+                                if matches!(align, TabAlign::Right | TabAlign::Center | TabAlign::Decimal) && !geom.tab_over_margin && stop > right_edge + FIT {
                                     (right_edge.max(x), TabAlign::Right, leader)
                                 } else {
                                     (stop, align, leader)
@@ -1151,7 +1149,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             && !(first && label.is_some())
                             && beside_left
                             && !has_more_segs
-                            && geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| t.pos * 1024).find(|&p| p > x + NEAR).is_some_and(|p| p >= text_edge - NEAR)
+                            && geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| t.pos * 1024).find(|&p| p > x + FIT).is_some_and(|p| p >= text_edge - FIT)
                             && (align == TabAlign::Left || cl[j + 1..].iter().find(|c| matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)).is_some_and(|c| c.kind == Kind::Tab))
                         {
                             if !cl[line_start..j].iter().all(|c| is_floating(&shaped, c)) {
@@ -1173,7 +1171,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 continue 'lines;
                             }
                         }
-                        if geom.tabs_run_on && c.kind == Kind::Tab && stop >= right_edge - NEAR && geom.tabs.iter().any(|t| t.pos * 1024 == stop) {
+                        if geom.tabs_run_on && c.kind == Kind::Tab && stop >= right_edge - FIT && geom.tabs.iter().any(|t| t.pos * 1024 == stop) {
                             eff_right = FAR;
                         } else if geom.tab_over_margin && align != TabAlign::Left && stop > eff_right {
                             // Text aligned to a stop past the right margin may extend out to it.
@@ -1189,7 +1187,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             }
                             TabAlign::Center => stop - seg / 2,
                             // What's after a decimal stop, too.
-                            TabAlign::Decimal if c.kind == Kind::Tab && eff_right < FAR && stop <= right_edge + NEAR && stop - seg + segment_width(&shaped, &geom, j + 1, TabAlign::Right) > right_edge => {
+                            TabAlign::Decimal if c.kind == Kind::Tab && eff_right < FAR && stop <= right_edge + FIT && stop - seg + segment_width(&shaped, &geom, j + 1, TabAlign::Right) > right_edge => {
                                 right_edge - right_tab_segment(&shaped, &geom, j + 1, right_edge - x)
                             }
                             TabAlign::Decimal => stop - seg,
@@ -1197,7 +1195,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         };
                         // Word 2013+: a tab starting at the right margin with no stop left on the
                         // line wraps (and takes the next line's first stop).
-                        if forced.is_none() && !geom.tab_over_margin && c.kind == Kind::Tab && j > seg_start && x >= right_edge - NEAR && stop <= x + NEAR {
+                        if forced.is_none() && !geom.tab_over_margin && c.kind == Kind::Tab && j > seg_start && x >= right_edge - FIT && stop <= x + FIT {
                             seg_end = j;
                             break;
                         }
@@ -1217,7 +1215,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         reach = 0;
                         // A line may always break after a tab.
                         if j + 1 < n {
-                            last_break = Some(j + 1).filter(|_| x > right_edge + NEAR).or(last_break);
+                            last_break = Some(j + 1).filter(|_| x > right_edge + FIT).or(last_break);
                         }
                         j += 1;
                         continue;
@@ -1233,8 +1231,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 reach += extra(j);
-                let fit_eps = if c.kind == Kind::Text { FIT } else { NEAR };
-                if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + fit_eps && !is_floating(&shaped, c) {
+                if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + FIT && !is_floating(&shaped, c) {
                     if (geom.align == Align::Justify || geom.legacy && geom.east_asian)
                         && !has_more_segs
                         && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
@@ -1250,9 +1247,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         break;
                     }
                     // Word 2013+ justification space compression keeps an overflowing word on the
-                    // line when shrinking the spaces after the last tab absorbs the overflow:
-                    // at most a quarter of their width, and half of what they'd be stretched by
-                    // without the word (measured in Word).
+                    // line when shrinking the spaces after the last tab absorbs the overflow.
                     if geom.align == Align::Justify
                         && geom.compress_justify
                         && !has_more_segs
@@ -1274,22 +1269,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             rem_w += advs[wend] + if wend > j { extra(wend) + room_before(wend, seg_start) } else { 0 };
                             wend += 1;
                         }
-                        let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
-                        let space_w: i32 = (after_tab..j)
-                            .filter(|&k| cl[k].kind == Kind::Space)
-                            .map(|k| advs[k])
-                            .sum();
                         let overflow = (x + reach + rem_w + room(wend - 1)) - right_edge;
                         let mut end = wend;
                         while end < n && cl[end].kind == Kind::Space {
                             end += 1;
                         }
                         let ends_with_break = end < n && matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
-                        let word_start = last_break.unwrap_or(j).min(j);
-                        let kept = (after_tab..word_start).rev().find(|&k| cl[k].kind != Kind::Space).map_or(after_tab, |k| k + 1);
-                        let spaces = |to: usize| (after_tab..to).filter(|&k| cl[k].kind == Kind::Space).count() as f64;
-                        let stretched = f64::from(right_edge - xs[kept.min(j - 1)]) / spaces(kept);
-                        if wend > j && overflow > 0 && overflow * 4 <= space_w && f64::from(overflow) / spaces(j) <= stretched / 2.0 {
+                        if wend > j && overflow > 0 && squeezable(cl, overflow, seg_start..j, last_break, &xs, &advs, right_edge) {
                             for k in j..wend {
                                 if k > j {
                                     x += room_before(k, seg_start);
@@ -1324,7 +1310,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 e -= 1;
                             }
                             let end_x = if e > seg_start { xs[e - 1] + advs[e - 1] } else { seg_start_x };
-                            if right_edge - end_x <= edge_units(geom.hyph_zone) + NEAR {
+                            if right_edge - end_x <= edge_units(geom.hyph_zone) + FIT {
                                 last_break = Some(p);
                             }
                         }
@@ -1429,8 +1415,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             // Where the drawn advances exceed the fitted ones, Word takes the
             // excess out of spaces even on a left-aligned line.
             let tighten = free < -FIT && align == Align::Left && !shaped.wrap_kerns.is_empty()
-                && (s_start..content_end).map(|k| wrap_kern(s_start, k)).sum::<i32>() <= free + NEAR;
-            if align == Align::Distribute && free > NEAR && content_end > s_start + 1 {
+                && (s_start..content_end).map(|k| wrap_kern(s_start, k)).sum::<i32>() <= free + FIT;
+            if align == Align::Distribute && free > FIT && content_end > s_start + 1 {
                 // Distributed: the room goes between every two characters after the last tab,
                 // on every line (Word).
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
@@ -2069,7 +2055,7 @@ fn line_parts(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> Parts {
             // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
             // space off).
             let (p, natural) = (geom.grid, asc + desc);
-            let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
+            let mut h = (snap_points(natural) / snap_points(p)).ceil().max(1.0) * p;
             match geom.line {
                 LineSpacing::AtLeast(t) => {
                     if t == 0 {
@@ -2087,7 +2073,7 @@ fn line_parts(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> Parts {
         }
         LineSpacing::AtLeast(t) => Spacing::AtLeast(t.into()),
         // (From `w:line`, a whole number of 240ths.)
-        LineSpacing::Multiple(m) => Spacing::Multiple((f64::from(m.max(0.06)) * 240.0 * 256.0).round() / 256.0),
+        LineSpacing::Multiple(m) => Spacing::Multiple((f64::from(m.max(1.0 / 240.0)) * 240.0 * 256.0).round() / 256.0),
     };
     Parts::new(from_points(asc), from_points(desc), from_points(lead), spacing, 0.0)
 }
@@ -2148,7 +2134,7 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
                 _ => default_tab(geom, x, right_edge, 0.0),
             }
         }
-        numbering::Suffix::Space => x + (lb.style.size * 0.28).max(lb.room),
+        numbering::Suffix::Space => x + lb.space.max(lb.room),
         numbering::Suffix::Nothing => x,
     }
 }
@@ -2200,6 +2186,17 @@ fn out_of_stops(geom: &ParaGeom, x: f32, right_edge: f32) -> bool {
 }
 
 /// Whether `c` is a horizontal rule.
+/// Whether the spaces of a justified line can shrink by `over` for more text after `line`: by at most a
+/// quarter, and half of what they'd be stretched by if it ended at `last_break` (measured in Word). Only
+/// those after the last tab do.
+fn squeezable(cl: &[crate::shape::Cluster], over: i32, line: Range<usize>, last_break: Option<usize>, xs: &[i32], advs: &[i32], right: i32) -> bool {
+    let from = line.clone().rev().find(|&k| cl[k].kind == Kind::Tab).map_or(line.start, |k| k + 1);
+    let spaces = |to: usize| (from..to).filter(|&k| cl[k].kind == Kind::Space);
+    let kept = (from..last_break.unwrap_or(line.end).min(line.end)).rev().find(|&k| cl[k].kind != Kind::Space).map_or(from, |k| k + 1);
+    let stretched = f64::from(right - xs[kept.min(line.end - 1)]) / spaces(kept).count() as f64;
+    over * 4 <= spaces(line.end).map(|k| advs[k]).sum() && f64::from(over) / spaces(line.end).count() as f64 <= stretched / 2.0
+}
+
 fn is_rule(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Shape { rule: true, .. })))
 }
@@ -2404,7 +2401,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && shaped.styles[c.style as usize].underline != Underline::None
                 && shaped.styles[c.style as usize].highlight.is_none();
             // A lengthened join is right of its letter, with tatweels in it.
-            let kashida = c.kind == Kind::Text && c.is_rtl() && advs[k] > c.adv + 0.01 && !style_hidden && crate::kashida::joined(&shaped.text, c.start as usize);
+            let kashida = c.kind == Kind::Text && c.is_rtl() && units_of(advs[k]) > units_of(c.adv) && !style_hidden && crate::kashida::joined(&shaped.text, c.start as usize);
             if kashida {
                 frags.extend(cur.take());
                 let w = advs[k] - c.adv;
@@ -2420,7 +2417,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             }
             let breaks_frag = match c.kind {
                 Kind::Text if kashida => shaped.styles[c.style as usize].fitted.is_some(),
-                Kind::Text | Kind::Space => clamped || (advs[k] - c.adv).abs() > 0.01 || shaped.styles[c.style as usize].fitted.is_some(),
+                Kind::Text | Kind::Space => clamped || units_of(advs[k]) != units_of(c.adv) || shaped.styles[c.style as usize].fitted.is_some(),
                 _ => true,
             };
             if (c.kind == Kind::Tab || is_ptab(shaped, c))

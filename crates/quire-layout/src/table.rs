@@ -1474,7 +1474,7 @@ fn layout_table_inner(
                     } else {
                         (0.0, span_h)
                     };
-                    let cut = exact && c.mt + c.content_h > bottom + 0.01
+                    let cut = exact && c.mt + c.content_h > bottom
                         || c.inner.is_empty() && c.items.iter().any(|it| sticks_out(it, x0, x1, dy));
                     if cut {
                         items.push(Item::Clip(Some([x0, top, x1 - x0, (bottom - top).max(0.0)])));

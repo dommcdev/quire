@@ -12,9 +12,9 @@ use crate::para::{Band, Label, ParaGeom, ParaLayout};
 use crate::table::{Fit, InnerRow, RowOut, compound, relief, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
-const EPS: f32 = 0.01;
-/// Whether text fits on a page has no tolerance: heights are whole numbers of 1/4096 pt.
-const SNUG: f32 = 0.5 / 4096.0;
+/// Less than the 1/4096 pt that heights are whole numbers of: whether text fits on a page has no
+/// tolerance. It only takes up what `f32` loses.
+const EPS: f32 = 0.5 / 4096.0;
 
 /// What the previous paragraph left for spacing decisions.
 #[derive(Clone, Default)]
@@ -389,6 +389,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let picture = bullet.and_then(|(p, [_, h])| Some((p.media.clone()?, h)));
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
+    let space = if level.suffix == numbering::Suffix::Space { eng.shaper.measure(" ", &style) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
     let ink = symbol.filter(|_| picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
@@ -396,7 +397,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
     });
-    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width, dx, rise: 0.0 })
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
@@ -975,7 +976,7 @@ impl TextFrame {
                 // (Up to a whole twip.)
                 let fitted = units::twips_to_pt(units::pt_to_twips(left + text_w + pl.geom.right) + 1);
                 // (A picture can be wider than the column.)
-                if (fitted - width).abs() > 0.5 {
+                if (fitted - width).abs() > EPS {
                     width = fitted;
                     items.clear();
                     probe = counter.clone();
@@ -1576,8 +1577,8 @@ fn floating_images(
             let line = eng.para_layout(doc, para, col.1, None, None).lines.first().map_or(0.0, |l| l.height);
             let mut left = rx0;
             loop {
-                let next = areas.iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
-                if next <= left + 0.01 {
+                let next = areas.iter().filter(|e| !e.full && e.y0 < top + line - EPS && e.y1 > top + EPS && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                if next <= left + EPS {
                     break left;
                 }
                 if next > rx1 - 18.0 {
@@ -1689,10 +1690,10 @@ fn floating_images(
         for _ in 0..16 {
             let (x0, y0, w, h) = (x - pad[0], y - pad[1], w + pad[0] + pad[2], h + pad[1] + pad[3]);
             let hit = placed.iter().find(|pf| {
-                !(a.allow_overlap && pf.allow_overlap) && pf.wrapped == wrapped && x0 < pf.x1 - 0.5 && x0 + w > pf.x0 + 0.5 && y0 < pf.y1 - 0.5 && y0 + h > pf.y0 + 0.5
+                !(a.allow_overlap && pf.allow_overlap) && pf.wrapped == wrapped && x0 < pf.x1 - EPS && x0 + w > pf.x0 + EPS && y0 < pf.y1 - EPS && y0 + h > pf.y0 + EPS
             });
             let Some(pf) = hit else { break };
-            let beside = |edge: f32| pf.x1 + w <= edge + 0.5;
+            let beside = |edge: f32| pf.x1 + w <= edge + EPS;
             let edge = if in_cell_box.is_some() {
                 rx1
             } else if !legacy {
@@ -1758,7 +1759,7 @@ fn floating_images(
                 // Before Word 2013 nothing makes room for one all of whose polygon is in the page's side
                 // margins, however far it keeps text away (measured in Word).
                 let (x0, x1) = excl[from..].iter().fold((f32::MAX, f32::MIN), |(a, b), e| (a.min(e.x0 + d[2]), b.max(e.x1 - d[3])));
-                if legacy && in_cell_box.is_none() && (x1 < fr.ml - 0.1 || x0 > fr.w - fr.mr - 0.1) {
+                if legacy && in_cell_box.is_none() && (x1 < fr.ml - EPS || x0 > fr.w - fr.mr - EPS) {
                     excl.truncate(from);
                 }
                 // Before Word 2013 rows go below the object's effects too, where they're below its
@@ -1854,7 +1855,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                     && let Some(prev) = excl.last_mut()
                     && (prev.x0 - x0).abs() < 0.5
                     && (prev.x1 - x1).abs() < 0.5
-                    && (prev.y1 - d[1] - s0).abs() < 0.05
+                    && (prev.y1 - d[1] - s0).abs() < EPS
                 {
                     prev.y1 = y1;
                 } else {
@@ -1875,7 +1876,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
             let mut merged: Vec<(f32, f32)> = Vec::new();
             for (a, b) in segs {
                 if let Some(last) = merged.last_mut()
-                    && a <= last.1 + 0.25
+                    && a <= last.1 + EPS
                 {
                     last.1 = last.1.max(b);
                 } else {
@@ -1883,7 +1884,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                 }
             }
             for (x0, x1) in merged {
-                let above = excl[start_len..].iter_mut().rev().find(|e| (e.x0 - x0).abs() < 0.5 && (e.x1 - x1).abs() < 0.5 && (e.y1 - d[1] - s0).abs() < 0.05);
+                let above = excl[start_len..].iter_mut().rev().find(|e| (e.x0 - x0).abs() < 0.5 && (e.x1 - x1).abs() < 0.5 && (e.y1 - d[1] - s0).abs() < EPS);
                 match above {
                     Some(e) => e.y1 = y1,
                     None => excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true, out: 0.0 }),
@@ -2262,7 +2263,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, (px, py, pw, 
 /// Text blocks with every font size scaled by `k` (paragraphs only; their layout cache key is
 /// changed to match).
 fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
-    if (k - 1.0).abs() < 0.01 {
+    if (k - 1.0).abs() < 0.0001 {
         return blocks.to_vec();
     }
     let scale = |c: &Arc<CharProps>| {
@@ -2810,7 +2811,7 @@ fn layout_unpaged_pass(
                     let last = i + 1 == blocks.len();
                     let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
                     for _ in 0..4 {
-                        let span = pl.height + wrap_after + 1.0;
+                        let span = pl.height + wrap_after;
                         let mut bands: Vec<Band> = box_excl
                             .iter()
                             .chain(below())
@@ -2822,7 +2823,7 @@ fn layout_unpaged_pass(
                         }
                         join.clear(&mut bands, &pl);
                         let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, [wrap_before, wrap_after]);
-                        let grew = next_pl.height > pl.height + 0.5;
+                        let grew = next_pl.height > pl.height;
                         pl = next_pl;
                         if !grew {
                             break;
@@ -4337,7 +4338,7 @@ impl<'a> Paginator<'a> {
                 let mid = (low + high) / 2.0;
                 if place(self, mid) { high = mid } else { low = mid }
             }
-            place(self, high + 0.5);
+            place(self, high);
             even = Some(spread(self)).filter(|&h| h < hi);
         }
         // Where the text doesn't fit so, the columns grow by the average height of the lines that did until it
@@ -4361,7 +4362,7 @@ impl<'a> Paginator<'a> {
             if place(self, mid) { hi = mid } else { lo = mid }
         }
         if !placed {
-            place(self, hi + 0.5);
+            place(self, hi);
         }
         self.balanced = None;
         self.balance = None;
@@ -4760,13 +4761,13 @@ impl<'a> Paginator<'a> {
         }
         let mut pl = base.clone();
         for _ in 0..64 {
-            let mut bands = self.bands(before_up, pl.height + wrap_after + 1.0, 0.0);
+            let mut bands = self.bands(before_up, pl.height + wrap_after, 0.0);
             if bands.is_empty() {
                 return pl;
             }
             join.clear(&mut bands, &pl);
             let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]);
-            let grew = next.height > pl.height + 0.5;
+            let grew = next.height > pl.height;
             pl = next;
             if !grew {
                 break;
@@ -5351,7 +5352,7 @@ impl<'a> Paginator<'a> {
             return;
         }
         let end_y = self.max_y.max(self.y + self.pending_after);
-        if end_y <= self.region_top + 1.0 {
+        if end_y <= self.region_top {
             return;
         }
         let y0 = self.region_top;
@@ -5613,7 +5614,7 @@ impl<'a> Paginator<'a> {
                 // (Their notes need room too.)
                 ids.extend(Self::line_footnotes(&current, text, li));
                 let line = &current.lines[li];
-                if y + self.fit_height(line) > self.bottom - self.notes_need(eng, &ids) + SNUG {
+                if y + self.fit_height(line) > self.bottom - self.notes_need(eng, &ids) + EPS {
                     return ends(chain, &paras, if forced.is_some() { from } else { li });
                 }
                 y += line.height;
@@ -5707,8 +5708,8 @@ impl<'a> Paginator<'a> {
                     self.excl.push(Excl {
                         x0: cap_x,
                         x1: cap_x + cap_w + cap_space,
-                        y0: self.y - 1.0,
-                        y1: self.y + cap_h - 1.0,
+                        y0: self.y,
+                        y1: self.y + cap_h,
                         full: false,
                         side: WrapSide::Right,
                        poly: false,
@@ -5853,7 +5854,7 @@ impl<'a> Paginator<'a> {
                 chain.end_in(block) == Some(0)
             } else {
                 let ids: Vec<u32> = if g.keep_lines { (0..n0).flat_map(|i| Self::line_footnotes(&pl, para, i)).collect() } else { Vec::new() };
-                self.y + need > self.bottom - self.notes_need(eng, &ids) + SNUG
+                self.y + need > self.bottom - self.notes_need(eng, &ids) + EPS
             };
             if over && !stays {
                 self.advance(eng, false);
@@ -5921,8 +5922,8 @@ impl<'a> Paginator<'a> {
                 self.excl.push(Excl {
                     x0: cap_x,
                     x1: cap_x + cap_w + cap_space,
-                    y0: self.y - 1.0,
-                    y1: self.y + cap_h - 1.0,
+                    y0: self.y,
+                    y1: self.y + cap_h,
                     full: false,
                     side: WrapSide::Right,
                    poly: false,
@@ -6008,7 +6009,7 @@ impl<'a> Paginator<'a> {
                     let bare = plain.clone();
                     let down = plain.lines[start].top;
                     for _ in 0..64 {
-                        let mut bands = self.bands(0.0, plain.height - down + wrap_after + 1.0, down);
+                        let mut bands = self.bands(0.0, plain.height - down + wrap_after, down);
                         for b in &mut bands {
                             b.top = b.top.max(down);
                         }
@@ -6016,7 +6017,7 @@ impl<'a> Paginator<'a> {
                             break;
                         }
                         let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, [0.0, wrap_after]);
-                        let grew = next.height > plain.height + 0.5;
+                        let grew = next.height > plain.height;
                         plain = next;
                         rewrapped = true;
                         if !grew {
@@ -6129,8 +6130,7 @@ impl<'a> Paginator<'a> {
                 // (The space before a line that is only a break needs no room: measured in Word.)
                 let line_top = if end == 0 && only_break(&pl, 0) { yy - before } else { yy };
                 // One 1/4096 pt too many moves the line to the next page (measured in Word).
-                let tolerance = SNUG;
-                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + tolerance && (self.footnote_defer.is_empty() || self.at_top);
+                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + EPS && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first
@@ -6326,8 +6326,8 @@ impl<'a> Paginator<'a> {
                             let (from, to) = (oy + l.top + l.gap, oy + l.top + l.height);
                             // (Also where an indent clears the float.)
                             let cleared = || {
-                                let on_line = self.excl.iter().filter(|e| !e.poly && e.y0 < to - 0.01 && e.wrap_bottom() > from + 0.01);
-                                on_line.map(|e| e.x1 - self.col_x).filter(|&x| x <= l.left + 0.01).fold(0.0, f32::max)
+                                let on_line = self.excl.iter().filter(|e| !e.poly && e.y0 < to - EPS && e.wrap_bottom() > from + EPS);
+                                on_line.map(|e| e.x1 - self.col_x).filter(|&x| x <= l.left + EPS).fold(0.0, f32::max)
                             };
                             let edge = match l.beside.iter().find(|s| s.1 >= l.left) {
                                 _ if pl.geom.bidi => 0.0,
@@ -6828,7 +6828,7 @@ impl<'a> Paginator<'a> {
                             let available = self.bottom - self.y - self.footnote_h;
                             if available > EPS { available } else { remaining_h }
                         } else {
-                            (self.bottom - self.y - self.footnote_h).max(if self.at_top { 24.0 } else { EPS })
+                            (self.bottom - self.y - self.footnote_h).max(EPS)
                         };
                         let inner_lead = if cut_y > EPS { inner_around(row, cut_y, 0).1 } else { 0.0 };
                         let space = (space - lead - inner_lead).max(EPS);
@@ -7343,7 +7343,7 @@ impl<'a> Paginator<'a> {
                 let up = if late && k > ri { 2.0 * EPS } else { 0.0 };
                 for e in o.excl {
                     // (A row that touches a square one goes beside or below it too.)
-                    let e = Excl { y0: e.y0 + dy - if e.poly { up } else { 0.5 }, y1: e.y1 + dy, ..e };
+                    let e = Excl { y0: e.y0 + dy - if e.poly { up } else { EPS }, y1: e.y1 + dy, ..e };
                     if e.poly && k == ri && late && !above { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
             }
@@ -7379,7 +7379,7 @@ impl<'a> Paginator<'a> {
             let mut near: Vec<&Excl> = self.excl.iter().chain(&self.rooms).filter(|e| !(late && e.poly && e.y0 > at.1 - EPS) && e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 + e.out > at.1 + EPS).collect();
             // (A centered one always is in the middle of its gap.)
             let moves = tl.align == Some(Align::Center) && !near.is_empty();
-            if !moves && !near.iter().any(|e| e.full || e.x0 < right - 0.1 && e.x1 > left + 0.1 || side(e) == if e.x1 <= left + 0.1 { WrapSide::Left } else { WrapSide::Right }) {
+            if !moves && !near.iter().any(|e| e.full || e.x0 < right - EPS && e.x1 > left + EPS || side(e) == if e.x1 <= left + EPS { WrapSide::Left } else { WrapSide::Right }) {
                 break;
             }
             near.sort_by(|a, b| a.x0.total_cmp(&b.x0));
@@ -7402,7 +7402,7 @@ impl<'a> Paginator<'a> {
                 gaps.retain(|(a, b)| b - a >= least);
                 gaps.truncate(1);
             }
-            let fits = gaps.into_iter().find(|(a, b)| b - a > 0.0 && need <= b - a + 0.1);
+            let fits = gaps.into_iter().find(|(a, b)| b - a > 0.0 && need <= b - a + EPS);
             at = match fits {
                 Some((a, b)) => {
                     let place = match tl.align {
@@ -7453,7 +7453,7 @@ impl<'a> Paginator<'a> {
         let (start, mut y, mut n, mut h) = (y, y, n0, h0);
         for _ in 0..16 {
             let hit = self.placed_floats.iter().chain(&self.placed_others).find(|o| {
-                o.wrapped && x0 < o.x1 - 0.5 && x1 > o.x0 + 0.5 && y < o.y1 - 0.5 && y + h > o.y0 + 0.5
+                o.wrapped && x0 < o.x1 - EPS && x1 > o.x0 + EPS && y < o.y1 - EPS && y + h > o.y0 + EPS
             });
             let Some(o) = hit else { break };
             if o.y1 + h0 <= lowest + EPS {

@@ -1727,7 +1727,7 @@ impl Shaper {
                         // (Letter spacing counts twice, as for East Asian letters.)
                         let spacing = if own { st.letter_spacing } else { st.letter_spacing * 2.0 };
                         let more = (st.size * em + spacing) * st.scale_x - c.adv;
-                        if more.abs() < 0.01 {
+                        if more.abs() < 0.0002 {
                             continue;
                         }
                         // They're drawn with what they have more as letter spacing.
@@ -1992,7 +1992,7 @@ impl Shaper {
                     let natural = cl.advance() - st.letter_spacing;
                     let filled = over.filter(|(_, pair)| !pair && natural > 0.0 && text[r.clone()].starts_with(is_arabic) && arabic_font(st).is_none());
                     let mut squeeze = filled.map_or(1.0, |(em, _)| em * run.font_size() / natural);
-                    if (squeeze - 1.0).abs() < 0.01 || cl.glyphs().any(|g| g.advance > natural * 1.01) {
+                    if (squeeze - 1.0).abs() < 0.0001 || cl.glyphs().any(|g| g.advance > natural * 1.01) {
                         squeeze = 1.0;
                     }
                     // Keep a substitute fraction within the original glyph's width.

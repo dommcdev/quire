@@ -133,6 +133,20 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 - **Table cells.** Rows and cells are in whole 1/4096 pt like pages and paragraphs: each margin, least height and cell spacing is rounded by itself, then added. Where their edges go isn't measured.
 - What [word-text.md](word-text.md#unexplained) lists as unexplained.
 
+## Old tolerances
+
+Each was tried without on all visible references once heights were whole units. Gone, as nothing got worse: 0.01 pt for heights, the page's end and tab stops; 0.05 to 1 pt around wrapped objects, tables beside them, columns and drop caps; the hyphenation limit of 0.418 word widths (the measured rule for whole words covers it); the least line spacing of 0.06 (Word sets `w:line="14"` as 14/240); 0.28 em for the space after a list label (it's the font's own).
+
+**Kept, as they stand for something:** 0.0001 pt past a line's edge (measured in Word); rounding points to the twips or font units they come from (`f32` loses a little); the side room of cut-off text frames (measured in Word).
+
+**In doubt:**
+
+- 0.05 pt more width for text boxes without wrapping, and 0.5 pt before a shape grows to its text: some documents get closer without, others further away.
+- 0.25 pt in the least width of an autofit column: ten documents get further away without, three closer.
+- 1 pt for what counts as a row's bottom edge when a page break parts it: one document gets much worse without.
+- 12 pt for the height of objects in notes that go on to the next page, and 0.82 em for old drop caps' baseline: no reference shows them.
+- Rise and size of raised and lowered text in Palatino Linotype, Arial Narrow, Century Gothic, Corbel, Consolas and fonts without their own numbers: estimates, not the fonts' metrics.
+
 ## Risks
 
 - **Rules tuned to unrounded output** will shift at steps 3 and 4. Expect tests to fail that were never exact.

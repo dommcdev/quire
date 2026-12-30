@@ -24,7 +24,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
   - [x] Precision: line measurements as fine as Word's.
   - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in both. Page ends and tables are in the same units.
   - [x] Pages and tables: same units.
-- [ ] Recheck old rules that may only hide the errors fixed above.
+- [x] Recheck old rules that may only hide the errors fixed above. What's in doubt is in [docs/research/placement-plan.md](docs/research/placement-plan.md#old-tolerances).
 - [x] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages. Done on 29 December 2026: 24 new documents, 62 pages, exact at 150 and 600 dpi through `quire-cli pdf`.
 
 ## Keep for later
