@@ -98,7 +98,7 @@ OUT=$(mktemp -d /tmp/opencode/quire-run.XXXXXX)
 
 ## Spare the disk
 
-Each crate's tests are one program, listed in `tests/main.rs`; a test fails if a file is missing there. As 624 separate programs, one test run after a layout edit wrote about 15 GB. Don't add `[[test]]` targets. Worktrees in the lab keep build files in memory: `../quire-swarm/.cargo/config.toml` sets `build.build-dir` to `/tmp/quire-build`. Use one profile, don't copy or delete `target/` to force a rebuild, and test only what you changed until the end.
+Each crate's tests are one program, listed in `tests/main.rs`; a test fails if a file is missing there. As 624 separate programs, one test run after a layout edit wrote about 15 GB. Don't add `[[test]]` targets. Worktrees in the lab build without incremental files (`../quire-swarm/.cargo/config.toml`), so a full test run after a layout edit writes about 190 MB. Delete `target/` when a worktree is finished. Use one profile, don't copy or delete `target/` to force a rebuild, and test only what you changed until the end.
 
 ## Submit a compatibility fix
 
