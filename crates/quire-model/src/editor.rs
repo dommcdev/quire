@@ -820,11 +820,16 @@ impl Editor {
         let start = p.clone();
         let n = blocks.len();
         let whole = whole_field_markers(&blocks);
+        let mut after_table = false;
         for (i, b) in blocks.into_iter().enumerate() {
+            // (A table is followed by a paragraph already.)
+            let split = !std::mem::replace(&mut after_table, matches!(b, Block::Table(_))) && i > 0;
             match b {
                 Block::Para(src) => {
                     if i > 0 {
-                        p = self.doc.split_paragraph(&p, false);
+                        if split {
+                            p = self.doc.split_paragraph(&p, false);
+                        }
                         // A pasted whole paragraph brings its paragraph formatting.
                         if let Some(dst) = self.doc.para_mut(p.story, &p.path)
                             && dst.is_empty()
@@ -864,6 +869,9 @@ impl Editor {
                     }
                 }
                 Block::Table(t) => {
+                    if split {
+                        p = self.doc.split_paragraph(&p, false);
+                    }
                     p = self.doc.insert_block(&p, Block::Table(t));
                     // Leave the caret after the table.
                     if let Some((tp, _, _)) = Document::enclosing_table(&p.path) {
@@ -1489,7 +1497,35 @@ impl Editor {
         let sel = self.with_whole_fields(sel);
         let (a, b) = (sel.start(), sel.end());
         let mut out = Vec::new();
+        // A table with everything in it selected, beside something else, is copied as one.
+        let level = a.path.iter().zip(b.path.iter()).take_while(|(x, y)| x == y).count();
+        let is_whole = |t: &Path| {
+            let paths = self.doc.para_paths(a.story);
+            let mut inside = paths.iter().filter(|p| p.starts_with(t));
+            let first = inside.next();
+            let at = |path: &Path, offset| Pos { story: a.story, path: path.clone(), offset };
+            first.is_some_and(|first| {
+                let last = inside.last().unwrap_or(first);
+                *a <= at(first, 0) && *b >= at(last, self.doc.para(a.story, last).map_or(0, |p| p.len() as u32))
+            })
+        };
+        let mut table: Option<(Path, bool)> = None;
         for path in self.doc.paras_in(a, b) {
+            if level % 3 == 0 && path.len() > level + 1 {
+                let t: Path = path[..=level].into();
+                if table.as_ref().is_none_or(|x| x.0 != t) {
+                    let whole = is_whole(&t);
+                    if whole && let Some(copy) = self.doc.table(a.story, &t) {
+                        let mut copy = [Block::Table(Arc::new(copy.clone()))];
+                        without_marks(&mut copy);
+                        out.extend(copy);
+                    }
+                    table = Some((t, whole));
+                }
+                if table.as_ref().is_some_and(|t| t.1) {
+                    continue;
+                }
+            }
             let Some(p) = self.doc.para(a.story, &path) else { continue };
             let mut q = p.clone();
             let e = if path == b.path { b.off().min(q.len()) } else { q.len() };
@@ -1561,6 +1597,33 @@ impl Editor {
         let chars_no_sp = text.chars().filter(|c| !c.is_whitespace()).count();
         let paras = text.lines().filter(|l| !l.trim().is_empty()).count();
         (words, chars, chars_no_sp, paras)
+    }
+}
+
+/// Leaves out what a copied table shares with no other: content controls, bookmarks and the ends of
+/// comments. Pasted paragraphs leave them behind too.
+fn without_marks(blocks: &mut [Block]) {
+    let mut fields = whole_field_markers(blocks);
+    for (b, fields) in blocks.iter_mut().zip(&mut fields) {
+        match b {
+            Block::Para(p) => {
+                let p = Arc::make_mut(p);
+                (p.sdt, p.markers) = (None, std::mem::take(fields));
+                p.touch();
+            }
+            Block::Table(t) => {
+                let t = Arc::make_mut(t);
+                t.props.sdt = None;
+                for row in &mut t.rows {
+                    row.props.sdt = None;
+                    for cell in &mut row.cells {
+                        cell.props.sdt = None;
+                        without_marks(&mut cell.blocks);
+                    }
+                }
+                t.touch();
+            }
+        }
     }
 }
 

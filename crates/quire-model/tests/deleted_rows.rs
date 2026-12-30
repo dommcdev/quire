@@ -81,3 +81,28 @@ fn a_deleted_cell_end_takes_the_next_cells_properties() {
     let got: Vec<_> = t.rows[0].cells.iter().map(|c| c.blocks[0].as_para().unwrap()).map(|p| (p.props.align, p.props.space_after)).collect();
     assert_eq!(got, [(Some(Align::Right), Some(400)), (Some(Align::Right), Some(400)), (None, Some(160))]);
 }
+
+/// Copied or dragged with the text around it, a table stays one, and so do the empty paragraphs beside it.
+#[test]
+fn a_table_among_copied_text_stays_whole() {
+    let mut table = Table::new(2, 2, 6000, Default::default());
+    table.rows[1].cells[1].props.shading = Some(Some(Rgb(0x123456)));
+    let table = Block::Table(Arc::new(table));
+    let para = |t: &str| Block::para(Paragraph::new(t, Default::default()));
+    let body = vec![para("a"), para(""), table, para(""), para("b"), para("end")];
+    let shape = |d: &Document| d.body.iter().map(|b| b.as_para().map_or("table".to_owned(), |p| p.text.clone())).collect::<Vec<_>>();
+    let mut e = Editor::new(Document { body, ..Default::default() });
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[4], 1) };
+    let copied = e.selected_blocks();
+    let original = e.doc.clone();
+    e.sel = Selection::caret(Pos::body(&[5], 3));
+    e.paste_blocks(copied);
+    assert_eq!(shape(&e.doc), ["a", "", "table", "", "b", "enda", "", "table", "", "b"]);
+    let Block::Table(t) = &e.doc.body[7] else { panic!() };
+    assert_eq!(t.rows[1].cells[1].props.shading, Some(Some(Rgb(0x123456))));
+
+    let mut e = Editor::new(original);
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[4], 1) };
+    assert!(e.move_selection(Pos::body(&[5], 3)));
+    assert_eq!(shape(&e.doc), ["", "enda", "", "table", "", "b"]);
+}
