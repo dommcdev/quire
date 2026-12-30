@@ -11,6 +11,7 @@ mod chart;
 mod chart_fonts;
 mod databind;
 mod read;
+mod stretch;
 pub mod validate;
 mod wordart;
 mod write;

@@ -4052,6 +4052,7 @@ dependencies = [
  "image",
  "quick-xml",
  "quire-model",
+ "quire-place",
  "resvg",
  "rustc-hash 2.1.4",
  "zip 2.6.1",

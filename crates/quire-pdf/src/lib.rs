@@ -87,7 +87,7 @@ fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
 /// A paragraph's characters on a page, for where Word cuts its text operations.
 struct Chars {
     chars: Vec<char>,
-    /// Where the runs that look alike start. What goes on from the page before starts one.
+    /// Where the runs start. What goes on from the page before starts one.
     runs: Vec<usize>,
 }
 
@@ -96,8 +96,27 @@ impl Chars {
         let sh = &pp.layout.shaped;
         let at = |byte: usize| sh.text[..byte].chars().count();
         let changes = sh.clusters.windows(2).filter(|w| w[0].style != w[1].style).map(|w| at(w[1].start as usize));
-        let start = at(pp.layout.lines[pp.lines.start as usize].bytes.start as usize);
-        Self { runs: [0, start].into_iter().chain(changes).collect(), chars: sh.text.chars().collect() }
+        let line = |i: u32| at(pp.layout.lines[i as usize].bytes.start as usize);
+        let own = sh.runs.iter().map(|&r| at(r as usize));
+        let chars: Vec<char> = sh.text.chars().collect();
+        // A tab or an object is a run of its own, and so is what follows it or a line break.
+        let signs = chars.iter().enumerate().flat_map(|(i, c)| match c {
+            '\t' => i..i + 1,
+            '\n' => i + 1..i + 2,
+            &quire_model::OBJ => i..i + 2,
+            _ => 0..0,
+        });
+        let mut runs: Vec<usize> = [0, line(pp.lines.start)].into_iter().chain(changes).chain(own).chain(signs).collect();
+        if pp.layout.geom.legacy && sh.text.len() > 512 {
+            for i in pp.lines.start + 1..pp.lines.end {
+                let start = line(i);
+                let run = runs.iter().copied().filter(|&r| r <= start).max().unwrap_or(0);
+                if quire_place::pdf::restarts(run, start) {
+                    runs.push(start);
+                }
+            }
+        }
+        Self { runs, chars }
     }
 
     /// The glyphs each operation starts with, and their number.

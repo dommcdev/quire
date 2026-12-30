@@ -467,10 +467,15 @@ mod tests {
 
     #[test]
     fn documents_are_read_in_stretches() {
-        assert_eq!(pdf::stretches(&[0, 200, 508, 600, 1020], 1100), [508, 1020]);
-        assert_eq!(pdf::stretches(&[0, 200, 509, 600], 700), [200]);
-        assert_eq!(pdf::stretches(&[0, 900, 950], 1000), [900]);
-        assert_eq!(pdf::stretches(&[], 0), [0; 0]);
+        let starts = |runs: &[usize]| {
+            let mut s = pdf::Stretches::default();
+            runs.iter().map(|&r| s.run(r)).collect::<Vec<_>>()
+        };
+        assert_eq!(starts(&[200, 308, 92, 420, 80]), [false, false, true, false, true]);
+        assert_eq!(starts(&[200, 309, 91]), [false, true, false]);
+        // A long run is a stretch by itself.
+        assert_eq!(starts(&[900, 50, 50]), [false, true, false]);
+        assert_eq!(starts(&[100, 900, 512, 1]), [false, true, true, true]);
     }
 
     #[test]
@@ -487,6 +492,11 @@ mod tests {
             [250, 256, 257]
         );
         assert_eq!(cut("", 0..0, &[0]), [0; 0]);
+        // A space that starts a run stands alone, and so does a hyphen that doesn't break.
+        assert_eq!(cut("two runs", 0..8, &[0, 3]), [0, 3, 4]);
+        assert_eq!(cut("a\u{2011}b\u{AD}c", 0..5, &[0]), [0, 1, 2, 4]);
+        // Before mode 15, a line that starts at character 511 counts as a run's start.
+        assert!(pdf::restarts(0, 511) && pdf::restarts(511, 1022) && !pdf::restarts(0, 512) && !pdf::restarts(0, 0));
     }
 
     #[test]

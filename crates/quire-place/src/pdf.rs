@@ -159,8 +159,8 @@ pub fn font_size(em: i32) -> f32 {
 /// Where Word starts a new text operation in `line` of a paragraph, as indices into the paragraph's
 /// characters. Each one's numbers are rounded afresh, so the cuts matter for exact output.
 ///
-/// `runs` holds where the paragraph's runs start, neighbours that look the same joined. `mode15` is
-/// Word's compatibility mode.
+/// `runs` holds where the paragraph's runs start, neighbours of the same formatting joined, and the
+/// lines that [`restarts`] says count as one. `mode15` is Word's compatibility mode.
 pub fn operations(
     paragraph: &[char],
     line: Range<usize>,
@@ -175,6 +175,9 @@ pub fn operations(
             run = runs.iter().copied().filter(|&r| r <= i).max().unwrap_or(0);
             part = i;
             starts.push(i);
+            if c == ' ' && i > line.start {
+                starts.push(i + 1);
+            }
         } else {
             let whole = (i - run).is_multiple_of(if mode15 { 256 } else { 512 });
             if whole {
@@ -190,8 +193,10 @@ pub fn operations(
             }
         }
         // Hyphens stand alone too, and so does a space after them. The 125 start again there.
-        let hyphen = |i: Option<usize>| i.and_then(|i| paragraph.get(i)) == Some(&'-');
-        if c == '-' {
+        let hyphen = |i: Option<usize>| matches!(i.and_then(|i| paragraph.get(i)), Some('-' | '\u{2011}'));
+        if c == '\u{AD}' {
+            starts.push(i + 1);
+        } else if hyphen(Some(i)) {
             if !hyphen(i.checked_sub(1)) {
                 starts.push(i);
             }
@@ -210,28 +215,39 @@ pub fn operations(
     starts
 }
 
-/// Word reads a document in stretches of whole runs, and doesn't join runs that look the same where
-/// one ends and the next begins. These are where stretches start, after the first.
-///
-/// `runs` holds where the runs of the whole text start, as they are in the file, in characters. A
-/// paragraph's mark is a character and a run of its own. `end` is the text's length.
-pub fn stretches(runs: &[usize], end: usize) -> Vec<usize> {
-    let mut out = Vec::new();
-    let (mut start, mut last) = (0, 0);
-    for &run in runs.iter().chain([&end]) {
-        let room = |start| if start == 0 { 508 } else { 512 };
-        if run - start > room(start) && last > start {
-            out.push(last);
-            start = last;
+/// Word reads a document in stretches of whole runs, of at most 508 characters for the first and 512
+/// for the others. It joins neighbouring runs of the same formatting, but not where one stretch ends
+/// and the next begins.
+#[derive(Clone, Default, Debug)]
+pub struct Stretches {
+    start: usize,
+    at: usize,
+}
+
+impl Stretches {
+    /// Counts the next run, of `len` characters (a paragraph's mark is a run of its own), and says
+    /// whether a stretch starts with it.
+    pub fn run(&mut self, len: usize) -> bool {
+        let over = |s: &Self| s.at + len - s.start > if s.start == 0 { 508 } else { 512 };
+        // (After a run that is a stretch by itself the next one starts anyway.)
+        let starts = if self.at > self.start { over(self) } else { self.at > 0 };
+        if starts {
+            self.start = self.at;
         }
         // A longer run is a stretch by itself.
-        if run - start > room(start) && run < end {
-            out.push(run);
-            start = run;
+        let long = over(self);
+        self.at += len;
+        if long {
+            self.start = self.at;
         }
-        last = run;
+        starts
     }
-    out
+}
+
+/// Before mode 15, Word doesn't start an operation one character after a line's start: the line that
+/// starts at `line` counts as the start of its run then, which was `run`.
+pub fn restarts(run: usize, line: usize) -> bool {
+    line > run && (line + 1 - run).is_multiple_of(512)
 }
 
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and

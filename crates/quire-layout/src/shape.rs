@@ -444,6 +444,9 @@ pub struct Shaped {
     pub(crate) join_spacing: Vec<LineSpacing>,
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
+    /// Where its runs start, after the first, and content controls start and end: Word prints them
+    /// apart even if they look the same.
+    pub runs: Vec<u32>,
     pub clusters: Vec<Cluster>,
     /// In the order of the text. A ligature's is at its first cluster; its others have none.
     pub glyphs: Vec<ShapedGlyph>,
@@ -1870,6 +1873,8 @@ impl Shaper {
             }
             _ => None,
         };
+        let controls = para.markers.iter().filter(|m| matches!(&m.kind, MarkerKind::WrapOpen { xml, .. } | MarkerKind::WrapClose { xml, .. } if xml.contains("w:sdt"))).map(|m| m.at);
+        let runs = para.runs.split_last().map_or(&[][..], |(_, r)| r).iter().map(|r| r.end).chain(controls).collect();
         Shaped {
             wrap_kerns: if doc.settings.compat_mode >= 15 { self.wrap_kerning(&text, &styles, &clusters) } else { Vec::new() },
             mark_width,
@@ -1879,6 +1884,7 @@ impl Shaper {
             // Omitting any of these leaves just the preview in Word.
             ole_payload: ole.is_some_and(|tag| [" r:id=", " ProgID=", " ShapeID=", " ObjectID="].iter().all(|attr| tag.contains(attr))),
             join_spacing,
+            runs,
             text,
             clusters,
             glyphs,

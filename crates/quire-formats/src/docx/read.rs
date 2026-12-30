@@ -8,6 +8,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
+use super::stretch::Stretch;
 use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_COMMENTS_EXTENSIBLE, REL_COMMENTS_IDS, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME, REL_WEB_SETTINGS};
 use crate::Error;
 use crate::xml::{self, El, Node};
@@ -32,7 +33,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_instructions: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
+    let mut r = Reader { pkg: &pkg, stretch: Stretch::new(), stretch_starts: Vec::new(), rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_instructions: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -189,6 +190,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     final_sect = Some(r.read_section(&el));
                 }
             } else {
+                r.stretch.pass(&el, &r.rels);
                 r.read_block_el(&el, &mut blocks, &mut fields, true);
             }
         },
@@ -828,6 +830,9 @@ struct Reader<'a> {
     turns: bool,
     /// The names and ids of the document's styles, in lower case.
     style_names: std::collections::HashSet<String>,
+    stretch: Stretch,
+    /// Where the paragraph's runs that start a stretch do.
+    stretch_starts: Vec<usize>,
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
@@ -2226,6 +2231,7 @@ impl Reader<'_> {
     fn read_para(&mut self, e: &El, fields: &mut FieldState, top: bool) -> Paragraph {
         let mut p = Paragraph::default();
         let enclosing = self.enclosing.take();
+        let around = std::mem::take(&mut self.stretch_starts);
         if let Some(ppr) = e.child("w:pPr") {
             let (props, mark, _) = self.read_ppr(ppr);
             p.props = props;
@@ -2250,6 +2256,11 @@ impl Reader<'_> {
         self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
         // Flush a field still open at the paragraph end: its result so far stays as text.
         p.normalize_runs();
+        for at in std::mem::replace(&mut self.stretch_starts, around) {
+            if p.text.is_char_boundary(at) {
+                p.split_run_at(at);
+            }
+        }
         p.check();
         p
     }
@@ -2258,7 +2269,12 @@ impl Reader<'_> {
     fn read_inline(&mut self, parent: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>, _base: &Arc<CharProps>) {
         for e in parent.elements() {
             match e.name.as_str() {
-                "w:r" => self.read_run(e, p, fields, link),
+                "w:r" => {
+                    if self.stretch.starts_at(e) {
+                        self.stretch_starts.push(p.len());
+                    }
+                    self.read_run(e, p, fields, link)
+                }
                 // Outside a run (PHPWord writes breaks so) Word takes these as if in one of their own; it
                 // ignores a tab, and doesn't open text (measured in Word).
                 "w:br" | "w:sym" => {
