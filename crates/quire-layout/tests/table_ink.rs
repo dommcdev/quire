@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use quire_layout::print::Rule;
-use quire_model::Rgb;
+use quire_layout::{Engine, Item};
+use quire_model::*;
 use quire_place::pdf::Page;
 
 #[test]
@@ -61,6 +64,157 @@ fn single_borders_on_letter() {
             [72.504, 719.52, 119.54, 0.48],
             [192.05, 719.52, 0.48, 0.48],
             [72.024, 704.5, 0.48, 15.024],
+        ]
+    );
+}
+
+#[test]
+fn solid_cell_fill_and_line_background() {
+    // Word 16.0.20729, mode 15, g-3. Word paints the cell and the area
+    // behind the line separately, with the cell borders excluded.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let mut table = Table::new(3, 2, 4800, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth {
+        w: 4800,
+        kind: WidthType::Dxa,
+    };
+    table.props.cell_margins = Margins {
+        top: Some(0),
+        bottom: Some(0),
+        left: Some(108),
+        right: Some(108),
+    };
+    let border = Some(Border {
+        style: BorderStyle::Single,
+        size: 4,
+        space: 0,
+        color: Color::Rgb(Rgb(0x113355)),
+    });
+    table.props.borders = Some(Borders {
+        left: border,
+        top: border,
+        right: border,
+        bottom: border,
+        between: border,
+        inside_v: border,
+        ..Default::default()
+    });
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            let mut para = Paragraph::new("A0000", Arc::default());
+            para.props.line = Some(LineSpacing::Exact(300));
+            para.props.space_before = Some(0);
+            para.props.space_after = Some(0);
+            cell.blocks = vec![Block::para(para)];
+            cell.props.shading = Some(Some(Rgb(0xBBFFDD)));
+        }
+    }
+    doc.body = vec![Block::Table(Arc::new(table))];
+    let layout = Engine::new().layout(&doc);
+    let page = Page::new(12240.0, 15840.0);
+    let mut rects = Vec::new();
+    let cell = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Rect {
+                x,
+                y,
+                w,
+                h,
+                color,
+                cell: Some(cell),
+            } => Some((x, y, w, h, color, cell)),
+            _ => None,
+        })
+        .unwrap();
+    let (x, y, w, h, color, shade) = cell;
+    shade.bars(*x, *y, *w, *h, *color, |bar| {
+        rects.push(page.bar_f32(bar.edges))
+    });
+    assert_eq!(
+        rects,
+        [
+            [72.504, 704.5, 119.54, 15.024],
+            [77.664, 704.5, 109.2, 15.024]
+        ]
+    );
+}
+
+#[test]
+fn shared_border_compares_size_times_style_weight() {
+    // rank-13/14 and rank-31/32: these are the two sides of the measured
+    // ties against a size-4 dotDash and triple in Word 16.0.20729.
+    let red = Rgb(0xFF0000);
+    let blue = Rgb(0x0000FF);
+    let mut engine = Engine::new();
+    for (style, tie) in [
+        (BorderStyle::Other("dotDash"), 32),
+        (BorderStyle::Other("triple"), 40),
+    ] {
+        for (size, winner) in [(tie, blue), (tie + 1, red)] {
+            let mut doc = Document::default();
+            Arc::make_mut(&mut doc.settings).compat_mode = 15;
+            let mut table = Table::new(2, 1, 2400, Arc::default());
+            table.props.borders = None;
+            table.rows[0].cells[0].props.borders.bottom = Some(Border::single(size, red));
+            table.rows[1].cells[0].props.borders.top = Some(Border {
+                style,
+                ..Border::single(4, blue)
+            });
+            doc.body = vec![Block::Table(Arc::new(table))];
+            let layout = engine.layout(&doc);
+            let colors: Vec<_> = layout.pages[0]
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Line { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect();
+            assert!(!colors.is_empty());
+            assert!(
+                colors.iter().all(|&color| color == winner),
+                "{style:?} {size}: {colors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn isolated_triple_border_draws_three_stripes() {
+    // Word 16.0.20729, stripes-27/28: the shared size-4 triple is
+    // painted top-to-bottom horizontally, right-to-left vertically.
+    let page = Page::new(12240.0, 15840.0);
+    let rects = |horizontal, x, y, w, h, offset| {
+        let mut result = Vec::new();
+        Rule::Bands {
+            offset,
+            stroke: 4,
+            count: 3,
+            horizontal,
+        }
+        .bars(x, y, w, h, Rgb::BLACK, |b| {
+            result.push(page.bar_f32(b.edges))
+        });
+        result
+    };
+    assert_eq!(
+        rects(true, 72.0, 87.0, 120.0, 2.5, 0.0),
+        [
+            [72.024, 704.5, 120.02, 0.48],
+            [72.024, 703.54, 120.02, 0.48],
+            [72.024, 702.58, 120.02, 0.48],
+        ]
+    );
+    assert_eq!(
+        rects(false, 190.75, 72.0, 2.5, 15.0, 120.0),
+        [
+            [192.77, 704.98, 0.48, 15.024],
+            [191.81, 704.98, 0.48, 15.024],
+            [190.85, 704.98, 0.48, 15.024],
         ]
     );
 }

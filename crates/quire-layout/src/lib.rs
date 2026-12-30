@@ -146,7 +146,7 @@ impl ParaPlace {
 pub enum Item {
     Para(ParaPlace),
     /// A filled rectangle (shading, highlight backgrounds, table cell fills).
-    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb },
+    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb, cell: Option<Arc<print::CellShade>> },
     /// A rectangle filled with a pattern (striped shading).
     Pattern { x: f32, y: f32, w: f32, h: f32, pattern: ShadePattern },
     /// A border segment.
@@ -176,7 +176,7 @@ impl Item {
     pub(crate) fn shading(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>) -> Item {
         match ShadePattern::over(pattern, Some(color)) {
             Some(pattern) => Item::Pattern { x, y, w, h, pattern },
-            None => Item::Rect { x, y, w, h, color },
+            None => Item::Rect { x, y, w, h, color, cell: None },
         }
     }
 
@@ -189,7 +189,10 @@ impl Item {
 
     pub(crate) fn reshaped(&self, x: f32, y: f32, w: f32, h: f32) -> Item {
         match self {
-            Item::Rect { color, .. } => Item::Rect { x, y, w, h, color: *color },
+            Item::Rect { w: old_w, h: old_h, color, cell, .. } => Item::Rect {
+                x, y, w, h, color: *color,
+                cell: if w == *old_w && h == *old_h { cell.clone() } else { None },
+            },
             Item::Pattern { pattern, .. } => Item::Pattern { x, y, w, h, pattern: *pattern },
             it => it.clone(),
         }

@@ -2722,7 +2722,7 @@ pub fn dialog(s: &App) -> Option<El> {
                                     }
                                 }
                             }
-                            quire_layout::Item::Rect { x, y, w, h, color } => {
+                            quire_layout::Item::Rect { x, y, w, h, color, .. } => {
                                 kids.push(el().absolute(x * scale, y * scale).size((w * scale).max(0.5), (h * scale).max(0.5)).fill(Color::srgb(color.0)));
                             }
                             quire_layout::Item::Pattern { x, y, w, h, pattern } => {

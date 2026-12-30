@@ -8,7 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
-use crate::print::Rule;
+use crate::print::{CellShade, Rule};
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -823,7 +823,8 @@ fn layout_table_inner(
         .or_else(|| style.as_ref().and_then(|s| s.cell_spacing))
         .or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing))
         .map(|v| pt(v.max(0)));
-    let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0)
+        .map_or(0.0, |b| if cell_sp.is_none() { collapsed_width(b) } else { edge_width(b) });
     let first_row = over(t.rows.first().and_then(|r| r.props.borders), &borders);
     let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
     let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
@@ -881,14 +882,29 @@ fn layout_table_inner(
             && (widths().all(|w| w.kind == WidthType::Dxa && w.w > 0)
                 || t.grid.len() == ncols && widths().all(|w| w == TblWidth::default()))
     };
+    // The measured text-width and balancing rules cover rectangular
+    // inline tables. Spans and objects add their own width requests.
+    let measured = !fixed && cell_sp.is_none() && !nested && float.is_none() && marked.is_none()
+        && t.rows.iter().all(|row| {
+            row.cells.len() == ncols && row.cells.iter().all(|cell| {
+                cell.span() == 1 && cell.props.v_merge == VMerge::None
+                    && cell.props.text_dir == TextDirection::Horizontal && !no_wrap(cell)
+                    && cell.blocks.iter().all(|b| matches!(b, Block::Para(p) if p.objects.is_empty()))
+            })
+        });
     let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
         let cols = match &marked {
-            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
-            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
+            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, cell_sp, false),
+            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp, measured),
         };
-        autofit(&cols, target, room)
+        let target = target.map(|w| if measured { pt(units::pt_to_twips(w)) } else { w });
+        let mut widths = autofit(&cols, target, room);
+        if measured {
+            round_autofit(&mut widths, &cols);
+        }
+        widths
     } else if by_column {
         // Word shares the table width just like autofit,
         // but reserves the side margins plus one point instead of the longest word.
@@ -1162,13 +1178,13 @@ fn layout_table_inner(
                         r.cell = ci as u32;
                         r.x += left + sep_l + ml;
                     }
-                    items = items
-                        .iter()
-                        .map(|it| table_offset(doc, it, left + sep_l + ml, mt))
-                        .collect();
+                    // Word snaps the column offset and padding separately
+                    // before it places the text at the cell's left edge.
+                    let text_x = if measured { snap_points(left) + snap_points(ml) } else { left + sep_l + ml };
+                    items = items.iter().map(|it| table_offset(doc, it, text_x, mt)).collect();
                     fixed_items = fixed_items
                         .iter()
-                        .map(|it| table_offset(doc, it, left + sep_l + ml, mt))
+                        .map(|it| table_offset(doc, it, text_x, mt))
                         .collect();
                     // The merged cell's content constrains the combined height below,
                     // not just the row where the merge starts.
@@ -1385,6 +1401,20 @@ fn layout_table_inner(
                 }
             }
             let (x0, x1) = span_x(ri, c.col, c.col + c.span);
+            let end = c.col + c.span;
+            let left_cell = ci.checked_sub(1).and_then(|i| cells.get(i)).filter(|p| p.col + p.span == c.col);
+            let left = match left_cell {
+                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                None => c.borders.left.or(borders.left),
+            };
+            let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
+            let right = match right_cell {
+                Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                None => c.borders.right.or(borders.right),
+            };
+            let cell_tops = || tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
+            let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
+            let mut fill_at = None;
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
                     held.push(Held { items, rows: k - ri, fit });
@@ -1402,6 +1432,7 @@ fn layout_table_inner(
                     } else {
                         (x0, 0.0, x1 - x0, span_h)
                     };
+                    fill_at = Some(items.len());
                     items.push(Item::shading(sx, sy, sw, sh, s, c.shade_pattern));
                     hold(items.len() - 1..items.len(), Fit::Fill);
                 }
@@ -1473,6 +1504,41 @@ fn layout_table_inner(
                     } else {
                         (0.0, span_h)
                     };
+                    if let Some(at) = fill_at
+                        && let Item::Rect { cell, .. } = &mut items[at]
+                        && !old && !rtl && !nested && float.is_none() && cell_sp.is_none()
+                        && k == ri + 1 && c.inner.is_empty()
+                        && [left, right].into_iter().chain(cell_tops().map(|(_, b)| *b)).flatten()
+                            .all(|b| matches!(b.style, BorderStyle::None | BorderStyle::Single | BorderStyle::Thick))
+                    {
+                        let m = t.rows[ri].cells[ci].props.margins;
+                        let top_width = cell_tops().map(|(_, b)| edge_w(*b)).fold(0.0, f32::max);
+                        let grid_shift = if edge_s > 0.0 {
+                            let twips = (edge_s * 40.0) as i32;
+                            pt((twips + 1) / 2) - edge_s
+                        } else {
+                            0.0
+                        };
+                        *cell = Some(Arc::new(CellShade {
+                            offset: x + x0,
+                            grid_shift,
+                            borders: [edge_w(left), top_width, edge_w(right), bot_pad],
+                            margins: [c.ml, m.top.map_or(margins.0, high), c.mr, m.bottom.map_or(margins.2, high)],
+                            row_top: c.mt,
+                            row_bottom: mb,
+                            next_top: tops.get(ri + 1).into_iter().flatten()
+                                .filter(|(cols, _)| cols.start < end && cols.end > c.col)
+                                .map(|(_, b)| edge_w(*b)).fold(0.0, f32::max),
+                            lines: c.items.iter().filter_map(|it| match it {
+                                Item::Para(p) => Some(p),
+                                _ => None,
+                            }).flat_map(|p| p.lines.clone().map(move |i| {
+                                let line = &p.layout.lines[i as usize];
+                                let t = p.oy + line.top + dy;
+                                (t, t + line.height)
+                            })).collect(),
+                        }));
+                    }
                     let cut = exact && c.mt + c.content_h > bottom
                         || c.inner.is_empty() && c.items.iter().any(|it| sticks_out(it, x0, x1, dy));
                     if cut {
@@ -1589,24 +1655,11 @@ fn layout_table_inner(
             }
             // A shared edge prints once. Parted keeps the separate opening and
             // closing lines needed if a page ends between the two cells.
-            let end = c.col + c.span;
-            let left_cell = cells.iter().find(|p| p.col + p.span == c.col);
-            let left = match left_cell {
-                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
-                None => c.borders.left.or(borders.left),
-            };
-            let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
-            let right = match right_cell {
-                Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
-                None => c.borders.right.or(borders.right),
-            };
-            let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
-            let tops = tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
-            let tops = tops.map(|(cols, b)| {
+            let top_edges = cell_tops().map(|(cols, b)| {
                 let (from, to) = span_x(ri, cols.start, cols.end);
                 (*b, true, 0.0, from, to)
             });
-            let mut edges: Vec<_> = tops.collect();
+            let mut edges: Vec<_> = top_edges.collect();
             // Where the row below has no cells, this one's line goes on (measured in Word).
             if let Some(below) = taken.get(ri + 1) {
                 let b = c.borders.bottom.or(borders.between);
@@ -1633,6 +1686,35 @@ fn layout_table_inner(
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(edge_width).fold(0.0, f32::max);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
+                let isolated = if horizontal {
+                    k < own_tops && pos == 0.0 && edge_w(left) == 0.0 && edge_w(right) == 0.0
+                } else {
+                    row_top == 0.0 && edge_w(bottom) == 0.0
+                        && tops.get(ri + 1).is_none_or(|tops| tops.iter().all(|(_, b)| edge_w(*b) == 0.0))
+                };
+                if isolated && let Some(count) = stripe_count(b.style) {
+                    let width = collapsed_width(b);
+                    let line = Item::Line {
+                        x: if horizontal { from } else { pos - width / 2.0 },
+                        y: if horizontal { pos } else { 0.0 },
+                        w: if horizontal { to - from } else { width },
+                        h: if horizontal { width } else { row_h },
+                        color: rgb(b.color),
+                        style: Rule::Bands {
+                            offset: offset(if horizontal { from } else { pos }),
+                            stroke: ((i32::from(b.size) * 5 / 2) * 5 / 12).max(1),
+                            count,
+                            horizontal,
+                        },
+                    };
+                    if horizontal {
+                        lines.push(line);
+                    } else {
+                        if paged { others.push(line.clone()); }
+                        down.push(line);
+                    }
+                    continue;
+                }
                 let width = edge_width(b);
                 let start = if horizontal { pos } else { pos - width / 2.0 };
                 let solid = matches!(b.style, BorderStyle::Single | BorderStyle::Thick);
@@ -1849,9 +1931,18 @@ fn over(own: Option<Borders>, under: &Borders) -> Borders {
     }
 }
 
-/// The border drawn on an edge two cells share (measured in Word): any over none, solid over
-/// dashed over dotted, then the widest, the most lines and the darkest.
+/// The border drawn on a shared edge. The ink winner is separate from the space
+/// reserved for the two candidates. The `c`, `w10400` and `rank` Word trials
+/// varied widths, line styles and colours independently.
 fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
+    let weight = |style| match style {
+        BorderStyle::Dotted | BorderStyle::Dashed | BorderStyle::Single => Some(1),
+        BorderStyle::Thick => Some(2),
+        BorderStyle::Double => Some(3),
+        BorderStyle::Other("dotDash") => Some(8),
+        BorderStyle::Other("triple") => Some(10),
+        _ => None,
+    };
     let rank = |b: Border| {
         let solid = match b.style.drawn() {
             BorderStyle::Dotted => 0,
@@ -1864,21 +1955,44 @@ fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
     };
     let shown = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
     match (shown(a), shown(b)) {
-        (Some(a), Some(b)) => Some(if rank(b) > rank(a) { b } else { a }),
+        (Some(a), Some(b)) => {
+            let higher = match (weight(a.style), weight(b.style)) {
+                (Some(aw), Some(bw)) => {
+                    let rank = |border: Border, weight| {
+                        let band = match border.style {
+                            BorderStyle::Dotted => 0,
+                            BorderStyle::Dashed => 1,
+                            _ => 2,
+                        };
+                        let c = rgb(border.color);
+                        let (r, g, b) = (u32::from(c.r()), u32::from(c.g()), u32::from(c.b()));
+                        (band, u32::from(border.size) * weight, weight, std::cmp::Reverse((r + 2 * g + b, 2 * g + b, g)))
+                    };
+                    rank(b, bw) > rank(a, aw)
+                }
+                _ => rank(b) > rank(a),
+            };
+            Some(if higher { b } else { a })
+        }
         (a, b) => a.or(b),
     }
+}
+
+fn shared_candidates(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> (Option<Border>, Option<Border>) {
+    let part = a.1.is_some() && b.1.is_some();
+    (a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
 }
 
 /// The border between two cells: each side's own, else the inside one of the table style's part
 /// both are in, else that of its row of the table.
 fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> Option<Border> {
-    let part = a.1.is_some() && b.1.is_some();
-    stronger(a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
+    let (a, b) = shared_candidates(a, b, table);
+    stronger(a, b)
 }
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
 fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders) -> (f32, f32) {
-    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, collapsed_width);
     let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
     let part = ups().all(|u| u.borders.between.is_some());
     let table = if ri == 0 { table.top } else { table.between };
@@ -1977,6 +2091,20 @@ pub(crate) fn edge_width(b: Border) -> f32 {
     compound(b).map_or_else(|| b.width_pt(), |parts| parts.iter().sum())
 }
 
+fn stripe_count(style: BorderStyle) -> Option<i32> {
+    match style {
+        BorderStyle::Double => Some(2),
+        BorderStyle::Other("triple") => Some(3),
+        _ => None,
+    }
+}
+
+fn collapsed_width(b: Border) -> f32 {
+    stripe_count(b.style).map_or_else(|| edge_width(b), |count| {
+        units::twips_to_pt((i32::from(b.size) * 5 / 2) * (2 * count - 1))
+    })
+}
+
 // Word reads table indents and side margins as signed 16-bit twips, then
 // floors negative padding at zero (65000 becomes -536, 66000 becomes 464).
 fn side_margin(twips: i32) -> f32 {
@@ -2008,7 +2136,7 @@ fn separated_strokes(cell: &Borders, table: &Borders, first: bool, last: bool) -
 /// borders there, which are centred on the edges. A thicker right border of the cell before only
 /// makes the text narrower, not start later (measured in Word).
 fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders: &Borders, margins: (f32, f32, f32, f32), spaced: bool) -> Vec<Vec<(f32, f32)>> {
-    let half = |b: Option<Border>| b.filter(|b| !spaced && b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width) / 2.0;
+    let half = |b: Option<Border>| b.filter(|b| !spaced && b.style != BorderStyle::None && b.size > 0).map_or(0.0, collapsed_width) / 2.0;
     let rows = t.rows.iter().enumerate().map(|(ri, row)| {
         let borders = over(row.props.borders, borders);
         let cells: Vec<_> = row
@@ -2020,15 +2148,18 @@ fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders
                 (cell.props.borders.left.or(cond.left), cell.props.borders.right.or(cond.right), cond.inside_v)
             })
             .collect();
-        let edge = |i: usize| shared_edge((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), (borders.inside_v, borders.inside_v));
+        let edge = |i: usize| {
+            let (a, b) = shared_candidates((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), (borders.inside_v, borders.inside_v));
+            half(a).max(half(b))
+        };
         let pads = row.cells.iter().enumerate().map(|(i, cell)| {
-            let left = if i > 0 { edge(i) } else { cells[i].0.or(borders.left) };
-            let right = if i + 1 < cells.len() { edge(i + 1) } else { cells[i].1.or(borders.right) };
-            let own = if i > 0 { cells[i].0.or(cells[i].2.filter(|_| cells[i - 1].2.is_some())).or(borders.inside_v) } else { left };
+            let own = if i > 0 { cells[i].0.or(cells[i].2.filter(|_| cells[i - 1].2.is_some())).or(borders.inside_v) } else { cells[i].0.or(borders.left) };
+            let left = if i > 0 { edge(i) } else { half(own) };
+            let right = if i + 1 < cells.len() { edge(i + 1) } else { half(cells[i].1.or(borders.right)) };
             let m = cell.props.margins;
             let ml = m.left.map_or(margins.1, side_margin);
             let own = ml.max(half(own));
-            (own, m.right.map_or(margins.3, side_margin).max(half(right)) + ml.max(half(left)) - own)
+            (own, m.right.map_or(margins.3, side_margin).max(right) + ml.max(left) - own)
         });
         pads.collect()
     });
@@ -2330,6 +2461,29 @@ fn autofit(cols: &[ColWidth], target: Option<f32>, room: f32) -> Vec<f32> {
     w
 }
 
+/// Word rounds each autofit column to a twip, then corrects the total from
+/// the first column, leaving a column at its minimum alone (afmix, fitcheck).
+fn round_autofit(widths: &mut [f32], cols: &[ColWidth]) {
+    let twips = units::pt_to_twips;
+    let pt = units::twips_to_pt;
+    let mut diff = i64::from(twips(widths.iter().sum()));
+    for width in widths.iter_mut() {
+        let rounded = twips(*width);
+        diff -= i64::from(rounded);
+        *width = pt(rounded);
+    }
+    let n = widths.len();
+    for (i, (width, col)) in widths.iter_mut().zip(cols).enumerate() {
+        if diff == 0 { break; }
+        let step = diff.signum() * ((diff.abs() + (n - i) as i64 - 1) / (n - i) as i64);
+        let at = twips(*width);
+        let lower = twips(if *width + 0.025 >= col.min { col.min } else { col.pad }).min(at);
+        let step = step.max(i64::from(lower) - i64::from(at));
+        *width = pt(at + step as i32);
+        diff -= step;
+    }
+}
+
 /// The least and the widest a table in a cell may be.
 fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, page_info: Option<&crate::fields::PageInfo>, page_w: f32) -> (f32, f32) {
     let t = t.props.as_marked.as_deref().unwrap_or(t);
@@ -2340,7 +2494,7 @@ fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, 
     let borders = Borders { left: own.left.or(sb.left), right: own.right.or(sb.right), inside_v: own.inside_v.or(sb.inside_v), ..Default::default() };
     let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map(|v| units::twips_to_pt(v.max(0)));
     let between = sp.unwrap_or_default() * (2 * column_count(t) + 2) as f32;
-    let cols = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
+    let cols = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp, false);
     let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
     let min = (cols.iter().map(|c| c.min).sum::<f32>() + between).max(width.unwrap_or(0.0)) + around;
     let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum::<f32>() + between) + around;
@@ -2363,6 +2517,7 @@ fn autofit_columns(
     page_w: f32,
     room: f32,
     spacing: Option<f32>,
+    measured: bool,
 ) -> Vec<ColWidth> {
     let mut float_w = vec![0.0f32; ncols];
     let pads = side_pads(t, styled, borders, margins, spacing.is_some());
@@ -2388,7 +2543,9 @@ fn autofit_columns(
                 } else { 0.0 };
                 let pad = ml + mr + strokes - within;
                 let own = &cell.props.width;
-                let mut cw = ColWidth { min: pad + 0.25, max: pad + 0.25, ..Default::default() };
+                // Marker-free Word cases have a six-twip text minimum.
+                let blank = if measured { 0.3 } else { 0.25 };
+                let mut cw = ColWidth { min: pad + blank, max: pad + blank, ..Default::default() };
                 match own.kind {
                     WidthType::Dxa if own.w > 0 => cw.dxa = (units::twips_to_pt(own.w) - within).max(0.0),
                     WidthType::Pct if own.w > 0 => cw.pct = own.w as f32 / 5000.0,
@@ -2447,14 +2604,18 @@ fn autofit_columns(
                         // Side borders within the margins add nothing: a column holds its text exactly (measured in Word).
                         // Word measures the unwrapped line up to its 22-inch page limit, with the
                         // cell's margins (measured in Word).
-                        cw.max = cw.max.max((best_line + right + pad).min(WIDEST));
-                        cw.min = cw.min.max(best_word + right + pad);
+                        let width = |text: f32| {
+                            let text = text + right;
+                            if measured { (text * 20.0).ceil() / 20.0 + pad } else { text + pad }
+                        };
+                        cw.max = cw.max.max(width(best_line).min(WIDEST));
+                        cw.min = cw.min.max(width(best_word));
                         }
                     }
                 }
                 // A cell that doesn't wrap (`w:noWrap`) is no narrower than its own width, or than its lines
                 // without one (measured in Word).
-                if cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))) {
+                if no_wrap(cell) {
                     cw.min = cw.min.max(if cw.dxa > 0.0 { cw.dxa } else { cw.max });
                 }
                 if span == 1 {
@@ -2603,4 +2764,10 @@ fn autofit_columns(
         c.max = c.max.max(float);
     }
     cols
+}
+
+fn no_wrap(cell: &Cell) -> bool {
+    cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| {
+        !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))
+    })
 }

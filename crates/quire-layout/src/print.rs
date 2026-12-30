@@ -179,6 +179,66 @@ pub struct Bar {
     pub color: Rgb,
 }
 
+/// A collapsed cell's shading in Word 2013 and later. Keep the unrounded
+/// distances until the row has been placed, just as for its borders.
+#[derive(Clone, Debug)]
+pub struct CellShade {
+    pub(crate) offset: f32,
+    pub(crate) grid_shift: f32,
+    pub(crate) borders: [f32; 4],
+    pub(crate) margins: [f32; 4],
+    pub(crate) row_top: f32,
+    pub(crate) row_bottom: f32,
+    pub(crate) next_top: f32,
+    pub(crate) lines: Vec<(f32, f32)>,
+}
+
+fn dot(pt: f32) -> i32 {
+    dots(from_points(pt))
+}
+
+fn ink(pt: f32) -> i32 {
+    if pt > 0.0 { ((twips(pt).round() as i32 * 5) / 12).max(1) } else { 0 }
+}
+
+fn grid(x: f32) -> i32 {
+    (twips(x) * 5.0 / 12.0 + 0.5).floor() as i32
+}
+
+impl CellShade {
+    pub fn bars(&self, x: f32, y: f32, w: f32, h: f32, color: Rgb, mut draw: impl FnMut(Bar)) {
+        let [left, top, right, bottom] = self.borders;
+        let [ml, mt, mr, mb] = self.margins;
+        let layout = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32));
+        let half = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32 / 2));
+        let origin = dot(x - self.offset);
+        let offset = self.offset + self.grid_shift;
+        let x = x + self.grid_shift;
+        let l = dot(x + half(left));
+        let r = dot(x + (w - half(right)));
+        let content_top = dot(y + self.row_top);
+        let content_bottom = dot(y + h - self.row_bottom - bottom);
+        let mut bar = |l, r, t, b| {
+            if l < r && t < b {
+                draw(Bar { edges: [l, r, t, b], color });
+            }
+        };
+        // Word paints the cell box, then paints behind each line again. The
+        // second pass matters at antialiased edges (g-3 and p10302).
+        bar(l, r, content_top - dot(mt), content_bottom + dot(mb));
+        let (text_l, text_r) = (dot(x + ml), dot(x + (w - mr)));
+        for &(t, b) in &self.lines {
+            bar(text_l, text_r, dot(y + t), dot(y + b).min(content_bottom));
+        }
+        let gap_start = dot(y) + ink(layout(top));
+        let top_end = if mt > 0.0 { content_top } else { dot(y) + dot(layout(top)) };
+        bar(origin + grid(offset) + ink(layout(left)) / 2,
+            origin + grid(offset + w) - (ink(layout(right)) + 1) / 2, gap_start, top_end);
+        let band_end = dot(y + h) - (dot(self.row_bottom + bottom + self.next_top) - dot(self.row_bottom));
+        bar(dot(x), dot(x + w), band_end - dot(self.row_bottom), band_end);
+    }
+}
+
 /// A table rule keeps its neighbours' widths until the row is on the page.
 /// Word rounds the grid positions, then joins the ink in whole printer dots.
 #[derive(Clone, Copy, Debug)]
@@ -187,17 +247,15 @@ pub enum Rule {
     Across { offset: f32, left: f32, right: f32, bottom: bool },
     Join { offset: f32, corner: bool },
     Down { offset: f32, top: f32, bottom: f32, corner: bool },
+    Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
 }
 
 impl Rule {
     /// Word's `re` rectangles, including the extra pass at the four outside
     /// corners. Measured with single borders of sizes 2–96, on a 600 dpi grid.
     pub fn bars(self, x: f32, y: f32, w: f32, h: f32, color: Rgb, mut draw: impl FnMut(Bar)) {
-        let ink = |pt: f32| if pt > 0.0 { ((twips(pt).round() as i32 * 5) / 12).max(1) } else { 0 };
         // Like text indents, grid offsets round separately from the column
         // margin (1417 + 5 twips prints at 590 + 2, not 593).
-        let grid = |x| (twips(x) * 5.0 / 12.0 + 0.5).floor() as i32;
-        let dot = |y| dots(from_points(y));
         let mut bar = |l, r, t, b| {
             if l < r && t < b {
                 draw(Bar { edges: [l, r, t, b], color });
@@ -225,6 +283,26 @@ impl Rule {
                 bar(l, r, b - ink(bottom), b);
                 if corner {
                     bar(l, r, b - ink(bottom), b);
+                }
+            }
+            Self::Bands { offset, stroke, count, horizontal } => {
+                // Isolated double and triple edges (Word `stripes`): one
+                // stroke's width between stripes, then right-to-left for a
+                // vertical edge. The vertical grid marks the whole band's centre.
+                if horizontal {
+                    let origin = dot(x - offset);
+                    let (l, r) = (origin + grid(offset), origin + grid(offset + w));
+                    for i in 0..count {
+                        let t = dot(y) + 2 * stroke * i;
+                        bar(l, r, t, t + stroke);
+                    }
+                } else {
+                    let centre = dot(x + w / 2.0 - offset) + grid(offset);
+                    let left = centre - ((2 * count - 1) * stroke + 1) / 2;
+                    for i in (0..count).rev() {
+                        let l = left + 2 * stroke * i;
+                        bar(l, l + stroke, dot(y), dot(y + h));
+                    }
                 }
             }
         }
