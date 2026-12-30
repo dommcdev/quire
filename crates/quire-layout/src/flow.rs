@@ -3483,12 +3483,26 @@ fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, eve
     refs.default
 }
 
-/// What becomes of a paragraph kept with the next.
-#[derive(PartialEq)]
-enum Kept {
-    Stays,
-    Splits,
-    Moves,
+/// Where a page ends among paragraphs kept with the next (`docs/research/word-text.md`, rule 17).
+#[derive(Clone, Default)]
+struct Chain {
+    /// The paragraphs looked at, and where the first line of each was expected.
+    paras: Vec<(usize, f32)>,
+    /// The page ends before this line of the last of them.
+    end: Option<usize>,
+    /// They don't fit a page, so keeping with the next was given up.
+    broken: bool,
+}
+
+impl Chain {
+    fn covers(&self, block: usize, y: f32) -> bool {
+        self.paras.iter().any(|p| p.0 == block && (p.1 - y).abs() < EPS)
+    }
+
+    /// The line of `block` the page ends before.
+    fn end_in(&self, block: usize) -> Option<usize> {
+        self.end.filter(|_| self.paras.last().is_some_and(|p| p.0 == block))
+    }
 }
 
 struct Paginator<'a> {
@@ -3528,8 +3542,8 @@ struct Paginator<'a> {
     styles_have_frames: bool,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
-    /// The paragraphs kept together here don't fit a page.
-    long_chain: bool,
+    /// The paragraphs kept together here.
+    chain: Option<Chain>,
     /// The borders and space after of the paragraph whose page break started this page: a paragraph
     /// with the same borders goes on with its box.
     open_box: Option<(ParaBox, f32)>,
@@ -3615,8 +3629,8 @@ struct Checkpoint {
     at_top: bool,
     explicit_top: bool,
     after_pg_brk: bool,
-    /// The paragraphs kept together here don't fit a page.
-    long_chain: bool,
+    /// The paragraphs kept together here.
+    chain: Option<Chain>,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -3734,6 +3748,7 @@ impl<'a> Paginator<'a> {
 
     /// Moves on to the next column, or the next page after the last.
     fn advance(&mut self, eng: &mut Engine, explicit: bool) {
+        self.chain = None;
         self.max_y = self.max_y.max(self.y + self.pending_after);
         self.fill_column();
         self.overflowed |= self.runs_over();
@@ -3817,7 +3832,7 @@ impl<'a> Paginator<'a> {
             at_top: self.at_top,
             explicit_top: self.explicit_top,
             after_pg_brk: self.after_pg_brk,
-            long_chain: self.long_chain,
+            chain: self.chain.clone(),
             prev: self.prev.clone(),
             pending_after: self.pending_after,
             footnote_h: self.footnote_h,
@@ -3859,7 +3874,7 @@ impl<'a> Paginator<'a> {
         self.at_top = c.at_top;
         self.explicit_top = c.explicit_top;
         self.after_pg_brk = c.after_pg_brk;
-        self.long_chain = c.long_chain;
+        self.chain = c.chain.clone();
         self.prev = c.prev.clone();
         self.pending_after = c.pending_after;
         self.footnote_h = c.footnote_h;
@@ -4434,6 +4449,7 @@ impl<'a> Paginator<'a> {
             self.page_in_section = 0;
             self.next_number = self.sect.page_num_start.unwrap_or(self.next_number);
         }
+        self.chain = None;
         self.start_page(eng, explicit, None);
     }
 
@@ -5512,73 +5528,110 @@ impl<'a> Paginator<'a> {
         h + self.footnote_heights(eng, *last, prev).1
     }
 
-    /// What becomes of a paragraph kept with the next, laid out as `pl` at `y`: it moves on with
-    /// those after it that are kept too, when one doesn't fit whole or at least with its first
-    /// lines, unless one before that can split instead (measured in Word).
-    fn keep_with_next(&self, eng: &mut Engine, para: &Paragraph, pl: &Arc<ParaLayout>, path: &Path, next: Option<&Block>, mut y: f32, counter: &Counter) -> Kept {
+    /// Where the page ends if `para`, laid out as `pl` with line `from` at `y`, is kept with the next:
+    /// before the last line that all settings allow, up to the first that doesn't fit. If there's
+    /// none, keep with next is given up first, then keep lines, then widow control (measured in Word).
+    fn keep_with_next(&self, eng: &mut Engine, para: &Paragraph, pl: &Arc<ParaLayout>, from: usize, at: usize, next: Option<&Block>, mut y: f32, counter: &Counter) -> Chain {
         let doc = self.doc;
         let mut current = pl.clone();
         let mut text = para;
+        let mut from = from;
         let mut ids = Vec::new();
+        let mut index = at;
         let mut block = next;
-        let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
-        let mut splits = None;
-        let mut step = 0;
-        let fails = |splits: Option<usize>| match splits {
-            Some(0) => Kept::Splits,
-            Some(_) => Kept::Stays,
-            None => Kept::Moves,
+        let mut chain = Chain::default();
+        // Each paragraph, the line it starts with here, and whether it may split at all.
+        let mut paras: Vec<(Arc<ParaLayout>, usize, bool)> = Vec::new();
+        // The paragraph before was already found not to fit a page with this one.
+        let broken = self.chain.as_ref().is_some_and(|c| c.broken);
+        // Whether the page may end before line `li` of the `step`th, if one of the `full`th didn't fit.
+        let may_end = |paras: &[(Arc<ParaLayout>, usize, bool)], step: usize, li: usize, full: usize, level: u8| {
+            let (pl, from, splits) = &paras[step];
+            let g = &pl.geom;
+            if li == *from {
+                return if step == 0 { !self.at_top && (level > 0 || !broken) } else { level > 0 };
+            }
+            if !splits || legacy(doc) && level == 0 && g.keep_next && step != full {
+                return false;
+            }
+            let two_each = li - from >= 2 && pl.lines.len() - li >= 2;
+            level > 2 || (level > 1 || !g.keep_lines) && (!g.widow_control || two_each)
+        };
+        // Line `li` of the last paragraph doesn't fit.
+        let ends = |mut chain: Chain, paras: &[(Arc<ParaLayout>, usize, bool)], li: usize| {
+            let full = paras.len() - 1;
+            for level in 0..4 {
+                for step in (0..=full).rev() {
+                    let (pl, from, _) = &paras[step];
+                    let last = if step == full { li } else { pl.lines.len().saturating_sub(1).max(*from) };
+                    if let Some(li) = (*from..=last).rev().find(|&li| may_end(paras, step, li, full, level)) {
+                        chain.paras.truncate(step + 1);
+                        chain.end = Some(li);
+                        chain.broken = level > 0;
+                        return chain;
+                    }
+                }
+            }
+            chain.broken = true;
+            chain
         };
         loop {
             let g = &current.geom;
             let n = current.lines.len();
-            // (Their notes need room too.)
-            let mut over = |k: usize| {
-                if k == 0 {
-                    return false;
-                }
-                let mut ids = ids.clone();
-                ids.extend((0..k).flat_map(|i| Self::line_footnotes(&current, text, i)));
-                let last = &current.lines[k - 1];
-                let tolerance = SNUG;
-                y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(last) > self.bottom - self.notes_need(eng, &ids) + tolerance
-            };
+            let step = paras.len();
             // What follows a page break is on the next page anyway.
             if step > 0 && (g.page_break_before || n > 0 && break_stays(&current, 0) && (y <= self.bottom + EPS || !legacy(doc))) {
-                return Kept::Stays;
+                return chain;
             }
             // A forced column break ends the keep chain, but the lines leading up to
             // it can still split. Word 2013+ counts widows up to the break; older
             // modes also count the text beyond it (measured in Word).
-            let forced = current.lines.iter().position(|l| l.page_break_after || l.column_break_after);
-            let count = match forced {
-                Some(k) if current.lines[k].column_break_after && !legacy(doc) => k + 1,
-                _ => n,
-            };
-            let first = if g.keep_lines || g.widow_control && count < 4 { count } else if g.widow_control { 2 } else { 1 };
-            if let Some(k) = forced {
-                let need = if current.lines[k].column_break_after { first.min(k + 1) } else { k + 1 };
-                return if over(need) { fails(splits) } else { Kept::Stays };
+            let forced = current.lines.iter().skip(from).position(|l| l.page_break_after || l.column_break_after).map(|k| k + from);
+            let need = forced.map(|k| {
+                if !current.lines[k].column_break_after {
+                    return k + 1;
+                }
+                let count = if legacy(doc) { n } else { k + 1 };
+                let first = if g.keep_lines || g.widow_control && count - from < 4 { count } else { from + if g.widow_control { 2 } else { 1 } };
+                first.min(k + 1)
+            });
+            paras.push((current.clone(), from, forced.is_none()));
+            chain.paras.push((index, y));
+            for li in from..need.unwrap_or(n) {
+                // One not kept with the next only has to start here.
+                if step > 0 && !g.keep_next && li > from && may_end(&paras, step, li, step, 0) {
+                    chain.paras.pop();
+                    return chain;
+                }
+                // (Their notes need room too.)
+                ids.extend(Self::line_footnotes(&current, text, li));
+                let line = &current.lines[li];
+                if y + self.fit_height(line) > self.bottom - self.notes_need(eng, &ids) + SNUG {
+                    return ends(chain, &paras, if forced.is_some() { from } else { li });
+                }
+                y += line.height;
             }
-            if over(first) {
-                return fails(splits);
+            if step > 0 && !g.keep_next || forced.is_some() {
+                chain.paras.pop();
+                return chain;
             }
-            if step > 0 && !g.keep_next || over(n) {
-                return Kept::Stays;
-            }
-            if !legacy(doc) && first < n {
-                splits = Some(step);
-            }
-            y += current.height;
-            ids.extend((0..n).flat_map(|i| Self::line_footnotes(&current, text, i)));
-            if let (Some(Block::Table(t)), Some(i)) = (block, index) {
+            let Some(b) = block else { return chain };
+            index = doc.body.iter().skip(index + 1).position(|o| std::ptr::eq(o, b)).map_or(doc.body.len(), |i| i + index + 1);
+            if let Block::Table(t) = b {
                 // The start of a table is kept too (measured in Word).
-                let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), g.style.clone());
+                let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[index as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), g.style.clone());
                 let after = if g.contextual && g.style == first_style(doc, block) { 0.0 } else { g.after };
-                let need = self.rows_need(eng, t, &tl, 0, i);
-                return if y + after + need > self.bottom - self.notes_need(eng, &ids) + EPS && (need <= self.bottom - self.top + EPS || t.props.float.is_none() && tl.rows.first().is_some_and(|r| r.kept)) { fails(splits) } else { Kept::Stays };
+                let need = self.rows_need(eng, t, &tl, 0, index);
+                let over = y + after + need > self.bottom - self.notes_need(eng, &ids) + EPS && (need <= self.bottom - self.top + EPS || t.props.float.is_none() && tl.rows.first().is_some_and(|r| r.kept));
+                if !over {
+                    return chain;
+                }
+                // If they can't stay together the table goes on from here.
+                let li = n.saturating_sub(1).max(from);
+                let found = ends(chain.clone(), &paras, li);
+                return if found.broken { Chain { broken: true, ..chain } } else { found };
             }
-            let Some(Block::Para(np)) = block else { return Kept::Stays };
+            let Block::Para(np) = b else { return chain };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             // (The space before a line that is only a break needs no room: measured in Word.)
             let bare = !nl.lines.is_empty() && only_break(&nl, 0);
@@ -5586,9 +5639,9 @@ impl<'a> Paginator<'a> {
             let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, ..Default::default() };
             y += if bare { g.after } else { gap_before(Some(&prev), &nl) };
             // Its own objects may leave its first line no room above the page's end.
-            if let (Some(i), Some(line)) = (index, nl.lines.first()) {
+            if let Some(line) = nl.lines.first() {
                 let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
-                floating_images(eng, doc, np, Story::Body, &Path::from_slice(&[i as u32]), 0..usize::MAX, (self.col_x, self.col_w), y, 0.0, &self.frame(), None, &mut Vec::new(), &mut excl, &mut placed);
+                floating_images(eng, doc, np, Story::Body, &Path::from_slice(&[index as u32]), 0..usize::MAX, (self.col_x, self.col_w), y, 0.0, &self.frame(), None, &mut Vec::new(), &mut excl, &mut placed);
                 // (Word sets no text beside one in less than an inch.)
                 let across = |e: &&Excl| e.full || e.x0 - self.col_x < 72.0 && self.col_x + self.col_w - e.x1 < 72.0;
                 let mut top = y;
@@ -5598,14 +5651,15 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 if top > y && top + self.fit_height(line) > self.bottom + EPS {
-                    return fails(splits);
+                    paras.push((nl, 0, false));
+                    chain.paras.push((index, y));
+                    return ends(chain, &paras, 0);
                 }
             }
             current = nl;
             text = np;
-            block = index.and_then(|i| doc.body.get(i + 1));
-            index = index.map(|i| i + 1);
-            step += 1;
+            from = 0;
+            block = next_shown(&doc.body[(index + 1).min(doc.body.len())..]);
         }
     }
 
@@ -5700,6 +5754,7 @@ impl<'a> Paginator<'a> {
             }
         }
         let n0 = pl.lines.len();
+        let block = path[0] as usize;
         self.y = snap_points(self.y);
         // What's left of its space before under the paragraph above, if it doesn't start a page.
         let kept_before = (!self.at_top).then(|| gap_before(self.prev.as_ref(), &pl) - gap_with(self.prev.as_ref(), &pl, 0.0));
@@ -5779,27 +5834,24 @@ impl<'a> Paginator<'a> {
                 let join = border_join(doc, &pl, prev, next, before);
                 need + join.top_pad + if n0 == pl.lines.len() || legacy(doc) { join.bottom_pad } else { 0.0 }
             } else { need };
-            let page_h = self.bottom - self.top;
             let on_page = self.y <= self.bottom + EPS;
             let stays = !pl.lines.is_empty() && break_stays(&pl, 0) && (on_page || !legacy(doc))
                 || on_page && para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
-            let over = if g.keep_next && need <= page_h + EPS {
-                !self.long_chain && self.keep_with_next(eng, para, &pl, &path, next, self.y + before, counter) == Kept::Moves
+            let y = self.y + before;
+            if !self.chain.as_ref().is_some_and(|c| c.covers(block, y)) && g.keep_next {
+                self.chain = Some(self.keep_with_next(eng, para, &pl, 0, block, next, y, counter));
+            }
+            let chain = self.chain.as_ref().filter(|c| c.covers(block, y));
+            let over = if let Some(chain) = chain {
+                chain.end_in(block) == Some(0)
             } else {
                 let ids: Vec<u32> = if g.keep_lines { (0..n0).flat_map(|i| Self::line_footnotes(&pl, para, i)).collect() } else { Vec::new() };
-                self.y + need > self.bottom - self.notes_need(eng, &ids) + SNUG && need <= page_h + EPS
+                self.y + need > self.bottom - self.notes_need(eng, &ids) + SNUG
             };
             if over && !stays {
                 self.advance(eng, false);
             }
         }
-        // Paragraphs kept together that don't fit a page fill it, starting at its top (measured in
-        // Word).
-        self.long_chain = g.keep_next
-            && (self.long_chain || self.at_top && self.keep_with_next(eng, para, &pl, &path, next, self.y + gap(self), counter) == Kept::Moves);
-        // From Word 2013 on the last of them that can split gives its last lines to the next page
-        // for what would go there alone (measured in Word).
-        let splits = g.keep_next && !self.long_chain && !legacy(doc) && self.keep_with_next(eng, para, &pl, &path, next, self.y + gap(self), counter) == Kept::Splits;
         let before = gap(self);
         // Before Word 2013, balanced columns make room for the space before their first paragraph
         // though it isn't drawn (measured in Word).
@@ -5811,6 +5863,10 @@ impl<'a> Paginator<'a> {
         let own_before = kept_before.unwrap_or_else(|| space_left(g.before, self.above_after));
         let above_gap = self.y;
         self.y += before;
+        let chain_y = self.y;
+        if self.at_top && g.keep_next {
+            self.chain = Some(self.keep_with_next(eng, para, &pl, 0, block, next, self.y, counter));
+        }
         // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
         // or of the part of an exact one above the baseline (measured in Word).
         if doc.settings.suppress_top_spacing && self.at_top && self.pageless_w.is_none() {
@@ -5974,6 +6030,12 @@ impl<'a> Paginator<'a> {
             // A paragraph continuing at the top of a new page drops the space its first line kept
             // to clear floats on the previous page.
             let skip_gap = if start > 0 && start < n && self.at_top && !rewrapped { pl.lines[start].gap } else { 0.0 };
+            if start > 0 && start < n && self.at_top && g.keep_next && self.chain.is_none() {
+                self.chain = Some(self.keep_with_next(eng, para, &pl, start, block, next, self.y, counter));
+            }
+            // Where the page ends if this paragraph is kept with others.
+            let chain_y = if start == 0 { chain_y } else { self.y };
+            let planned = self.chain.as_ref().filter(|c| c.covers(block, chain_y)).and_then(|c| c.end_in(block)).filter(|&k| k > start);
             // Fit as many lines as the page holds.
             let mut end = start;
             let mut yy = self.y;
@@ -6090,14 +6152,15 @@ impl<'a> Paginator<'a> {
                     break;
                 }
             }
-            if splits && start == 0 && end == n && n > 1 {
-                end = n - if g.widow_control { 2 } else { 1 };
-                line_notes.truncate(end);
-            }
+            let planned = planned.is_some_and(|k| k <= end) && {
+                end = planned.unwrap_or(end);
+                line_notes.truncate(end - start);
+                true
+            };
             // Widow and orphan control.
             let broke_on_char = end > start && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after);
             let blocked = end < n && end > start && self.blocked(yy - pl.lines[end - 1].height, yy + pl.lines[end].height);
-            if end < n && g.widow_control && !broke_on_char && n >= 2 && !blocked {
+            if end < n && g.widow_control && !broke_on_char && n >= 2 && !blocked && !planned {
                 // A first line that sent a note on to the next page keeps the second line with it
                 // when that one's text fits (and it has no notes of its own) rather than moving
                 // the paragraph (Word).
@@ -6146,7 +6209,7 @@ impl<'a> Paginator<'a> {
                     end = 2;
                 } else if start == 0 && end == 1 && !self.at_top {
                     end = 0;
-                } else if (n - end == 1 || !legacy(doc) && pl.lines[end].column_break_after) && end - start >= 2 && !(start == 0 && end - start == 2 && self.at_top) {
+                } else if (n - end == 1 || !legacy(doc) && pl.lines[end].column_break_after) && (end - start > 2 || end - start == 2 && !self.at_top) {
                     end -= 1;
                     // Moving a line on for the widow would leave the first line alone: a
                     // three-line paragraph can't split, so all of it moves (Word).
@@ -6392,7 +6455,7 @@ impl<'a> Paginator<'a> {
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let doc = self.doc;
-        let long_chain = std::mem::take(&mut self.long_chain);
+        let long_chain = self.chain.take().is_some_and(|c| c.broken);
         let whole = t;
         let shown = crate::table::shown_rows(t);
         let t = shown.as_ref().map_or(t, |s| &s.0);
@@ -7785,7 +7848,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         next_continuous: false,
         styles_have_frames: doc.styles.styles.iter().any(|s| s.para.extra.as_deref().is_some_and(|x| x.contains("<w:framePr"))),
         after_pg_brk: false,
-        long_chain: false,
+        chain: None,
         open_box: None,
         prev: None,
         pending_after: 0.0,
