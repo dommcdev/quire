@@ -1015,6 +1015,23 @@ pub struct FieldSource {
     pub locked: bool,
     /// Its runs up to the result, if there are fields within the instruction.
     pub head: Option<Box<str>>,
+    /// All of it, if its result is more than a run of text.
+    pub whole: Option<Box<WholeField>>,
+}
+
+/// A field as its file has it, with the links, bookmarks, pictures and separate runs of its result. It's
+/// written back that way as long as the paragraph still has all of it as it was read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WholeField {
+    pub xml: Box<str>,
+    pub field: Field,
+    pub props: Arc<CharProps>,
+    /// The link and tracked change it's in.
+    pub around: Arc<CharProps>,
+    /// Objects within it, which stand just before it in the paragraph.
+    pub objects: Vec<(Inline, Arc<CharProps>)>,
+    /// Markers within it, from the first of those objects.
+    pub markers: Vec<Marker>,
 }
 
 /// A zero-width marker at a byte offset in a paragraph.

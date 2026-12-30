@@ -1,6 +1,7 @@
 //! Model → DOCX. Elements are written in schema order (Word rejects out-of-order children), and
 //! preserved unknown children are merged back into their schema positions.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
@@ -953,6 +954,8 @@ thread_local! {
     static IN_DEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The markers `loose_fields` found, by address.
     static LOOSE_FIELDS: std::cell::RefCell<HashSet<*const Marker>> = std::cell::RefCell::default();
+    /// The comments with a reference mark somewhere.
+    static COMMENT_REFS: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::default();
     /// Text of a complex script has the size of other text where it has none itself: the document
     /// isn't from a DOCX.
     static ONE_SIZE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -1493,10 +1496,11 @@ fn loose_fields(blocks: &[Block], open: &mut Vec<*const Marker>, loose: &mut Has
                 for m in markers {
                     let MarkerKind::Raw(xml) = &m.kind else { continue };
                     let count = |what: &str| xml.matches(what).count();
-                    if count("w:fldCharType=\"begin\"") > count("w:fldCharType=\"end\"") {
-                        open.push(m);
-                    } else if open.pop().is_none() {
-                        loose.insert(m);
+                    match count("w:fldCharType=\"begin\"").cmp(&count("w:fldCharType=\"end\"")) {
+                        Ordering::Greater => open.push(m),
+                        Ordering::Equal => {}
+                        Ordering::Less if open.pop().is_some() => {}
+                        Ordering::Less => _ = loose.insert(m),
                     }
                 }
             }
@@ -1507,6 +1511,47 @@ fn loose_fields(blocks: &[Block], open: &mut Vec<*const Marker>, loose: &mut Has
             }
         }
     }
+}
+
+/// A field of a paragraph written as it was, by the index of its object.
+struct Whole<'a> {
+    source: &'a WholeField,
+    object: usize,
+    /// Its start in the text, with the objects it holds, and its own.
+    from: usize,
+    at: usize,
+}
+
+/// The fields of `p` that can be written as they were, and which of `markers` they hold.
+fn whole_fields<'a>(doc: &'a Document, p: &Paragraph, markers: &[&Marker]) -> (Vec<Whole<'a>>, HashSet<usize>) {
+    let (mut fields, mut held) = (Vec::new(), HashSet::new());
+    let sources = &doc.preserved.field_sources;
+    if sources.is_empty() || !p.objects.iter().any(|o| matches!(o, Inline::Field(_))) {
+        return (fields, held);
+    }
+    let places: Vec<usize> = p.text.match_indices(OBJ).map(|m| m.0).collect();
+    for (object, (o, &at)) in p.objects.iter().zip(&places).enumerate() {
+        let Inline::Field(f) = o else { continue };
+        let Ok(i) = sources.binary_search_by_key(&f.instr.as_ptr(), |s| s.instr.as_ptr()) else { continue };
+        let Some(source) = sources[i].whole.as_deref() else { continue };
+        let props = |at: usize| p.run_at(at, false).map(|i| &p.runs[i].props);
+        let n = source.objects.len();
+        let (Some(first), Some(from)) = (object.checked_sub(n), at.checked_sub(n * OBJ.len_utf8())) else { continue };
+        let kept = source.objects.iter().enumerate().all(|(i, (o, c))| places[first + i] == from + i * OBJ.len_utf8() && p.objects[first + i] == *o && props(places[first + i]) == Some(c));
+        if *f != source.field || props(at) != Some(&source.props) || !kept {
+            continue;
+        }
+        let mut own = Vec::new();
+        for m in &source.markers {
+            let found = (0..markers.len()).find(|i| markers[*i].at as usize == from + m.at as usize && markers[*i].kind == m.kind && !own.contains(i) && !held.contains(i));
+            own.extend(found);
+        }
+        if own.len() == source.markers.len() {
+            held.extend(own);
+            fields.push(Whole { source, object, from, at });
+        }
+    }
+    (fields, held)
 }
 
 fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: &mut String) {
@@ -1546,12 +1591,16 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     for m in &p.markers {
         cuts.push((m.at as usize).min(p.text.len()));
     }
-    cuts.sort_unstable();
-    cuts.dedup();
     let mut obj_index = 0usize;
     let mut marker_i = 0usize;
     let mut markers: Vec<&Marker> = p.markers.iter().collect();
     markers.sort_by_key(|m| m.at);
+    let (whole, held) = whole_fields(ctx.doc, p, &markers);
+    cuts.extend(whole.iter().flat_map(|w| [w.from, w.at, w.at + OBJ.len_utf8()]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let whole_at = |a: usize| whole.iter().find(|w| (w.from..=w.at).contains(&a));
+    let around = |a: usize| whole_at(a).map(|w| &w.source.around).or_else(|| p.run_at(a, false).map(|i| &p.runs[i].props));
     // Validate inline wrapper markers (`WrapOpen`/`WrapClose`) so only properly nested pairs emit.
     let mut valid_wrap = vec![false; markers.len()];
     {
@@ -1592,7 +1641,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             IN_DEL.with(|d| d.set(false));
         }
     };
-    let emit_marker = |idx: usize, m: &Marker, valid_wrap: &[bool], p: &Paragraph, out: &mut String| {
+    let emit_marker = |idx: usize, m: &Marker, valid_wrap: &[bool], out: &mut String| {
         match &m.kind {
             MarkerKind::BookmarkStart { id, name } => {
                 write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", escape(name)).ok();
@@ -1605,7 +1654,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             }
             MarkerKind::CommentEnd(id) => {
                 write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
-                if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
+                if !COMMENT_REFS.with_borrow(|r| r.contains(id)) {
                     write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
                 }
             }
@@ -1626,23 +1675,38 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         // Markers at `a`.
         while marker_i < markers.len() && markers[marker_i].at as usize <= a {
             let m = markers[marker_i];
+            if held.contains(&marker_i) {
+                marker_i += 1;
+                continue;
+            }
             close_rev(&mut open_rev, out);
             // A link may have bookmarks and comments inside.
-            let inside = a < b && open_link.is_some() && open_link == p.run_at(a, false).and_then(|i| link_of(&p.runs[i].props));
-            if !inside || matches!(m.kind, MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } | MarkerKind::Raw(_)) {
+            let inside = a < b && open_link.is_some() && open_link == around(a).and_then(|c| link_of(c));
+            // (And fields, if it isn't one itself.)
+            let parts = match &m.kind {
+                MarkerKind::WrapOpen { .. } | MarkerKind::WrapClose { .. } => true,
+                MarkerKind::Raw(xml) => !xml.contains("w:fldChar") || matches!(open_link, Some((_, Some(LinkForm::Field(_))))),
+                _ => false,
+            };
+            if !inside || parts {
                 close_link(&mut open_link, out);
             }
-            emit_marker(marker_i, m, &valid_wrap, p, out);
+            emit_marker(marker_i, m, &valid_wrap, out);
             marker_i += 1;
         }
         if a >= b {
             continue;
         }
         let ri = p.run_at(a, false).unwrap_or(0);
-        let props = p.runs.get(ri).map(|r| r.props.clone()).unwrap_or_default();
+        let field = whole_at(a);
+        if field.is_some_and(|w| a < w.at) {
+            obj_index += p.text[a..b].matches(OBJ).count();
+            continue;
+        }
+        let props = around(a).cloned().unwrap_or_default();
         let sessions = p.runs.get(ri).map(|r| r.sessions).unwrap_or_default();
         // Hyperlink and tracked-change wrapping.
-        let link = p.runs.get(ri).and_then(|r| link_of(&r.props));
+        let link = around(a).and_then(|c| link_of(c));
         if link != open_link || props.rev != open_rev {
             close_rev(&mut open_rev, out);
         }
@@ -1675,6 +1739,12 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             write!(out, "<{tag}{}>", rev_attrs(r)).ok();
             IN_DEL.with(|d| d.set(r.kind == RevKind::Delete));
             open_rev = Some(r.clone());
+        }
+        if let Some(w) = field {
+            debug_assert_eq!(obj_index, w.object);
+            out.push_str(&w.source.xml);
+            obj_index += 1;
+            continue;
         }
         let mut run_props = (*props).clone();
         run_props.link = None;
@@ -1804,7 +1874,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     close_link(&mut open_link, out);
     while marker_i < markers.len() {
         let m = markers[marker_i];
-        emit_marker(marker_i, m, &valid_wrap, p, out);
+        emit_marker(marker_i, m, &valid_wrap, out);
         marker_i += 1;
     }
     out.push_str("</w:p>");
@@ -3383,6 +3453,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         loose.extend(open);
     }
     LOOSE_FIELDS.set(loose);
+    let paragraphs = doc.stories().into_iter().flat_map(|s| doc.para_paths(s).into_iter().filter_map(move |path| doc.para(s, &path)));
+    COMMENT_REFS.set(if doc.comments.is_empty() { HashSet::new() } else { paragraphs.flat_map(|p| &p.objects).filter_map(|o| if let Inline::CommentRef(id) = o { Some(*id) } else { None }).collect() });
     let src = Package::from_document(doc);
     let main = src.as_ref().map(|p| p.main.clone()).unwrap_or_else(|| "word/document.xml".into());
     let word_dir = main.rsplit_once('/').map_or("word".to_owned(), |(d, _)| d.to_owned());
