@@ -872,7 +872,6 @@ class Gate:
 
             def newly(k):
                 self.checkout(k["rev"])
-                S.combine_tests(self.wt)
                 t = time.time()
                 try:
                     k["failing"] = self.tests(self.wt)
@@ -949,7 +948,6 @@ class Gate:
             exact, r = load(self.state + "/exact.json", {}), self.measure(self.state + "/base-cli", self.documents() | {k: v for s in self.sets().values() for k, v in s["items"].items()})
             if lost := [n for n, l in exact.items() if n in r and any(not r[n][1][x] for x in l)]:
                 sys.exit(f"{len(lost)} that were exact aren't any more, first {lost[0]}; the baseline stays")
-            S.combine_tests(self.wt)
             save(self.state + "/failing-tests.json", self.tests(self.wt))
             save(self.state + "/exact.json", self.grown(exact, {n: v for n, (_, v) in r.items()}))
             save(self.state + "/baseline.json", dict(commit=commit))
