@@ -1070,6 +1070,20 @@ pub struct SdtWrap {
     pub close: u16,
 }
 
+impl SdtWrap {
+    /// What's left of `wraps`, one after another, without those that open and close among them.
+    pub(crate) fn left_of<'a>(wraps: impl IntoIterator<Item = &'a SdtWrap>) -> SdtWrap {
+        let mut left = SdtWrap::default();
+        for w in wraps {
+            left.open.extend(w.open.iter().cloned());
+            for _ in 0..w.close {
+                left.close += left.open.pop().is_none() as u16;
+            }
+        }
+        left
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paragraph {
     pub text: String,
@@ -1399,6 +1413,8 @@ pub struct RowProps {
     pub cell_spacing: Option<Twips>,
     /// The sides that differ from the table's borders (`w:tblPrEx/w:tblBorders`).
     pub borders: Option<Borders>,
+    /// The `w:tblPrEx` that `borders` is from, with whatever else the row does its own way.
+    pub exceptions: Option<Arc<str>>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub sessions: Sessions,

@@ -344,14 +344,8 @@ impl Document {
             let hi = (e_idx as usize).min(list.len());
             if lo < hi {
                 // Content controls that only start or end in there stay whole.
-                let (mut open, mut close) = (Vec::new(), 0);
-                for b in list.drain(lo..hi) {
-                    let Some(w) = b.sdt() else { continue };
-                    open.extend(w.open.iter().cloned());
-                    for _ in 0..w.close {
-                        close += open.pop().is_none() as u32;
-                    }
-                }
+                let gone: Vec<Block> = list.drain(lo..hi).collect();
+                let SdtWrap { open, close } = SdtWrap::left_of(gone.iter().filter_map(Block::sdt));
                 if let Some(b) = list.get_mut(lo) {
                     for (o, c) in open.into_iter().rev() {
                         b.push_sdt_open(o, c);
@@ -509,13 +503,13 @@ impl Document {
         let Some(t) = self.table_mut(story, tpath) else { return };
         let Some(src) = t.rows.get(r) else { return };
         let row = Row {
-            props: RowProps { header: false, revisions: Vec::new(), ..src.props.clone() },
+            props: RowProps { header: false, revisions: Vec::new(), sdt: None, ..src.props.clone() },
             cells: src
                 .cells
                 .iter()
                 .map(|c| {
                     let mark = c.blocks.first().and_then(|b| b.as_para()).map(|p| p.mark.clone()).unwrap_or_default();
-                    let mut props = c.props.clone();
+                    let mut props = CellProps { sdt: None, ..c.props.clone() };
                     if props.v_merge == VMerge::Restart && below {
                         props.v_merge = VMerge::Continue;
                     }
@@ -531,7 +525,20 @@ impl Document {
         if t.rows.len() <= 1 {
             return self.delete_table(story, tpath);
         }
-        t.rows.remove(r.min(t.rows.len() - 1));
+        let r = r.min(t.rows.len() - 1);
+        let gone = t.rows.remove(r);
+        // A content control around other rows too stays around them.
+        let left = SdtWrap::left_of(gone.props.sdt.as_deref());
+        if !left.open.is_empty()
+            && let Some(next) = t.rows.get_mut(r)
+        {
+            Arc::make_mut(next.props.sdt.get_or_insert_default()).open.splice(..0, left.open);
+        }
+        if left.close > 0
+            && let Some(before) = r.checked_sub(1)
+        {
+            Arc::make_mut(t.rows[before].props.sdt.get_or_insert_default()).close += left.close;
+        }
         true
     }
 

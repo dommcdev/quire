@@ -804,7 +804,9 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             }
         }
         write!(out, "<w:tr{}>", session_attributes(row.props.sessions, "Tr")).ok();
-        if let Some(b) = &row.props.borders {
+        if let Some(x) = &row.props.exceptions {
+            out.push_str(x);
+        } else if let Some(b) = &row.props.borders {
             out.push_str(&format!("<w:tblPrEx>{}</w:tblPrEx>", borders_xml("w:tblBorders", b, "w:insideH")));
         }
         let mut k: Vec<(&'static str, String)> = Vec::new();

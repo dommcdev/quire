@@ -2397,6 +2397,7 @@ impl Reader<'_> {
                         "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:jc" => rp.align = c.val().map(Align::parse_ooxml),
                         "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
+            rp.exceptions = tr.child("w:tblPrEx").filter(|x| x.elements().next().is_some()).map(|x| x.to_xml().into());
                             rp.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
                         }
                         _ => {}
