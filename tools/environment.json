@@ -14,8 +14,8 @@
  },
  "inside": {
   "reference_fonts": {
-   "files": 122,
-   "sha256": "5841bee292e668521731078ab2fbe184beadd94f5e0cf61897569bc0400b8087"
+   "files": 138,
+   "sha256": "6262e88081b8243f0420a91bdb28a726018de816ab98c6c22e2da20448e2e7ff"
   },
   "substitute_fonts": {
    "files": 40,
