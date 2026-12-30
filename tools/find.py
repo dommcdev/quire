@@ -9,6 +9,7 @@
   find.py report [RUN]            the groups, most common features first, each with its smallest document
   find.py score [RUN]             how well the finder itself works, from the saved data
   find.py recheck --cli QUIRE [RUN]   which groups does another build fix? Needs no Word
+  find.py replay RUN BUILDS       which known errors of older builds (tools/find-errors.json) did this run find again?
   find.py check [RUN] ID real|false|group [NOTE]   record what a person found when checking a difference
   find.py make SEED COUNT OUT     only write random documents
 
@@ -22,7 +23,7 @@ import sys, os
 if not sys.flags.isolated:  # PDFs are untrusted: never import from the working directory
     os.execv(sys.executable, [sys.executable, "-I", *sys.argv])
 
-import argparse, collections, copy, fcntl, functools, glob, hashlib, io, json, math, random, re, shutil, statistics, struct
+import argparse, collections, copy, fcntl, signal, functools, glob, hashlib, io, json, math, random, re, shutil, statistics, struct
 import subprocess, tempfile, time, zipfile, zlib
 from concurrent.futures import ProcessPoolExecutor
 from xml.sax.saxutils import escape
@@ -35,7 +36,7 @@ CORPUS = os.environ.get("QUIRE_CORPUS", os.path.expanduser("~/dev/projects/quire
 HOME = os.environ.get("QUIRE_FINDER", CORPUS + "/finder")
 BATCH = 100  # documents per turn with Word
 WIDE = 9  # parts to try at once for one difference
-ACTIVE = 14  # differences shrunk side by side
+ACTIVE = 24  # differences shrunk side by side
 
 
 # ---- documents ----------------------------------------------------------------------------------
@@ -913,7 +914,12 @@ def apply(d, todo):
             if i:
                 d["c"][i - 1]["c"] += n["c"]
         elif e[0] == "unset":
-            n["a"].pop(e[2], None)
+            v = n["a"].pop(e[2], None)
+            if e[2] == "span" and v:  # the merged cell becomes single ones
+                row = next(r for r in at.values() if r["t"] == "tr" and any(c is n for c in r["c"]))
+                i = next(i for i, c in enumerate(row["c"]) if c is n)
+                row["c"][i + 1 : i + 1] = [dict(id=max(at) + 1 + j, t="tc", a={}, c=[]) for j in range(v - 1)]
+                at |= {c["id"]: c for c in row["c"]}
         elif e[0] == "set":
             n["a"][e[2]] = copy.deepcopy(e[3])
         elif e[0] in ("word", "plain"):
@@ -1009,7 +1015,7 @@ class Shrink:
             if l:
                 cut = self.split(l, s["parts"])
                 out = [(l, "all")] + ([(x, "drop") for x in cut] if len(cut) > 1 else [])
-                if len(cut) > 2 and PHASES[s["phase"]] != "values":
+                if 2 < len(cut) <= WIDE and PHASES[s["phase"]] != "values":
                     out += [(sum((y for j, y in enumerate(cut) if j != i), []), "keep") for i in range(len(cut))]
                 return out
             self.next()
@@ -1035,10 +1041,9 @@ class Shrink:
             return
         if not good:
             n = len(edits(s["doc"], PHASES[s["phase"]]))
+            n = n if PHASES[s["phase"]] == "settings" else min(n, 4 * WIDE)  # long text isn't worth a try per word
             if s["parts"] < n:
-                s["parts"] = min(n, s["parts"] * 4)
-                if n <= 2 * WIDE:
-                    s["parts"] = n
+                s["parts"] = n if n <= 2 * WIDE else min(n, s["parts"] * 4)
             else:
                 self.next()
             return
@@ -1153,7 +1158,7 @@ class Lab:
             with open(CORPUS + "/swarm/locks/word.0", "w") as l:
                 fcntl.flock(l, fcntl.LOCK_EX)
                 t1 = time.time()
-                r = subprocess.run([HERE + "/word-render-remote.sh", "windows", t, "", "60"], capture_output=True, text=True, env=dict(os.environ, POLL="1"))
+                r = subprocess.run([HERE + "/word-render-remote.sh", "windows", t, "", "60"], capture_output=True, text=True, env=dict(os.environ, POLL="1"), start_new_session=True)
                 b = os.path.basename(t)
                 subprocess.run(
                     ["ssh", "-o", "LogLevel=ERROR", "windows", f"Remove-Item -Recurse -Force 'C:\\quire\\{b}'; schtasks /Delete /F /TN QuireRender-{b}"],
@@ -1389,6 +1394,15 @@ def strong(t):
     return s or set(t)
 
 
+def covers(k, d):
+    """Does an entry of find-known.json explain this? Only if nothing is left that it doesn't mention."""
+    t = strong(d["traits"])
+    rest = t - set(k["with"]) - set(k["also"])
+    if k.get("font"):
+        rest = {x for x in rest if not WEAK.match(x)}
+    return bool(re.search(k["kind"], d["sig"])) and set(k["with"]) <= set(d["traits"]) and (k.get("any") or not rest)
+
+
 def groups(done):
     """Shrunk differences that share a kind and what was left. One with more left joins the group whose features it includes."""
     out = []
@@ -1405,7 +1419,7 @@ def groups(done):
         g["common"] = common_in(g["traits"])
         g["best"] = min(g["items"], key=lambda d: weight(d["doc"]))
         g["name"] = f"{g['family']}: {', '.join(sorted(g['traits'])) or 'plain text'}"
-        g["known"] = next((k for k in known if re.search(k["kind"], g["best"]["sig"]) and set(k["with"]) <= set(g["best"]["traits"])), None)
+        g["known"] = next((k for k in known if covers(k, g["best"])), None)
     return sorted(out, key=lambda g: (-g["common"] * (1 + math.log(len(g["items"]))), g["name"]))
 
 
@@ -1470,7 +1484,10 @@ class Run:
 
     def go(self, total, shrink, hours):
         end = time.time() + hours * 3600
-        while time.time() < end:
+        stop = []  # Ctrl+C and kill wait for the batch in Word: another user must not get the lock while Word is still at it
+        for x in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(x, lambda *_: (stop.append(1), print("stopping after this batch", flush=True)))
+        while time.time() < end and not stop:
             t0 = time.time()
             docs = self.docs()
             all_ = self.differences()
@@ -1587,26 +1604,46 @@ def show(run, limit=40):
         print(f"     {b['sig']}: {b['example']}\n     {r.path(b)}.docx")
 
 
+def gone(r, done, cli):
+    """The differences that another build doesn't have, and how many of the documents are exact with it."""
+    docs = {d["name"]: docx(d["doc"]) for d in done}
+    seen = Lab(cli).compare({digest(b): b for b in docs.values()})
+    signs = {n: seen[digest(b)][0] for n, b in docs.items()}
+    return [d["name"] for d in done if d["sig"] not in signs[d["name"]]], sum(not x for x in signs.values())
+
+
 def recheck(run, cli):
     r = Run(run)
     done = [d for d in r.differences() if d["state"] == "done"]
-    docs = {d["name"]: docx(d["doc"]) for d in done}
-    seen = Lab(cli).compare({digest(b): b for b in docs.values()})
-    gone = [d["name"] for d in done if d["sig"] not in seen[digest(docs[d["name"]])][0]]
-    clean = sum(not seen[digest(docs[d["name"]])][0] for d in done)
+    names, clean = gone(r, done, cli)
     name = digest(open(cli, "rb").read())[:8]
-    save(r.dir + "/fixed.json", load(r.dir + "/fixed.json", {}) | {name: gone})
-    gs = groups(done)
-    print(f"{run} with {name}: {len(gone)} of {len(done)} differences are gone, {clean} documents now exact")
-    for g in gs:
-        k = sum(d["name"] in gone for d in g["items"])
+    save(r.dir + "/fixed.json", load(r.dir + "/fixed.json", {}) | {name: names})
+    print(f"{run} with {name}: {len(names)} of {len(done)} differences are gone, {clean} documents now exact")
+    for g in groups(done):
+        k = sum(d["name"] in names for d in g["items"])
         print(f"  {'FIXED ' if k == len(g['items']) else 'partly' if k else 'still '} {k}/{len(g['items'])}  {g['name']}")
         if k:
-            print("         " + " ".join(d["name"] for d in g["items"] if d["name"] in gone))
+            print("         " + " ".join(d["name"] for d in g["items"] if d["name"] in names))
+
+
+def replay(run, builds):
+    """Which fixes of tools/find-errors.json remove which differences? `builds` has an executable per commit."""
+    r = Run(run)
+    done = [d for d in r.differences() if d["state"] == "done"]
+    errors = load(HERE + "/find-errors.json")
+    without = {c: set(gone(r, done, f"{builds}/{c}")[0]) for c in sorted({e[k] for e in errors for k in ("before", "after")}) if os.path.exists(f"{builds}/{c}")}
+    out = {}
+    for e in errors:
+        if e["before"] in without and e["after"] in without:
+            l = [d for d in done if d["name"] in without[e["after"]] - without[e["before"]]]
+            out[e["id"]] = [d["name"] for d in l if re.search(e.get("kind", ""), d["sig"]) and all(any(t.startswith(w) for t in d["traits"]) for w in e.get("with", ()))]
+    save(r.dir + "/errors.json", out)
+    score(run)
 
 
 def score(run):
     r = Run(run)
+    r.info = load(r.dir + "/run.json")
     docs, ds, log = r.docs(), r.differences(), rows(r.dir + "/batches.jsonl")
     calls = [b for b in log if "docs" in b]
     loop, wait, word = (sum(b.get(k, 0) for b in log) for k in ("loop", "waited", "word"))
@@ -1647,10 +1684,26 @@ def score(run):
         print(
             f"\nGroups: {len(gs)}, known {sum(bool(g['known']) for g in gs)}, new {sum(not g['known'] for g in gs)}. Differences in known groups: {pc(sum(len(g['items']) for g in gs if g['known']), len(done))}"
         )
+    found = load(r.dir + "/errors.json")
+    if found:
+        print(f"\nKnown errors found again: {sum(map(bool, found.values()))} of {len(found)}")
+        began, at = r.info["started"], {d["name"]: d for d in done}
+        for e in load(HERE + "/find-errors.json"):
+            l = sorted((at[x] for x in found.get(e["id"], ())), key=lambda d: d["until"])
+            if not l:
+                print(f"  {e['id']:4} MISSED  {e['what']}")
+                continue
+            b = min(l, key=lambda d: weight(d["doc"]))
+            calls = sum(b["docs"] for b in calls_before(log, l[0]["until"]))
+            print(f"  {e['id']:4} found {len(l)}x  {e['what']}: first after {(l[0]['until'] - began) / 3600:.1f} h and {calls} Word documents; smallest {size(b['doc'])}, {b['name']}")
     seen = {c["name"]: c for c in rows(r.dir + "/checked.jsonl")}
     if seen:
         c = collections.Counter(x["verdict"] for x in seen.values())
         print(f"Checked by hand: {len(seen)}: real {c['real'] + c['group']}, false alarms {c['false']}, in the wrong group {c['group']}")
+
+
+def calls_before(log, t):
+    return [b for b in log if "docs" in b and b["at"] <= t]
 
 
 def clear(d):
@@ -1660,7 +1713,7 @@ def clear(d):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices="run report score recheck check make".split())
+    p.add_argument("what", choices="run report score recheck replay check make".split())
     p.add_argument("rest", nargs="*")
     p.add_argument("--cli", default=os.environ.get("QUIRE_CLI") or os.path.dirname(HERE) + "/target/release/quire-cli")
     p.add_argument("--seed", default="1")
@@ -1694,6 +1747,8 @@ def main():
             sys.exit(__doc__)
         with open(f"{HOME}/runs/{run}/checked.jsonl", "a") as f:
             f.write(json.dumps(dict(name=name, verdict=verdict, note=" ".join(note))) + "\n")
+    elif a.what == "replay":
+        replay(*a.rest)
     else:
         run = a.rest[0] if a.rest else latest()
         {"report": show, "score": score, "recheck": lambda r: recheck(r, a.cli)}[a.what](run)

@@ -1,0 +1,22 @@
+[
+{"kind": "(line|fill) position|(extra|missing) (line|fill)|line start|advance|line break", "with": ["table.any"], "also": ["table.borders", "table.shading", "table.cell-borders", "several rows", "several columns", "table.width-set", "table.width-percent", "table.fixed-widths", "table.centered-or-right", "table.indent", "table.cell-margins-horizontal", "table.no-wrap", "cell width auto", "cell width pct", "para.empty"], "source": "table widths and borders measured, not yet in Quire (word-table-widths.md, word-table-rows.md)"},
+{"kind": "line height|baseline|page break|down", "with": ["table.any"], "also": ["table.borders", "table.shading", "table.cell-borders", "several rows", "several columns", "table.row-height-minimum", "table.row-height-exact", "table.cell-vertical-align", "table.merged-down", "table.cell-margins-horizontal", "table.width-set", "para.space-before", "para.space-after", "para.empty", "para.line-multiple", "para.line-exact", "para.line-at-least"], "source": "table rows measured, not yet in Quire (word-table-rows.md)"},
+{"kind": "image|line height|baseline|advance|line start", "with": ["object.inline-picture"], "also": [], "source": "inline pictures measured, not yet in Quire (word-objects.md)"},
+{"kind": "advance|line start|line break|leader|missing glyph|extra glyph", "with": ["para.tab-leader"], "also": ["tab", "para.tab-right"], "source": "tab leaders measured, not yet in Quire (word-lists.md)"},
+{"kind": "advance|line start", "with": ["tab"], "also": ["para.tab-left", "para.tab-center", "para.tab-right", "para.tab-decimal", "para.tab-default-stops", "para.indent-left", "para.indent-hanging", "para.indent-first-line"], "source": "tab stops measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start|advance|line height|baseline", "with": ["list.bullet"], "also": ["list.nested-level", "list.space-or-no-suffix", "list.label-right-or-centered", "para.indent-left", "para.indent-hanging"], "source": "list labels measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start|advance|line height|baseline", "with": ["list.number"], "also": ["list.nested-level", "list.space-or-no-suffix", "list.label-right-or-centered", "para.indent-left", "para.indent-hanging"], "source": "list labels measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start|advance|line height|baseline", "with": ["list.letters-or-roman"], "also": ["list.nested-level", "list.space-or-no-suffix", "list.label-right-or-centered", "para.indent-left", "para.indent-hanging"], "source": "list labels measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start", "with": ["para.indent-left"], "also": ["para.indent-first-line", "para.indent-hanging", "para.indent-right"], "source": "rounding of indents measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start", "with": ["para.indent-first-line"], "also": ["para.indent-right"], "source": "rounding of indents measured, not yet in Quire (word-lists.md)"},
+{"kind": "line start", "with": ["para.indent-right"], "also": ["para.align-right", "para.align-center"], "source": "rounding of indents measured, not yet in Quire (word-lists.md)"},
+{"kind": "line height|baseline", "with": ["page.footer"], "also": [], "source": "headers and footers measured, not yet in Quire (word-pages.md)"},
+{"kind": "line height|baseline", "with": ["page.header"], "also": [], "source": "headers and footers measured, not yet in Quire (word-pages.md)"},
+{"kind": "line height|baseline|page break|line start", "with": ["page.continuous-section", "page.columns"], "also": ["page.several-sections"], "source": "balancing of columns, partly measured (word-pages.md)"},
+{"kind": "line start small", "with": ["page.columns"], "also": [], "source": "column edges on an exact half dot (word-text.md, Unexplained)"},
+{"kind": "false bold|advance", "with": ["text.bold"], "also": ["text.italic"], "font": true, "source": "simulated bold and italic measured, not yet in Quire (word-scripts.md)"},
+{"kind": "advance small", "with": ["para.align-justify"], "also": [], "source": "letters in about 1% of justified lines (word-text.md, Unexplained)"},
+{"kind": "size", "with": ["text.superscript"], "also": [], "source": "superscripts, half-point sizes (TODO.md, rules/font_size)"},
+{"kind": "size", "with": ["text.subscript"], "also": [], "source": "subscripts, half-point sizes (TODO.md, rules/font_size)"},
+{"kind": "pixels", "with": [], "also": [], "any": true, "source": "MuPDF hints some glyphs differently in two PDFs (TODO.md): compare with a second renderer"}
+]
