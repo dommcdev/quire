@@ -41,7 +41,7 @@ fn edited(body: &str, header: &str, edit: impl Fn(&mut Editor, Story)) -> [Strin
 #[test]
 fn symbols_keep_their_font() {
     let body = r#"<w:p><w:r><w:t>a</w:t><w:sym w:font="Wingdings" w:char="F0FC"/><w:sym w:font="Symbol" w:char="F061"/></w:r><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr><w:t>&#xF0B7;</w:t></w:r></w:p>"#;
-    let edits: [fn(&mut Editor, Story); 3] = [|e, _| e.set_font("Georgia"), |e, _| e.clear_formatting(), |e, _| e.toggle_bold()];
+    let edits: [fn(&mut Editor, Story); 3] = [|e, _| e.set_font("Georgia", (false, false)), |e, _| e.clear_formatting(), |e, _| e.toggle_bold()];
     for (i, edit) in edits.into_iter().enumerate() {
         let [xml, _] = edited(body, "<w:p/>", edit);
         assert!(xml.contains(r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#) && xml.contains(r#"<w:sym w:font="Symbol" w:char="F061"/>"#), "{xml}");
@@ -89,4 +89,23 @@ fn a_rejoined_paragraph_keeps_its_mark() {
     e.move_to(Pos::body(&[0], 2), false);
     e.delete_forward(false);
     assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().mark, p.mark);
+}
+
+/// The values here aren't the theme's, and stay too.
+#[test]
+fn theme_colours_and_fonts_last_until_others_are_picked() {
+    let color = r#"<w:color w:val="112233" w:themeColor="accent1" w:themeTint="99"/>"#;
+    let shading = r#"<w:shd w:val="clear" w:color="auto" w:fill="223344" w:themeFill="accent2"/>"#;
+    let border = r#"w:color="445566" w:themeColor="text2"/>"#;
+    let latin = r#"w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi""#;
+    let run = format!(r#"<w:r><w:rPr><w:rFonts {latin} w:eastAsiaTheme="minorEastAsia" w:cstheme="minorBidi"/>{color}{shading}</w:rPr><w:t>a</w:t></w:r>"#);
+    let body = format!(r#"<w:tbl><w:tblPr>{shading}<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" {border}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr>{shading}</w:tcPr><w:p>{run}</w:p></w:tc></w:tr></w:tbl><w:p>{run}</w:p>"#);
+    let keeps = |edit: &dyn Fn(&mut Editor)| {
+        let [xml, _] = edited(&body, "<w:p/>", |e, s| if s == Story::Body { edit(e) });
+        assert!(xml.contains(border) && xml.matches(shading).count() == 4 && xml.contains(r#"w:eastAsiaTheme="minorEastAsia""#), "{xml}");
+        [color, latin].map(|x| xml.matches(x).count())
+    };
+    assert_eq!(keeps(&|e| e.toggle_bold()), [2, 2]);
+    assert_eq!(keeps(&|e| e.set_color(Some(Rgb(0xFF0000)))), [0, 2]);
+    assert_eq!(keeps(&|e| e.set_font("Georgia", (false, false))), [2, 0]);
 }

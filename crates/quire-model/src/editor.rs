@@ -1154,9 +1154,19 @@ impl Editor {
         self.format(move |c| c.vert_align = Some(to));
     }
 
-    pub fn set_font(&mut self, name: &str) {
-        let f = Fonts::all(name);
-        self.format(move |c| c.fonts = f.clone());
+    /// Text of East Asian and of complex scripts only takes a font that is for those, else it keeps
+    /// its own (measured in Word).
+    pub fn set_font(&mut self, name: &str, (east_asian, complex): (bool, bool)) {
+        let f = Some(FontRef::Name(name.into()));
+        self.format(move |c| {
+            (c.fonts.ascii, c.fonts.h_ansi) = (f.clone(), f.clone());
+            if east_asian {
+                c.fonts.east_asia = f.clone();
+            }
+            if complex {
+                c.fonts.cs = f.clone();
+            }
+        });
     }
 
     pub fn set_size(&mut self, pt: f32) {

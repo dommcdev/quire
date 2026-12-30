@@ -278,6 +278,19 @@ impl FontSystem {
         has
     }
 
+    /// Whether the font for `name` is for East Asian and for complex scripts, by its code pages.
+    pub fn scripts(&mut self, name: &str) -> (bool, bool) {
+        let family = self.resolve(name);
+        let pages = (|| {
+            let font = self.fcx.collection.family_by_name(family)?.default_font()?.clone();
+            let blob = font.load(Some(&mut self.fcx.source_cache))?;
+            skrifa::FontRef::from_index(blob.data(), font.index()).ok()?.os2().ok()?.ul_code_page_range_1()
+        })();
+        let any = |bits: u32| pages.is_some_and(|p| p & bits != 0);
+        // Japanese, Chinese and Korean; Hebrew, Arabic and Thai.
+        (any(0x1F << 17), any(1 << 5 | 1 << 6 | 1 << 16))
+    }
+
     /// Whether `family` is installed but has no `letter`.
     pub(crate) fn lacks(&mut self, family: &'static str, letter: char) -> bool {
         if let Some(&(.., lacks)) = self.lacking.iter().find(|l| (l.0, l.1) == (family, letter)) {

@@ -580,7 +580,8 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::SizeDown => s.ed.step_size(false),
         Cmd::Size(pt) => s.ed.set_size(pt),
         Cmd::Font(f) => {
-            s.ed.set_font(&f);
+            let scripts = s.engine.shaper.fonts.scripts(&f);
+            s.ed.set_font(&f, scripts);
             s.prefs.recent_fonts.retain(|x| *x != f);
             s.prefs.recent_fonts.insert(0, f);
             s.prefs.recent_fonts.truncate(5);
@@ -2569,8 +2570,8 @@ fn cell_color(s: &mut App, color: Option<Rgb>) {
             if g >= g0 && g <= g1 {
                 t.rows[r].cells[i].props.shading = Some(color);
                 t.rows[r].cells[i].props.shade_pattern = None;
-            }
                 without_shading(&mut t.rows[r].cells[i].props.extra);
+            }
         }
     }
     t.touch();

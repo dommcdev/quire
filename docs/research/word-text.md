@@ -197,3 +197,9 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and 
 - **The correction runs over a line**, across runs and fonts, after alignment is known. It can't be done per run or cached per word.
 - **How much it matters:** a printed glyph starts at most 2.9 dots (0.35 pt) from its exact position, 0.5 dots in the median. Drawing exact advances therefore misses most glyphs by more than 0.02 pt.
 - **Hinted advances:** the rule and small table [above](#hinted-widths).
+
+## Picking a font
+
+Picking a font replaces the names and theme references of `w:ascii` and `w:hAnsi`. It replaces `w:cs` only if the font has a code page for Hebrew, Arabic or Thai (OS/2 bits 5, 6 and 16), and `w:eastAsia` only if it has one for Chinese, Japanese or Korean (bits 17 to 21). Otherwise those keep what they had. `w:hint` stays.
+
+This held for all 15 fonts compared by their files. The first time a session uses a font, Word often doesn't know its scripts yet and leaves `w:cs` and `w:eastAsia` alone; Quire follows what it does from then on. The Font dialog never changes `w:cs` when only its Latin font is picked. Other formatting keeps all theme references, and a picked colour replaces only its own.

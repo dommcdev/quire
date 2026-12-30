@@ -83,7 +83,7 @@ fn left(x: &str) -> [usize; 4] {
 fn formatting_changes_only_formatting() {
     let mut e = cited();
     select(&mut e, 0, 7);
-    e.set_font("Arial");
+    e.set_font("Arial", (false, true));
     e.set_style("Heading1");
     e.toggle_bold();
     let x = saved(&e.doc);

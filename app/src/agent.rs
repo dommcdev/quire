@@ -854,7 +854,8 @@ fn format_text(s: &mut App, p: &Value) -> Result<(), String> {
         _ => return Err("\"highlight\" is \"#RRGGBB\" or null".into()),
     };
     if let Some(f) = o.get("font").and_then(Value::as_str) {
-        s.ed.set_font(f);
+        let scripts = s.engine.shaper.fonts.scripts(f);
+        s.ed.set_font(f, scripts);
     }
     if let Some(sz) = o.get("size").and_then(Value::as_f64) {
         s.ed.set_size(sz as f32);
