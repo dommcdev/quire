@@ -164,7 +164,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     // in Word).
     let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, edge_width);
     let shadow = [if joined_prev { 0.0 } else { shade(top) }, shade(bottom)];
-    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above, gap_below, joined: joined_prev, shadow }
+    BorderJoin { top, bottom, top_pad: snap_points(top_pad + shadow[0]), top_line: snap_points(pad(top)), bottom_pad: snap_points(pad(bottom) + shadow[1]), gap_above, gap_below, joined: joined_prev, shadow }
 }
 
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
@@ -264,6 +264,12 @@ fn space_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_la
         return 0.0;
     }
     pl.geom.after
+}
+
+/// Whether a height is a whole number of 1/4096 pt, as those of the flow of text are. (Past 4,096 pt,
+/// on a page without end, an `f32` isn't that exact.)
+fn whole(pt: f32) -> bool {
+    pt.abs() >= 4096.0 || snap_points(pt) == pt
 }
 
 /// What's left of a paragraph's space before under the space after of the one above, which Word
@@ -4058,7 +4064,7 @@ impl<'a> Paginator<'a> {
     fn begin_balanced(&mut self) {
         self.balance = None;
         if let Some(b) = self.balanced.as_ref().filter(|b| b.page == self.out.pages.len()) {
-            self.bottom = self.region_top + b.height + b.notes_h;
+            self.bottom = snap_points(self.region_top + b.height + b.notes_h);
             self.balance = Some(self.bottom);
             self.overflowed = false;
             if !b.notes.is_empty() {
@@ -4363,7 +4369,7 @@ impl<'a> Paginator<'a> {
         self.max_y = self.max_y.max(self.y);
         if let Some(h) = even {
             let above = if from.at.pages == page { from.at.max_y } else { 0.0 };
-            self.max_y = above.max(self.filled.1).max(self.y).max(self.region_top + h);
+            self.max_y = above.max(self.filled.1).max(self.y).max(snap_points(self.region_top + h));
             self.pending_after = 0.0;
         }
     }
@@ -4644,10 +4650,11 @@ impl<'a> Paginator<'a> {
         }
         self.out.pages.push(page);
         self.set_columns();
+        let (top, bottom) = (snap_points(top), snap_points(bottom));
         self.top = top;
         // There can be room for less than a line, or none at all. Word still puts one line there,
         // then breaks at the actual edge.
-        self.bottom = bottom.max(top + pt(1));
+        self.bottom = bottom.max(snap_points(top + pt(1)));
         self.y = top;
         self.region_top = top;
         self.max_y = top;
@@ -5755,7 +5762,7 @@ impl<'a> Paginator<'a> {
         }
         let n0 = pl.lines.len();
         let block = path[0] as usize;
-        self.y = snap_points(self.y);
+        debug_assert!([self.y, self.bottom, self.footnote_h].into_iter().all(whole), "{} {} {}", self.y, self.bottom, self.footnote_h);
         // What's left of its space before under the paragraph above, if it doesn't start a page.
         let kept_before = (!self.at_top).then(|| gap_before(self.prev.as_ref(), &pl) - gap_with(self.prev.as_ref(), &pl, 0.0));
         // Breaks opening the paragraph stand on bare lines: its space before, borders, label and
@@ -5875,7 +5882,7 @@ impl<'a> Paginator<'a> {
                 LineSpacing::Exact(l) => l as f32 / 20.0 * 0.8,
                 _ => 0.0,
             };
-            self.y -= (above - 9.6).max(0.0);
+            self.y -= snap_points((above - 9.6).max(0.0));
         }
         // Before Word 2013, or in a column starting below the page's top, text after an opening break
         // keeps the paragraph's space before, less the previous paragraph's space after.
@@ -6454,8 +6461,16 @@ impl<'a> Paginator<'a> {
     }
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
-        let doc = self.doc;
         let long_chain = self.chain.take().is_some_and(|c| c.broken);
+        self.place_rows(eng, t, path, counter, long_chain);
+        // Row heights aren't whole units yet: they become so here.
+        for v in [&mut self.y, &mut self.max_y, &mut self.bottom, &mut self.footnote_h] {
+            *v = snap_points(*v);
+        }
+    }
+
+    fn place_rows(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter, long_chain: bool) {
+        let doc = self.doc;
         let whole = t;
         let shown = crate::table::shown_rows(t);
         let t = shown.as_ref().map_or(t, |s| &s.0);
