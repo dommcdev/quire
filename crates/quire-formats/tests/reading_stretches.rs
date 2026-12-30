@@ -24,6 +24,14 @@ fn read(body: &str) -> Document {
     docx::read(&z.finish().unwrap().into_inner()).unwrap()
 }
 
+fn field(mark: &str) -> String {
+    format!(r#"<w:r><w:fldChar w:fldCharType="{mark}"/></w:r>"#)
+}
+
+fn instr(s: &str) -> String {
+    format!(r#"<w:r><w:instrText xml:space="preserve">{s}</w:instrText></w:r>"#)
+}
+
 /// A run for each of `n` letters.
 fn letters(n: usize) -> String {
     "<w:r><w:t>x</w:t></w:r>".repeat(n)
@@ -81,17 +89,20 @@ fn a_saved_document_has_the_same_stretches() {
     let d = read(&format!("<w:p>{}</w:p><w:p>{}</w:p>", letters(700), letters(1300)));
     let again = docx::read(&docx::write(&d).unwrap()).unwrap();
     assert_eq!(starts(&d), starts(&again));
+    // A field within another's result counts too.
+    let nested = field("begin") + &instr(" IF 1 = 1 ") + &field("separate") + &field("begin") + &instr(" PAGE ") + &field("separate") + &letters(1) + &field("end") + &field("end");
+    let d = read(&format!("<w:p>{nested}</w:p><w:p>{}</w:p>", letters(1200)));
+    let again = docx::read(&docx::write(&d).unwrap()).unwrap();
+    assert_eq!(starts(&d), [484, 996]);
+    assert_eq!(starts(&d), starts(&again));
 }
 
 /// Where saving changes a length, or splits a run, no run is kept apart, so that a document looks the
 /// same when it's opened again.
 #[test]
 fn nothing_is_counted_past_what_saving_changes() {
-    let field = |c: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{c}"/></w:r>"#);
-    let instr = |s: &str| format!(r#"<w:r><w:instrText xml:space="preserve">{s}</w:instrText></w:r>"#);
     for what in [
         field("begin") + &instr(r#" HYPERLINK "http://a.test/" "#) + &field("separate") + &letters(1) + "</w:p><w:p>" + &letters(1) + &field("end"),
-        field("begin") + &instr(" IF 1 = 1 ") + &field("separate") + &field("begin") + &instr(" PAGE ") + &field("separate") + &letters(1) + &field("end") + &field("end"),
     ] {
         let d = read(&format!("<w:p>{what}</w:p><w:p>{}</w:p>", letters(1200)));
         assert_eq!(starts(&d), [0; 0], "{what}");
