@@ -411,7 +411,8 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
     });
-    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
+    let doc_tabs = if doc.preserved.format == SourceFormat::Doc { para.props.tabs.clone() } else { None };
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, doc_tabs, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top

@@ -217,6 +217,8 @@ pub struct Label {
     pub width: f32,
     pub align: Align,
     pub suffix: numbering::Suffix,
+    /// Stops set directly on a binary DOC paragraph, for its legacy numbering tab.
+    pub(crate) doc_tabs: Option<Arc<[TabStop]>>,
     /// Word ascent/descent of the label font.
     pub ascent: f32,
     pub descent: f32,
@@ -2139,8 +2141,13 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, anchor: f32, right_edge: 
             let mut stop = None::<f32>;
             for t in geom.tabs.iter() {
                 let p = units::twips_to_pt(t.pos);
-                if matches!(t.align, TabAlign::Left | TabAlign::Number) && fits(p) {
-                    skip_indent |= geom.no_indent_number_tab && t.align == TabAlign::Number;
+                // In a DOC with the legacy flag, a direct tab can bypass the
+                // indent even if it is right-aligned. A style tab alone cannot.
+                let direct = geom.no_indent_number_tab
+                    && !matches!(t.align, TabAlign::Bar | TabAlign::Clear)
+                    && lb.doc_tabs.as_ref().is_some_and(|stops| stops.contains(t));
+                if (direct || matches!(t.align, TabAlign::Left | TabAlign::Number)) && fits(p) {
+                    skip_indent |= direct || geom.no_indent_number_tab && t.align == TabAlign::Number;
                     stop = Some(stop.map_or(p, |s| s.min(p)));
                 }
             }

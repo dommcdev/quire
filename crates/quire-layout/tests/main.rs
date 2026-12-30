@@ -2,6 +2,7 @@
 //! Add a `mod` line for a new file. Run one file with `cargo test -p quire-layout NAME::`.
 
 mod kerning_across_runs;
+mod numbering_tabs;
 mod old_kern_tables;
 mod own_width;
 mod page_ends;
