@@ -218,3 +218,51 @@ fn isolated_triple_border_draws_three_stripes() {
         ]
     );
 }
+
+#[test]
+fn odd_horizontal_border_reserves_whole_twips_in_row_height() {
+    // Word 16.0.20729, p10302-0: sz=3 reserves seven twips per horizontal
+    // border. The half twip would move row 3 and the following paragraph.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    Arc::make_mut(&mut doc.final_section).margin_top = 1456;
+    let mut table = Table::new(3, 2, 4720, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.cell_margins.left = Some(108);
+    table.props.cell_margins.right = Some(108);
+    let mut borders = table.props.borders.unwrap();
+    let border = Some(Border::single(3, Rgb(0x113355)));
+    borders.top = border;
+    borders.bottom = border;
+    borders.between = border;
+    table.props.borders = Some(borders);
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(20),
+        ..Default::default()
+    });
+    let paragraph = |text, height| {
+        let mut p = Paragraph::new(text, style.clone());
+        p.props.line = Some(LineSpacing::Exact(height));
+        p.props.space_before = Some(0);
+        p.props.space_after = Some(0);
+        Block::para(p)
+    };
+    for row in &mut table.rows {
+        row.cells[0].blocks = vec![paragraph("A0000", 356)];
+        row.cells[1].blocks = vec![paragraph("B0000", 356)];
+    }
+    doc.body = vec![Block::Table(Arc::new(table)), paragraph("Z0", 300)];
+    let layout = Engine::new().layout(&doc);
+    let baselines: Vec<_> = layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Para(p) if p.path.len() == 1 || p.path[2] == 0 => {
+                Some(quire_place::dots(quire_place::from_points(p.baseline(0))))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(baselines, [729, 880, 1031, 1163]);
+}

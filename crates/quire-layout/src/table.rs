@@ -825,6 +825,8 @@ fn layout_table_inner(
         .map(|v| pt(v.max(0)));
     let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0)
         .map_or(0.0, |b| if cell_sp.is_none() { collapsed_width(b) } else { edge_width(b) });
+    let row_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0)
+        .map_or(0.0, row_border_width);
     let first_row = over(t.rows.first().and_then(|r| r.props.borders), &borders);
     let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
     let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
@@ -1095,7 +1097,7 @@ fn layout_table_inner(
         // Cells without a bottom border have that of the others in their margin (measured in Word).
         let bottoms = row.cells.iter().zip(&styled[ri]).map(|(c, (cond, _))| {
             let b = c.props.borders.bottom.or(cond.borders.bottom).or(if ri + 1 == t.rows.len() { borders.bottom } else { cond.borders.between.or(borders.between) });
-            (c.props.margins.bottom.map_or(margins.2, high), edge_w(b))
+            (c.props.margins.bottom.map_or(margins.2, high), if cell_sp.is_none() { row_w(b) } else { edge_w(b) })
         });
         let line = if cell_sp.is_some() { 0.0 } else { bottoms.clone().map(|b| b.1).fold(0.0, f32::max) };
         let mb = bottoms.map(|(m, w)| if w > 0.0 { m } else { (m - line).max(0.0) }).reduce(f32::max).unwrap_or(margins.2);
@@ -1293,7 +1295,7 @@ fn layout_table_inner(
             if old && headers > 0 && ri > headers && !matches!(row.props.height, Some((_, HeightRule::Exact))) {
                 under[ri] = below(&rows[headers - 1].0, headers - 1) - tw;
             }
-            let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
+            let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| row_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
             (tw, bw)
         };
         if top_w > 0.0 {
@@ -1672,7 +1674,7 @@ fn layout_table_inner(
             }
             // Horizontal lines hang from the row's edge, vertical ones are centred on the column's
             // (measured in Word).
-            let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, edge_width) } else { row_h };
+            let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, horizontal_stroke_width) } else { row_h };
             edges.extend([(bottom, true, bottom_y, x0, x1), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0)]);
             let own_tops = edges.len() - 3;
             let before = lines.len();
@@ -1683,7 +1685,7 @@ fn layout_table_inner(
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
             }
             // Dotted and dashed lines are solid where they cross (measured in Word).
-            let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(edge_width).fold(0.0, f32::max);
+            let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(horizontal_stroke_width).fold(0.0, f32::max);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let isolated = if horizontal {
@@ -1715,9 +1717,10 @@ fn layout_table_inner(
                     }
                     continue;
                 }
-                let width = edge_width(b);
-                let start = if horizontal { pos } else { pos - width / 2.0 };
                 let solid = matches!(b.style, BorderStyle::Single | BorderStyle::Thick);
+                let whole_row_stroke = horizontal && solid && k <= own_tops;
+                let width = if whole_row_stroke { horizontal_stroke_width(b) } else { edge_width(b) };
+                let start = if horizontal { pos } else { pos - width / 2.0 };
                 let (over, style) = if compound(b).is_some() { (0.0, BorderStyle::Single) } else if solid { (0.0, b.style) } else { (width / 2.0, b.style) };
                 let (from, to) = if horizontal { (from - over, to + over) } else { (0.0, row_h) };
                 let runs = match style.drawn() {
@@ -1727,7 +1730,10 @@ fn layout_table_inner(
                     BorderStyle::Dotted | BorderStyle::Dashed => vec![(from, from + row_top, BorderStyle::Single), (from + row_top, to, style)],
                     _ => vec![(from, to, style)],
                 };
-                for ((at, thickness, color), (from, to, style)) in strokes(b, rgb(b.color)).into_iter().map(|(at, t, c)| (start + at, t, c)).flat_map(|s| runs.iter().map(move |r| (s, *r))) {
+                for ((at, thickness, color), (from, to, style)) in strokes(b, rgb(b.color)).into_iter()
+                    .map(|(at, t, c)| (start + at, if whole_row_stroke { width } else { t }, c))
+                    .flat_map(|s| runs.iter().map(move |r| (s, *r)))
+                {
                     if to <= from {
                         continue;
                     }
@@ -1751,7 +1757,7 @@ fn layout_table_inner(
                             Rule::Down {
                                 offset: offset(pos),
                                 top: row_top,
-                                bottom: edge_w(bottom),
+                                bottom: row_w(bottom),
                                 corner: k == own_tops + 2 || left_cell.is_none(),
                             }
                         },
@@ -1992,7 +1998,7 @@ fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<B
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
 fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders) -> (f32, f32) {
-    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, collapsed_width);
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, row_border_width);
     let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
     let part = ups().all(|u| u.borders.between.is_some());
     let table = if ri == 0 { table.top } else { table.between };
@@ -2103,6 +2109,22 @@ fn collapsed_width(b: Border) -> f32 {
     stripe_count(b.style).map_or_else(|| edge_width(b), |count| {
         units::twips_to_pt((i32::from(b.size) * 5 / 2) * (2 * count - 1))
     })
+}
+
+/// A collapsed horizontal single stroke reserves whole twips before layout
+/// converts its thickness to 1/4096 pt (p10300–p10302, Word 600 dpi).
+fn row_border_width(b: Border) -> f32 {
+    if stripe_count(b.style).is_some() { collapsed_width(b) } else { horizontal_stroke_width(b) }
+}
+
+fn horizontal_stroke_width(b: Border) -> f32 {
+    if matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0 {
+        snap_points(units::twips_to_pt(i32::from(b.size) * 5 / 2))
+    } else {
+        // A zero-size single border reserves no room but its hairline and joins
+        // still print, as in the Word PDFs for tdf57589 and tdf104713.
+        edge_width(b)
+    }
 }
 
 // Word reads table indents and side margins as signed 16-bit twips, then
