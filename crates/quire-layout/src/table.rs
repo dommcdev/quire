@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use quire_model::*;
+use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
@@ -734,6 +735,8 @@ fn layout_table_inner(
     style_before: Option<Arc<str>>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
+    // What rows and cells are high is in whole 1/4096 pt, like text, so each part is rounded by itself.
+    let high = |twips: i32| snap_points(pt(twips));
     let tbl_style_id = style_id(doc, t);
     let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
@@ -1073,12 +1076,12 @@ fn layout_table_inner(
         let mut row_h: f32 = 0.0;
         let mark = row_mark_style(doc);
         // The largest top and bottom margins in the row are all its cells' (measured in Word).
-        let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, pt)).reduce(f32::max).unwrap_or(table);
+        let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, high)).reduce(f32::max).unwrap_or(table);
         let mt = widest(|m| m.top, margins.0);
         // Cells without a bottom border have that of the others in their margin (measured in Word).
         let bottoms = row.cells.iter().zip(&styled[ri]).map(|(c, (cond, _))| {
             let b = c.props.borders.bottom.or(cond.borders.bottom).or(if ri + 1 == t.rows.len() { borders.bottom } else { cond.borders.between.or(borders.between) });
-            (c.props.margins.bottom.map_or(margins.2, pt), edge_w(b))
+            (c.props.margins.bottom.map_or(margins.2, high), edge_w(b))
         });
         let line = if cell_sp.is_some() { 0.0 } else { bottoms.clone().map(|b| b.1).fold(0.0, f32::max) };
         let mb = bottoms.map(|(m, w)| if w > 0.0 { m } else { (m - line).max(0.0) }).reduce(f32::max).unwrap_or(margins.2);
@@ -1249,7 +1252,7 @@ fn layout_table_inner(
         // cells' top borders (else the table's top or inside one) with their margins, and below the
         // bottom ones of the row above, and the last row makes room for the bottom border. Cells merged
         // with those above count too.
-        let (top_w, bottom_w) = if let Some(sp) = cell_sp {
+        let (top_w, bottom_w) = if let Some(sp) = cell_sp.map(snap_points) {
             let outer_top = if ri == 0 { edge_w(borders.top) } else { 0.0 };
             let outer_bot = if ri + 1 == t.rows.len() { edge_w(borders.bottom) } else { 0.0 };
             let top_gap = if ri == 0 { outer_top + 2.0 * sp } else { sp };
@@ -1268,7 +1271,7 @@ fn layout_table_inner(
             let below = |above: &[CellOut], up: usize| {
                 cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
                     let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[up]);
-                    top.max(own + cell.props.margins.top.map_or(margins.0, pt)).max(over)
+                    top.max(own + cell.props.margins.top.map_or(margins.0, high)).max(over)
                 }) - mt
             };
             let tw = below(above, ri.saturating_sub(1));
@@ -1292,7 +1295,7 @@ fn layout_table_inner(
         row_sizes.push(crate::RowSize { height: 0.0, natural: row_h, inset: both + bottom_w });
         let mut above = 0.0;
         if let Some((h, rule)) = row.props.height {
-            let h = pt(h);
+            let h = high(h);
             // The height is for the text: an at-least row adds its cells' top and bottom margins
             // and its borders; an exact one its bottom margin and the table's bottom border (measured
             // in Word).
@@ -1458,7 +1461,7 @@ fn layout_table_inner(
                     let mb = if exact { row_margins[k - 1].1 } else { c.mb };
                     let dy = match c.v_align {
                         VAlign::Top => 0.0,
-                        VAlign::Center => ((span_h - c.content_h - c.mt - mb - bot_pad) / 2.0).max(0.0),
+                        VAlign::Center => snap_points((span_h - c.content_h - c.mt - mb - bot_pad) / 2.0).max(0.0),
                         VAlign::Bottom => (span_h - c.content_h - c.mt - mb - bot_pad).max(0.0),
                     };
                     // What sticks out of the cell is cut off: more than an exact height has room
@@ -1728,19 +1731,19 @@ fn layout_table_inner(
         items.extend(lines);
         out.push(RowOut {
             margins: row_margins[ri],
-            spacing: cell_sp.unwrap_or(0.0),
+            spacing: cell_sp.map_or(0.0, snap_points),
             exact: matches!(t.rows[ri].props.height, Some((_, HeightRule::Exact))),
             whole: match t.rows[ri].props.height {
                 _ if t.rows[ri].props.cant_split || ri < headers => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
                 // (With its top border: measured in Word.)
-                Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1 + borders_above[ri]),
+                Some((h, _)) => row_h.min(high(h) + row_margins[ri].0 + row_margins[ri].1 + borders_above[ri]),
                 None => 0.0,
             },
             least: match t.rows[ri].props.height {
                 _ if t.rows[ri].props.cant_split || ri < headers => None,
                 Some((_, HeightRule::Exact)) => None,
-                Some((h, _)) => Some(pt(h) + row_margins[ri].0 + row_margins[ri].1),
+                Some((h, _)) => Some(high(h) + row_margins[ri].0 + row_margins[ri].1),
                 None => Some(0.0),
             },
             inner,
@@ -2029,9 +2032,9 @@ fn cell_margins(doc: &Document, t: &Table) -> (f32, f32, f32, f32) {
     let style = style_id(doc, t);
     let sm = style.and_then(|s| doc.styles.table_style(s).1).map(|s| s.cell_margins).unwrap_or_default();
     (
-        units::twips_to_pt(m.top.or(sm.top).unwrap_or(0)),
+        snap_points(units::twips_to_pt(m.top.or(sm.top).unwrap_or(0))),
         side_margin(m.left.or(sm.left).unwrap_or(NO_MARGIN)),
-        units::twips_to_pt(m.bottom.or(sm.bottom).unwrap_or(0)),
+        snap_points(units::twips_to_pt(m.bottom.or(sm.bottom).unwrap_or(0))),
         side_margin(m.right.or(sm.right).unwrap_or(NO_MARGIN)),
     )
 }

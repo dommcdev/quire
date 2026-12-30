@@ -2927,7 +2927,7 @@ fn layout_unpaged_pass(
                 };
                 let x = if tl.rtl { x + tl.float_shift } else { x.min(cw - ml - tw).max(-ml) };
                 // It never starts above the cell's text area, whatever its anchor (measured in Word).
-                let y0 = (if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
+                let y0 = snap_points(if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
                     None => pt(f.y),
                 }).max(0.0);
@@ -2989,7 +2989,7 @@ fn layout_unpaged_pass(
             }
         }
     }
-    (y + pending_after.min((hf_limit - y).max(0.0))).max(float_bottom)
+    (y + pending_after.min((hf_limit - y).max(0.0))).max(snap_points(float_bottom))
 }
 
 /// Whether an object anchored in a table cell is placed against that cell. From Word 2013 on it
@@ -3472,7 +3472,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
             && *y < start
             && y + h <= row.height + EPS
         {
-            start = start.max(y + h);
+            start = start.max(snap_points(y + h));
         }
     }
     row.height.min(start.max(specified))
@@ -6462,14 +6462,6 @@ impl<'a> Paginator<'a> {
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let long_chain = self.chain.take().is_some_and(|c| c.broken);
-        self.place_rows(eng, t, path, counter, long_chain);
-        // Row heights aren't whole units yet: they become so here.
-        for v in [&mut self.y, &mut self.max_y, &mut self.bottom, &mut self.footnote_h] {
-            *v = snap_points(*v);
-        }
-    }
-
-    fn place_rows(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter, long_chain: bool) {
         let doc = self.doc;
         let whole = t;
         let shown = crate::table::shown_rows(t);
@@ -6534,7 +6526,7 @@ impl<'a> Paginator<'a> {
             }
             if let Some((y, bottom)) = at {
                 full_bottom.set(Some(self.bottom));
-                (self.y, self.bottom) = (y, bottom);
+                (self.y, self.bottom) = (snap_points(y), snap_points(bottom));
             }
         }
         // Text wraps around the part of a floating table from `top` to here.
@@ -6570,7 +6562,7 @@ impl<'a> Paginator<'a> {
                     first_x.set(x);
                 }
                 if y > s.y {
-                    s.y = y;
+                    s.y = snap_points(y);
                     s.at_top = false;
                 }
             }
@@ -6891,7 +6883,7 @@ impl<'a> Paginator<'a> {
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
-                        let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
+                        let least = props.height.map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)
@@ -6931,7 +6923,7 @@ impl<'a> Paginator<'a> {
                         let lowered = |i: usize| {
                             let l = row.lowered.iter().find(|l| cut_y < EPS && l.items.contains(&i) && l.bottom <= y_hi + EPS)?;
                             let free = y_hi + late - l.bottom;
-                            Some(if l.v_align == VAlign::Center { free / 2.0 } else { free })
+                            Some(if l.v_align == VAlign::Center { snap_points(free / 2.0) } else { free })
                         };
                         let own = |i: usize| row.held.iter().find(|h| h.items.contains(&i) && (h.rows > 1 || matches!(h.fit, Fit::Turned(_))));
                         for (i, it) in row.items.iter().enumerate() {
@@ -7094,6 +7086,7 @@ impl<'a> Paginator<'a> {
             over.into_iter().for_each(|it| self.push(it));
             self.excl.append(&mut self.own_excl);
             self.y += row.height;
+            debug_assert!([self.y, self.footnote_h].into_iter().all(self::whole), "{} {}", self.y, self.footnote_h);
             self.let_go(&mut held, ri, self.y, tl.rows[ri].exact);
             self.at_top = false;
             self.footnote_h += extra;
@@ -7163,7 +7156,7 @@ impl<'a> Paginator<'a> {
             part
         };
         if by_text {
-            let y = (self.y + pt(f.y)).max(0.0);
+            let y = snap_points(self.y + pt(f.y)).max(0.0);
             return (self.at_top || y >= self.y - EPS && part(y) > 0.0).then_some((y, self.bottom));
         }
         let h = part(self.y);
@@ -7175,7 +7168,7 @@ impl<'a> Paginator<'a> {
             Some(_) => v1 - inset - h,
             None => v0 + pt(f.y),
         };
-        let y = y.min(page.h - h).max(0.0);
+        let y = snap_points(y.min(page.h - h).max(0.0));
         // Before Word 2013 the text before it goes around it, and it may reach below the margin.
         if legacy(self.doc) {
             // Its first row stays even without room.
@@ -7222,7 +7215,7 @@ impl<'a> Paginator<'a> {
                     let spare = (height - used).max(0.0);
                     let by = match v_align {
                         VAlign::Top => 0.0,
-                        VAlign::Center => spare / 2.0,
+                        VAlign::Center => snap_points(spare / 2.0),
                         VAlign::Bottom => spare,
                     };
                     let (from, was, now) = (h.items.start, h.items.len(), stays.len());

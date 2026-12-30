@@ -130,8 +130,7 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 
 **Still open:**
 
-- **Table units.** Pages and paragraphs are in whole 1/4096 pt; rows and cells aren't yet. Their heights are rounded in two places of `flow.rs`: at the end of `place_table`, and in `rows_need`, which `keep_with_next` uses. Both can go once `place_rows` works in whole units.
-- **Table cells** are placed by the text's own rules, but their edges aren't measured.
+- **Table cells.** Rows and cells are in whole 1/4096 pt like pages and paragraphs: each margin, least height and cell spacing is rounded by itself, then added. Where their edges go isn't measured.
 - What [word-text.md](word-text.md#unexplained) lists as unexplained.
 
 ## Risks
