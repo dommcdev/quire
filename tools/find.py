@@ -1005,6 +1005,8 @@ class Shrink:
     def plan(self):
         """[(steps, kind)] to try next, or None when nothing is left to try."""
         s = self.s
+        if s.get("rest"):
+            return [(s["rest"], "rest")]
         while s["phase"] < len(PHASES):
             if s["merge"]:
                 m = s["merge"]
@@ -1034,6 +1036,13 @@ class Shrink:
         s = self.s
         s["rounds"] += 1
         s["tried"] += len(tried)
+        if s.get("rest"):
+            s["rest"] = None
+            if tried[0][3]:
+                s["doc"] = tried[0][2]
+            else:
+                s["state"] = "explained"
+            return
         good = sorted((weight(d), i) for i, (_, _, d, ok) in enumerate(tried) if ok and weight(d) < weight(s["doc"]))
         if s["merge"]:
             back = s.pop("single")
@@ -1372,7 +1381,7 @@ def traits(d, pages=1):
     for s in d["c"]:
         visit(s, "")
         x += "".join(n["x"] for n in walk(s) if n["t"] == "r")
-    for pattern, name in (("\t", "tab"), ("\n", "text.line-break"), ("\f", "text.page-break"), ("\u00a0", "text.no-break-space"), ("[\u2010-\u2015-]", "text: hyphens or dashes"),
+    for pattern, name in (("\t", "tab"), ("\n", "text.line-break"), ("\f", "text.page-break"), ("\u00a0", "text.no-break-space"), ("[\u2010\u2011-]", "text: hyphen"), ("[\u2012-\u2015]", "text: dash"),
                           ("\u00ad", "text.soft-hyphen"), (r"\d", "text: digits"), ("[\u00c0-\u024f]", "script.latin-accented"), ("[“”‘’\"']", "text: quotes"),
                           (r"[/@&#%_+=$£€]", "text: signs"), ("[©™°±×•…§½≥→]", "script.symbol"), (r"[().,;:?!\[\]]", "text: punctuation"),
                           (r"\S{16}", "text: long word"), ("[A-Z]", "text: capitals")):  # fmt: skip
@@ -1472,36 +1481,54 @@ class Run:
 
     def differences(self):
         """The finished ones, and those still being shrunk. The latter are only in memory: after a restart of the machine they start again."""
-        return [load(p) for d in (self.dir + "/differences", self.temp) for p in sorted(glob.glob(d + "/*.json"))]
+        out = [load(p) for d in (self.dir + "/differences", self.temp) for p in sorted(glob.glob(d + "/*.json"))]
+        for d in out:
+            if d["state"] == "done":  # by today's names
+                d["traits"] = sorted(traits(d["doc"], 1 + ("several pages" in d["traits"])))
+        return out
 
     def path(self, d):
         return f"{self.dir}/differences/{d['name']}"
 
-    def pick(self, docs, open_):
-        """What to shrink next: kinds seen least so far, from the smallest documents. Never the same kind of one document twice."""
-        have = self.differences()
+    @functools.lru_cache(4096)
+    def parts(self, i):
+        """A random document's blocks, each with the features it would have alone."""
+        d = make(f"{self.info['seed']}/{i}")
+        l = edits(d, "blocks")
+        return [(e, frozenset(traits(apply(d, [x for x in l if x is not e])))) for e in l]
+
+    def pick(self, docs, have):
+        """What to shrink next. Blocks that causes found before would explain are left out from the start, so that the same
+        cause isn't found over and over; if the difference goes away with them, it is explained. First come kinds seen least."""
         taken = {(d["i"], d["sig"]) for d in have}
-        count = collections.Counter(d["sig"] for d in have)
-        busy = collections.Counter(d["i"] for d in have if d["state"] == "open")
+        count = collections.Counter(d["sig"] for d in have if d["state"] != "explained")
+        busy = {d["i"] for d in have if d["state"] == "open"}
+        open_ = collections.Counter(d["sig"] for d in have if d["state"] == "open")
+        causes = collections.defaultdict(dict)
+        for d in have:
+            if d["state"] == "done":
+                causes[d["sig"]].setdefault(frozenset(d["traits"]), d["name"])
         best = None
         for r in docs:
             for s in r["signs"] or ():
-                if (r["i"], s) in taken or busy[r["i"]]:
+                if (r["i"], s) in taken or r["i"] in busy:
                     continue
-                k = count[s], r["words"], r["i"]
+                k = 0, open_[s] > 1, count[s], r["words"], r["i"]
+                if best and k >= best[0]:
+                    continue
+                parts = self.parts(r["i"])
+                drop = [(e, n) for e, t in parts for c, n in causes[s].items() if c <= t]
+                rest = [e for e, _ in {json.dumps(e): (e, n) for e, n in drop}.values()]
+                if len(rest) == len(parts):  # nothing left to look at: only when there is nothing better
+                    k = 1, *k[1:]
+                    rest = []
                 if best is None or k < best[0]:
-                    best = k, r, s
+                    best = k, r, s, rest, sorted({n for _, n in drop})
         if not best:
             return None
-        _, r, s = best
-        d = Shrink.new(
-            make(f"{self.info['seed']}/{r['i']}"),
-            s,
-            i=r["i"],
-            name=f"{r['i']:05}-{re.sub('[^a-z]+', '-', s.lower())[:30].strip('-')}",
-            since=time.time(),
-            calls=0,
-        ).s
+        _, r, s, rest, by = best
+        name = f"{r['i']:05}-{re.sub('[^a-z]+', '-', s.lower())[:40].strip('-')}"
+        d = Shrink.new(make(f"{self.info['seed']}/{r['i']}"), s, i=r["i"], name=name, since=time.time(), calls=0, rest=rest, by=by).s
         save(f"{self.temp}/{d['name']}.json", d)
         return d
 
@@ -1515,7 +1542,7 @@ class Run:
             docs = self.docs()
             all_ = self.differences()
             work = [d for d in all_ if d["state"] == "open"]
-            while len(work) < ACTIVE and len(all_) < shrink and (d := self.pick(docs, work)):
+            while len(work) < ACTIVE and sum(d["state"] != "explained" for d in all_) < shrink and (d := self.pick(docs, all_)):
                 work.append(d), all_.append(d)
             # What each open difference wants to try next.
             want, plans = {}, []
@@ -1570,12 +1597,14 @@ class Run:
                 if d["state"] == "open":
                     save(f"{self.temp}/{d['name']}.json", d)
                 else:
+                    if d["state"] == "explained":
+                        d["doc"] = None
                     save(self.path(d) + ".json", d)
                     os.unlink(f"{self.temp}/{d['name']}.json")
             self.log(dict(at=round(t0), loop=round(time.time() - t0, 1), disk=WRITTEN[0]))
             WRITTEN[0] = 0
-            left = sum(d["state"] == "open" for d in self.differences())
-            print(f"{time.strftime('%T')} documents {len(self.docs())}/{total}, differences {len(all_)}/{shrink}, still shrinking {left}", flush=True)
+            now = collections.Counter(d["state"] for d in self.differences())
+            print(f"{time.strftime('%T')} documents {len(self.docs())}/{total}, shrunk {now['done'] + now['lost']}/{shrink}, shrinking {now['open']}, explained by others {now['explained']}", flush=True)
         self.summary()
 
     def finish(self, d, seen, why=None):
@@ -1709,6 +1738,7 @@ def score(run):
         print(
             f"\nShrunk: {len(done)}, lost {len(lost)}, unfinished {sum(d['state'] == 'open' for d in ds)}. {pc(sum(clear(d) for d in done), len(done))} are clear (at most 3 paragraphs, 4 runs, 8 settings)."
         )
+        print(f"Explained by a cause found before, with one try: {sum(d['state'] == 'explained' for d in ds)}")
         for d in lost:
             print(f"  lost: {d['name']}: {d['why']}")
     if done:
