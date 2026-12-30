@@ -142,3 +142,43 @@ fn solid_cell_fill_and_line_background() {
         ]
     );
 }
+
+#[test]
+fn shared_border_compares_size_times_style_weight() {
+    // rank-13/14 and rank-31/32: these are the two sides of the measured
+    // ties against a size-4 dotDash and triple in Word 16.0.20729.
+    let red = Rgb(0xFF0000);
+    let blue = Rgb(0x0000FF);
+    let mut engine = Engine::new();
+    for (style, tie) in [
+        (BorderStyle::Other("dotDash"), 32),
+        (BorderStyle::Other("triple"), 40),
+    ] {
+        for (size, winner) in [(tie, blue), (tie + 1, red)] {
+            let mut doc = Document::default();
+            Arc::make_mut(&mut doc.settings).compat_mode = 15;
+            let mut table = Table::new(2, 1, 2400, Arc::default());
+            table.props.borders = None;
+            table.rows[0].cells[0].props.borders.bottom = Some(Border::single(size, red));
+            table.rows[1].cells[0].props.borders.top = Some(Border {
+                style,
+                ..Border::single(4, blue)
+            });
+            doc.body = vec![Block::Table(Arc::new(table))];
+            let layout = engine.layout(&doc);
+            let colors: Vec<_> = layout.pages[0]
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Line { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect();
+            assert!(!colors.is_empty());
+            assert!(
+                colors.iter().all(|&color| color == winner),
+                "{style:?} {size}: {colors:?}"
+            );
+        }
+    }
+}

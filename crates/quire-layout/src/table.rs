@@ -1886,9 +1886,18 @@ fn over(own: Option<Borders>, under: &Borders) -> Borders {
     }
 }
 
-/// The border drawn on an edge two cells share (measured in Word): any over none, solid over
-/// dashed over dotted, then the widest, the most lines and the darkest.
+/// The border drawn on a shared edge. The ink winner is separate from the space
+/// reserved for the two candidates. The `c`, `w10400` and `rank` Word trials
+/// varied widths, line styles and colours independently.
 fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
+    let weight = |style| match style {
+        BorderStyle::Dotted | BorderStyle::Dashed | BorderStyle::Single => Some(1),
+        BorderStyle::Thick => Some(2),
+        BorderStyle::Double => Some(3),
+        BorderStyle::Other("dotDash") => Some(8),
+        BorderStyle::Other("triple") => Some(10),
+        _ => None,
+    };
     let rank = |b: Border| {
         let solid = match b.style.drawn() {
             BorderStyle::Dotted => 0,
@@ -1901,16 +1910,39 @@ fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
     };
     let shown = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
     match (shown(a), shown(b)) {
-        (Some(a), Some(b)) => Some(if rank(b) > rank(a) { b } else { a }),
+        (Some(a), Some(b)) => {
+            let higher = match (weight(a.style), weight(b.style)) {
+                (Some(aw), Some(bw)) => {
+                    let rank = |border: Border, weight| {
+                        let band = match border.style {
+                            BorderStyle::Dotted => 0,
+                            BorderStyle::Dashed => 1,
+                            _ => 2,
+                        };
+                        let c = rgb(border.color);
+                        let (r, g, b) = (u32::from(c.r()), u32::from(c.g()), u32::from(c.b()));
+                        (band, u32::from(border.size) * weight, weight, std::cmp::Reverse((r + 2 * g + b, 2 * g + b, g)))
+                    };
+                    rank(b, bw) > rank(a, aw)
+                }
+                _ => rank(b) > rank(a),
+            };
+            Some(if higher { b } else { a })
+        }
         (a, b) => a.or(b),
     }
+}
+
+fn shared_candidates(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> (Option<Border>, Option<Border>) {
+    let part = a.1.is_some() && b.1.is_some();
+    (a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
 }
 
 /// The border between two cells: each side's own, else the inside one of the table style's part
 /// both are in, else that of its row of the table.
 fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> Option<Border> {
-    let part = a.1.is_some() && b.1.is_some();
-    stronger(a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
+    let (a, b) = shared_candidates(a, b, table);
+    stronger(a, b)
 }
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
@@ -2057,15 +2089,18 @@ fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders
                 (cell.props.borders.left.or(cond.left), cell.props.borders.right.or(cond.right), cond.inside_v)
             })
             .collect();
-        let edge = |i: usize| shared_edge((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), (borders.inside_v, borders.inside_v));
+        let edge = |i: usize| {
+            let (a, b) = shared_candidates((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), (borders.inside_v, borders.inside_v));
+            half(a).max(half(b))
+        };
         let pads = row.cells.iter().enumerate().map(|(i, cell)| {
-            let left = if i > 0 { edge(i) } else { cells[i].0.or(borders.left) };
-            let right = if i + 1 < cells.len() { edge(i + 1) } else { cells[i].1.or(borders.right) };
-            let own = if i > 0 { cells[i].0.or(cells[i].2.filter(|_| cells[i - 1].2.is_some())).or(borders.inside_v) } else { left };
+            let own = if i > 0 { cells[i].0.or(cells[i].2.filter(|_| cells[i - 1].2.is_some())).or(borders.inside_v) } else { cells[i].0.or(borders.left) };
+            let left = if i > 0 { edge(i) } else { half(own) };
+            let right = if i + 1 < cells.len() { edge(i + 1) } else { half(cells[i].1.or(borders.right)) };
             let m = cell.props.margins;
             let ml = m.left.map_or(margins.1, side_margin);
             let own = ml.max(half(own));
-            (own, m.right.map_or(margins.3, side_margin).max(half(right)) + ml.max(half(left)) - own)
+            (own, m.right.map_or(margins.3, side_margin).max(right) + ml.max(left) - own)
         });
         pads.collect()
     });
