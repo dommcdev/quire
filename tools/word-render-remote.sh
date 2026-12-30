@@ -38,8 +38,8 @@ start_task() { rs "schtasks /Run /TN $task | Out-Null"; }
 start_task
 last="" since=$(date +%s)
 while true; do
-    sleep "${POLL:-15}"
-    state=$(rs "\$t = (Get-ScheduledTask $task).State; \$c = Get-Content '$remote\\word-render.current' -ErrorAction SilentlyContinue; \$n = (Get-ChildItem '$remote\\*.word.pdf').Count; \"\$t|\$c|\$n\"" | tr -d '\r')
+    # One connection watches for up to 30 seconds. Connecting for every look filled Windows' event logs, gigabytes a day.
+    state=$(rs "foreach (\$i in 1..[math]::Max(1, [int](30 / ${POLL:-15}))) { Start-Sleep ${POLL:-15}; \$t = (Get-ScheduledTask $task).State; if (\$t -ne 'Running') { break } }; \$c = Get-Content '$remote\\word-render.current' -ErrorAction SilentlyContinue; \$n = (Get-ChildItem '$remote\\*.word.pdf').Count; \"\$t|\$c|\$n\"" | tr -d '\r')
     IFS='|' read -r tstate cur n <<<"$state"
     echo "$(date +%T) $tstate pdfs=$n current=$cur"
     if [[ $tstate != Running ]]; then
