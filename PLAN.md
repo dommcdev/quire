@@ -92,7 +92,7 @@ Work through the [common set](docs/features.md) from the bottom up: characters, 
 
 **Done when** every feature in the common set is exact on unseen cases. Then score fresh real documents, which decides whether the approach works.
 
-**Mismatch finder** (approved by Dominic, 29 December 2026): a tool that needs no AI while it runs. It mixes common features into random documents the way real ones do, compares Word with Quire exactly, shrinks each difference to the smallest document that still shows it, and groups and ranks the results. It chooses what to investigate; people and agents still work out the rule. Judge it by known errors in older builds that it finds again, by false alarms, and by new causes found per hour of Word time. Drop it if it mostly repeats what we know.
+**Mismatch finder** (tried and dropped by Dominic, 30 December 2026): random documents compared with Word and shrunk without AI. It found 5 of 14 known errors again, and 61% of its differences were known already. Common errors hid the rare ones. Its 14 best new finds are test cases for phase 3, in `quire-corpus/leads/finder/`. The tool and its scorecard stay on the unmerged branch `mismatch-finder`.
 
 ### 4. Widen
 

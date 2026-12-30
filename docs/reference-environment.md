@@ -77,7 +77,7 @@ Files named in `DIR/word-render.alone` get a Word session of their own.
 
 Word's debug logs and usage tracking are **blocked** since 29 December 2026, because they wrote about 5 MB for every document printed. Files stand in for the folders `Temp\Diagnostics\WINWORD` (also in `C:\Windows\Temp`, where Word went next), `Microsoft\Office\OTele` and `Microsoft\Office\16.0\UsageMetricsStore` in the user's local app data, and Windows neither tracks recent documents nor reports deleted files to its disk (`fsutil behavior set DisableDeleteNotify 0` undoes that). To undo it, delete those files, rename the `.off` folders back and remove `Start_TrackDocs`. All 65 PDFs exported before and after were the same. Check this again after an Office update.
 
-The Windows VM's disk uses `cache='unsafe'` since 30 December 2026: Windows' forced saves no longer reach the SSD at once, which cut writes while printing from 135 to 47 MB a minute. If the host crashes or loses power while the VM runs, its disk may be damaged. Restore the backup then, from `backup/` next to the VM's disk image (`.qcow2.zst`, firmware variables and definition). All 65 PDFs printed before and after were the same.
+The Windows VM's disk uses `cache='unsafe'` since 30 December 2026: Windows' forced saves no longer reach the SSD at once, which cut writes while printing from 135 to 47 MB a minute. If the host crashes or loses power while the VM runs, its disk may be damaged. There is no backup (Dominic's choice): set the VM up again from this document then. All 65 PDFs printed before and after were the same.
 
 Office and Windows updates are **off** since 29 December 2026 (`sweep/updates-off.ps1` in the lab; `updates-on.ps1` turns them on again). Update about monthly, when no agent needs Word:
 
