@@ -882,14 +882,29 @@ fn layout_table_inner(
             && (widths().all(|w| w.kind == WidthType::Dxa && w.w > 0)
                 || t.grid.len() == ncols && widths().all(|w| w == TblWidth::default()))
     };
+    // The measured text-width and balancing rules cover rectangular
+    // inline tables. Spans and objects add their own width requests.
+    let measured = !fixed && cell_sp.is_none() && !nested && float.is_none() && marked.is_none()
+        && t.rows.iter().all(|row| {
+            row.cells.len() == ncols && row.cells.iter().all(|cell| {
+                cell.span() == 1 && cell.props.v_merge == VMerge::None
+                    && cell.props.text_dir == TextDirection::Horizontal && !no_wrap(cell)
+                    && cell.blocks.iter().all(|b| matches!(b, Block::Para(p) if p.objects.is_empty()))
+            })
+        });
     let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
         let cols = match &marked {
-            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
-            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
+            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, cell_sp, false),
+            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp, measured),
         };
-        autofit(&cols, target, room)
+        let target = target.map(|w| if measured { pt(units::pt_to_twips(w)) } else { w });
+        let mut widths = autofit(&cols, target, room);
+        if measured {
+            round_autofit(&mut widths, &cols);
+        }
+        widths
     } else if by_column {
         // Word shares the table width just like autofit,
         // but reserves the side margins plus one point instead of the longest word.
@@ -1163,13 +1178,13 @@ fn layout_table_inner(
                         r.cell = ci as u32;
                         r.x += left + sep_l + ml;
                     }
-                    items = items
-                        .iter()
-                        .map(|it| table_offset(doc, it, left + sep_l + ml, mt))
-                        .collect();
+                    // Word snaps the column offset and padding separately
+                    // before it places the text at the cell's left edge.
+                    let text_x = if measured { snap_points(left) + snap_points(ml) } else { left + sep_l + ml };
+                    items = items.iter().map(|it| table_offset(doc, it, text_x, mt)).collect();
                     fixed_items = fixed_items
                         .iter()
-                        .map(|it| table_offset(doc, it, left + sep_l + ml, mt))
+                        .map(|it| table_offset(doc, it, text_x, mt))
                         .collect();
                     // The merged cell's content constrains the combined height below,
                     // not just the row where the merge starts.
@@ -2446,6 +2461,29 @@ fn autofit(cols: &[ColWidth], target: Option<f32>, room: f32) -> Vec<f32> {
     w
 }
 
+/// Word rounds each autofit column to a twip, then corrects the total from
+/// the first column, leaving a column at its minimum alone (afmix, fitcheck).
+fn round_autofit(widths: &mut [f32], cols: &[ColWidth]) {
+    let twips = units::pt_to_twips;
+    let pt = units::twips_to_pt;
+    let mut diff = i64::from(twips(widths.iter().sum()));
+    for width in widths.iter_mut() {
+        let rounded = twips(*width);
+        diff -= i64::from(rounded);
+        *width = pt(rounded);
+    }
+    let n = widths.len();
+    for (i, (width, col)) in widths.iter_mut().zip(cols).enumerate() {
+        if diff == 0 { break; }
+        let step = diff.signum() * ((diff.abs() + (n - i) as i64 - 1) / (n - i) as i64);
+        let at = twips(*width);
+        let lower = twips(if *width + 0.025 >= col.min { col.min } else { col.pad }).min(at);
+        let step = step.max(i64::from(lower) - i64::from(at));
+        *width = pt(at + step as i32);
+        diff -= step;
+    }
+}
+
 /// The least and the widest a table in a cell may be.
 fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, page_info: Option<&crate::fields::PageInfo>, page_w: f32) -> (f32, f32) {
     let t = t.props.as_marked.as_deref().unwrap_or(t);
@@ -2456,7 +2494,7 @@ fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, 
     let borders = Borders { left: own.left.or(sb.left), right: own.right.or(sb.right), inside_v: own.inside_v.or(sb.inside_v), ..Default::default() };
     let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map(|v| units::twips_to_pt(v.max(0)));
     let between = sp.unwrap_or_default() * (2 * column_count(t) + 2) as f32;
-    let cols = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
+    let cols = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp, false);
     let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
     let min = (cols.iter().map(|c| c.min).sum::<f32>() + between).max(width.unwrap_or(0.0)) + around;
     let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum::<f32>() + between) + around;
@@ -2479,6 +2517,7 @@ fn autofit_columns(
     page_w: f32,
     room: f32,
     spacing: Option<f32>,
+    measured: bool,
 ) -> Vec<ColWidth> {
     let mut float_w = vec![0.0f32; ncols];
     let pads = side_pads(t, styled, borders, margins, spacing.is_some());
@@ -2504,7 +2543,9 @@ fn autofit_columns(
                 } else { 0.0 };
                 let pad = ml + mr + strokes - within;
                 let own = &cell.props.width;
-                let mut cw = ColWidth { min: pad + 0.25, max: pad + 0.25, ..Default::default() };
+                // Marker-free Word cases have a six-twip text minimum.
+                let blank = if measured { 0.3 } else { 0.25 };
+                let mut cw = ColWidth { min: pad + blank, max: pad + blank, ..Default::default() };
                 match own.kind {
                     WidthType::Dxa if own.w > 0 => cw.dxa = (units::twips_to_pt(own.w) - within).max(0.0),
                     WidthType::Pct if own.w > 0 => cw.pct = own.w as f32 / 5000.0,
@@ -2563,14 +2604,18 @@ fn autofit_columns(
                         // Side borders within the margins add nothing: a column holds its text exactly (measured in Word).
                         // Word measures the unwrapped line up to its 22-inch page limit, with the
                         // cell's margins (measured in Word).
-                        cw.max = cw.max.max((best_line + right + pad).min(WIDEST));
-                        cw.min = cw.min.max(best_word + right + pad);
+                        let width = |text: f32| {
+                            let text = text + right;
+                            if measured { (text * 20.0).ceil() / 20.0 + pad } else { text + pad }
+                        };
+                        cw.max = cw.max.max(width(best_line).min(WIDEST));
+                        cw.min = cw.min.max(width(best_word));
                         }
                     }
                 }
                 // A cell that doesn't wrap (`w:noWrap`) is no narrower than its own width, or than its lines
                 // without one (measured in Word).
-                if cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))) {
+                if no_wrap(cell) {
                     cw.min = cw.min.max(if cw.dxa > 0.0 { cw.dxa } else { cw.max });
                 }
                 if span == 1 {
@@ -2719,4 +2764,10 @@ fn autofit_columns(
         c.max = c.max.max(float);
     }
     cols
+}
+
+fn no_wrap(cell: &Cell) -> bool {
+    cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| {
+        !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))
+    })
 }
