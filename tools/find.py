@@ -38,7 +38,7 @@ HOME = os.environ.get("QUIRE_FINDER", CORPUS + "/finder")  # on disk: only finis
 TEMP = os.environ.get("QUIRE_FINDER_TEMP", "/tmp/opencode/finder")  # in memory: everything on the way there
 BATCH = 100  # documents per turn with Word
 WIDE = 9  # parts to try at once for one difference
-ACTIVE = 24  # differences shrunk side by side
+ACTIVE = 40  # differences shrunk side by side
 
 
 # ---- documents ----------------------------------------------------------------------------------
@@ -1719,16 +1719,22 @@ def recheck(run, cli):
 
 
 def replay(run, builds):
-    """Which fixes of tools/find-errors.json remove which differences? `builds` has an executable per commit."""
+    """Which known errors did a run on an old build find again? `builds` has an executable per commit of find-errors.json.
+    A difference belongs to the first of these commits after the run's own from which on it is gone for good."""
     r = Run(run)
     done = [d for d in r.differences() if d["state"] == "done"]
-    errors = load(HERE + "/find-errors.json")
-    without = {c: set(gone(r, done, f"{builds}/{c}")[0]) for c in sorted({e[k] for e in errors for k in ("before", "after")}) if os.path.exists(f"{builds}/{c}")}
-    out = {}
-    for e in errors:
-        if e["before"] in without and e["after"] in without:
-            l = [d for d in done if d["name"] in without[e["after"]] - without[e["before"]]]
-            out[e["id"]] = [d["name"] for d in l if re.search(e.get("kind", ""), d["sig"]) and all(any(t.startswith(w) for t in d["traits"]) for w in e.get("with", ()))]
+    known = load(HERE + "/find-errors.json")
+    order = known["builds"]
+    mine = next(i for i, c in enumerate(order) if digest(open(f"{builds}/{c}", "rb").read()) == load(r.dir + "/run.json")["cli"])
+    left = {d["name"]: order[mine + 1] for d in done}
+    for c, after in zip(order[mine + 1 :], [*order[mine + 2 :], None]):
+        without = set(gone(r, done, f"{builds}/{c}")[0])
+        left |= {n: after for n in left if n not in without}
+    out = dict(build=order[mine], fixed={n: c for n, c in left.items() if c}, errors={})
+    for e in known["errors"]:
+        if order.index(e["fixed"]) > mine:
+            l = [d for d in done if left[d["name"]] == e["fixed"]]
+            out["errors"][e["id"]] = [d["name"] for d in l if re.search(e.get("kind", ""), d["sig"]) and all(any(t.startswith(w) for t in d["traits"]) for w in e.get("with", ()))]
     save(r.dir + "/errors.json", out)
     score(run)
 
@@ -1782,9 +1788,12 @@ def score(run):
         )
     found = load(r.dir + "/errors.json")
     if found:
-        print(f"\nKnown errors found again: {sum(map(bool, found.values()))} of {len(found)}")
+        fixed, found = found["fixed"], found["errors"]
+        print(f"\nKnown errors of this old build found again: {sum(map(bool, found.values()))} of {len(found)}. {len(fixed)} of {len(done)} differences are fixed since.")
         began, at = r.info["started"], {d["name"]: d for d in done}
-        for e in load(HERE + "/find-errors.json"):
+        for e in load(HERE + "/find-errors.json")["errors"]:
+            if e["id"] not in found:
+                continue
             l = sorted((at[x] for x in found.get(e["id"], ())), key=lambda d: d["until"])
             if not l:
                 print(f"  {e['id']:4} MISSED  {e['what']}")

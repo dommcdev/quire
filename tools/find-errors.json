@@ -1,16 +1,17 @@
-[
-{"id": "E1", "what": "page ends with keep settings", "before": "d7bacaf", "after": "cb0f393"},
-{"id": "E2", "what": "column edges", "before": "ed263e1", "after": "23b8d75", "kind": "line start", "with": ["page.columns"]},
-{"id": "E3", "what": "place and thickness of underlines", "before": "ed263e1", "after": "23b8d75", "kind": "line (position|down|across)|(extra|missing) line", "with": ["text.underline"]},
-{"id": "E4", "what": "letter spacing in whole dots", "before": "ed263e1", "after": "23b8d75", "kind": "advance", "with": ["text.spacing"]},
-{"id": "E5", "what": "font size in whole dots", "before": "ed263e1", "after": "23b8d75", "kind": "size", "with": []},
-{"id": "E6", "what": "letter spacing of half a dot", "before": "f9dbf7a", "after": "8d7e174"},
-{"id": "E7", "what": "text cut at hyphens, accented letters", "before": "23b8d75", "after": "fb79631"},
-{"id": "E8", "what": "space between paragraphs after page breaks", "before": "0ae7e90", "after": "f9dbf7a"},
-{"id": "E9", "what": "baselines, with mixed fonts and otherwise", "before": "315fa74", "after": "ed263e1"},
-{"id": "E10", "what": "kerning across runs", "before": "c193565", "after": "d681310"},
-{"id": "E11", "what": "text cut where runs meet", "before": "aa646a4", "after": "ccf35ab"},
-{"id": "E12", "what": "pages with little room, edges of underlines", "before": "fb79631", "after": "0ae7e90"},
-{"id": "E13", "what": "Segoe UI's italics, wrongly kerned", "before": "5f2e11c", "after": "9496267"},
-{"id": "E14", "what": "line breaks at the limit", "before": "4e87c4c", "after": "315fa74"}
-]
+{"builds": ["c193565", "d681310", "4e87c4c", "315fa74", "ed263e1", "23b8d75", "fb79631", "0ae7e90", "f9dbf7a", "8d7e174", "d7bacaf", "cb0f393", "aa646a4", "ccf35ab", "5f2e11c", "9496267"],
+"errors": [
+{"id": "E1", "what": "page ends with keep settings", "fixed": "cb0f393"},
+{"id": "E2", "what": "column edges", "fixed": "23b8d75", "kind": "line start", "with": ["page.columns"]},
+{"id": "E3", "what": "place and thickness of underlines", "fixed": "23b8d75", "kind": "line (position|down|across)|(extra|missing) line", "with": ["text.underline"]},
+{"id": "E4", "what": "letter spacing in whole dots", "fixed": "23b8d75", "kind": "advance", "with": ["text.spacing"]},
+{"id": "E5", "what": "font size in whole dots", "fixed": "23b8d75", "kind": "size", "with": []},
+{"id": "E6", "what": "letter spacing of half a dot", "fixed": "8d7e174"},
+{"id": "E7", "what": "text cut at hyphens, accented letters", "fixed": "fb79631"},
+{"id": "E8", "what": "space between paragraphs after page breaks", "fixed": "f9dbf7a"},
+{"id": "E9", "what": "baselines, with mixed fonts and otherwise", "fixed": "ed263e1"},
+{"id": "E10", "what": "kerning across runs", "fixed": "d681310"},
+{"id": "E11", "what": "text cut where runs meet", "fixed": "ccf35ab"},
+{"id": "E12", "what": "pages with little room, edges of underlines", "fixed": "0ae7e90"},
+{"id": "E13", "what": "Segoe UI's italics, wrongly kerned", "fixed": "9496267"},
+{"id": "E14", "what": "line breaks at the limit", "fixed": "315fa74"}
+]}
