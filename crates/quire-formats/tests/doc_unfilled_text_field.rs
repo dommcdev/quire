@@ -1,4 +1,4 @@
-use quire_model::Inline;
+use quire_model::FieldSpan;
 use std::io::{Cursor, Write};
 
 /// A Word 97 file of one paragraph.
@@ -33,14 +33,11 @@ fn an_unfilled_text_field_stays_a_field() {
     let field = |result: &str| {
         let doc = quire_formats::open(&doc(&format!("a\u{13} FORMTEXT \u{1}\u{14}{result}\u{15}b\r")), "form.doc").unwrap();
         let p = doc.body[0].as_para().unwrap();
-        let shown = p.objects.first().map(|o| match o {
-            Inline::Field(f) => (f.instr.to_string(), f.result.to_string()),
-            _ => panic!("not a field"),
-        });
-        (p.text.to_string(), shown)
+        let form = |f: &FieldSpan| p.markers[f.markers[0]].field_edge().unwrap().xml.contains("> FORMTEXT <");
+        (p.text.to_string(), p.fields().iter().filter(|f| form(f)).map(|f| f.start..f.end).next())
     };
     let blank = "\u{2002}".repeat(5);
-    assert_eq!(field(&blank), ("a\u{FFFC}b".into(), Some(("FORMTEXT".into(), blank.clone()))));
+    assert_eq!(field(&blank), (format!("a{blank}b"), Some(1..16)));
     assert_eq!(field("Name"), ("aNameb".into(), None));
     assert_eq!(field(""), ("ab".into(), None));
 }

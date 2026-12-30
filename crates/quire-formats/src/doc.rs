@@ -1859,6 +1859,10 @@ fn symbol_char(props: &CharProps, c: u16) -> Option<char> {
     char::from_u32(c as u32).filter(|c| !c.is_whitespace()).and_then(|c| quire_model::symbols::symbol_to_unicode(font, c))
 }
 
+fn refers_to_page(instr: &str) -> bool {
+    instr.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF"))
+}
+
 /// Fields that show what's in their instruction or form settings when they have no result.
 fn is_shown_from_instr(cmd: &str) -> bool {
     ["FORMCHECKBOX", "FORMDROPDOWN", "MACROBUTTON", "GOTOBUTTON"].iter().any(|c| cmd.eq_ignore_ascii_case(c))
@@ -2138,7 +2142,7 @@ impl Ctx<'_> {
                     if let Some(last) = in_instr.last_mut() {
                         *last = false;
                     }
-                    let refers = codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF")));
+                    let refers = codes.last().is_some_and(|c| refers_to_page(&c.0));
                     // An unfilled text form field: its en spaces size their line, unlike the text's (measured in Word).
                     let unfilled = || {
                         let result = self.text.chars.get(cp + 1..b).unwrap_or_default();
@@ -2188,6 +2192,10 @@ impl Ctx<'_> {
                         if props.rev.is_some() {
                             // Tracked changes keep their text, as in DOCX.
                             p.insert_str(p.len(), &result, &Arc::new(props));
+                        } else if !refers_to_page(&code) {
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::FieldStart(FieldEdge::new(crate::docx::field_head(&crate::xml::escape(&code.replace('\u{1}', "")), false))) });
+                            p.insert_str(p.len(), &result, &Arc::new(props));
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::FieldEnd(FieldEdge::new(crate::docx::FIELD_END)) });
                         } else {
                             let field = Field { kind: FieldKind::Other, instr: code.replace('\u{1}', "").trim().into(), result: result.into(), form: None };
                             p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));

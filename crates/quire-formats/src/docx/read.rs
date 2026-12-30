@@ -732,7 +732,7 @@ fn link_form(e: &El, target: Option<&str>) -> Option<LinkForm> {
 }
 
 /// The runs that start a field, up to its result.
-pub(super) fn field_head(instr: &str, locked: bool) -> String {
+pub(crate) fn field_head(instr: &str, locked: bool) -> String {
     let lock = if locked { r#" w:fldLock="1""# } else { "" };
     format!(r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#)
 }
@@ -741,7 +741,7 @@ fn field_start(at: usize, head: &str, rev: &Option<Arc<Revision>>) -> Marker {
     Marker { at: at as u32, kind: MarkerKind::FieldStart(FieldEdge { xml: head.replace("w:delInstrText", "w:instrText").into(), rev: rev.clone() }) }
 }
 
-pub(super) const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+pub(crate) const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
 
 impl FieldState {
     /// The runs from the field's start to the one that ends its instruction, as they were if nothing

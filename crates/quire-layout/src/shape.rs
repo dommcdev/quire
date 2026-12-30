@@ -1837,23 +1837,21 @@ impl Shaper {
             }
             clusters = out;
         }
-        // Fields' spaces, which size a line as little as those of the text do. The en spaces of an
-        // unfilled text form field do size it (measured in Word).
+        // Fields' spaces, which size a line as little as those of the text do.
         let mut blank_fields = Vec::new();
-        let mut form = false;
         for c in &clusters {
             let Kind::Object(k) = c.kind else { continue };
-            if let Some(o) = para.objects.get(k as usize) {
-                let Inline::Field(f) = o else { continue };
-                form = crate::fields::is_text_input(f);
+            if para.objects.get(k as usize).is_some_and(|o| !matches!(o, Inline::Field(_))) {
+                continue;
             }
             if let Some(ObjBox::Text { text, .. }) = objects.get(k as usize)
                 && !text.is_empty()
-                && text.chars().all(|c| matches!(c, ' ' | '\t' | '\u{2003}' | '\u{2005}') || c == '\u{2002}' && !form)
+                && text.chars().all(|c| matches!(c, ' ' | '\t' | '\u{2002}' | '\u{2003}' | '\u{2005}'))
             {
                 blank_fields.push(k);
             }
         }
+        // The en spaces of an unfilled text form field do size it (measured in Word).
         let unfilled = |f: &FieldSpan| {
             let start = para.markers[f.markers[0]].field_edge().is_some_and(|e| e.xml.contains("FORMTEXT"));
             start && para.text.get(f.start..f.end).is_some_and(|t| t.chars().all(|c| c == '\u{2002}'))
