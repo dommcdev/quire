@@ -22,28 +22,67 @@ tools/find.py recheck --cli OTHER-QUIRE   # which groups are fixed in another bu
 - **Choosing**: blocks that a cause found before would explain are left out first. If the difference goes away with them, it counts as explained.
 - **Groups** share a kind and the features left. `tools/find-known.json` lists what is known already.
 
+## Try it on a Quire with planted errors
+
+```sh
+tools/find.py run --cli PLANTED --name planted --seed 99 --docs 800 --shrink 100   # about two hours
+tools/find.py report planted
+tools/find.py recheck planted --cli GOOD   # FIXED: what the good build doesn't have, so the planted errors
+```
+
 ## Scorecard
 
-**29 December 2026, 20:45, first run (seed `t`, `main` at `b0e956e`), still going:**
+**29 December 2026, seed `t`, Quire built from `main` at `b0e956e`** (run `t-3fd24c5e`). Settings of the tool, its groups and the list of known causes were still changed during this run.
 
 | | |
 | --- | --- |
-| Random documents | 228; 18 exact (8%), 43% with several pages, none that Word can't open |
-| Speed | 3,819 documents an hour printed by Word, 46% of the time waiting for the lock |
-| Shrunk differences | 28, none lost; median 50 Word calls, worst 159 |
-| Size, median | paragraphs 6 → 1, runs 12 → 1, words 54 → 1, settings 30 → 2 |
-| Size, worst | paragraphs 3, runs 3, words 12, settings 11; 27 of 28 clear (≤ 3 paragraphs, ≤ 4 runs, ≤ 8 settings) |
-| Groups | 27, of which 5 known |
-| Checked by hand | all 28: 28 real, 0 false alarms, 3 slipped to another cause while shrinking (cause since removed) |
-| Known errors found again | not run yet |
-| Written to disk | about 0.1 MB per 1,000 documents |
+| Random documents | 800; 45 exact (6%), 46% with several pages, none that Word can't open |
+| Most common kinds | tiny and small advances (83% and 77% of documents), large advances (46%), small line starts (41%) |
+| Speed | 10,432 documents printed in 1.7 hours: 6,065 an hour, 8,218 without waiting; 26% of the time waiting for the lock |
+| Shrunk differences | 104 of 110. Five gave up after 500 Word calls, one didn't happen again. 27 more were explained by a cause already found |
+| Word calls per shrunk difference | median 54, worst 477 |
+| Size, median | paragraphs 8 → 1, runs 14 → 1, words 70 → 1, settings 43 → 3 |
+| Size, worst after shrinking | 16 paragraphs, 10 runs, 95 words, 22 settings |
+| Clear cases (≤ 3 paragraphs, ≤ 4 runs, ≤ 8 settings) | 97 of 104 |
+| Groups | 49: 20 known, 29 new. 63 of 104 differences are in known groups |
+| Checked by hand, all 104 | 101 real, 3 false alarms (two pictures Word's PDF export scales down, one rounding of written numbers), 10 in the wrong group |
+| Written to disk | 0.4 MB per 1,000 documents printed |
+
+**Known errors found again: 5 of 14**, with two old builds and the same 800 documents: `c193565`, before all fixes (55 differences shrunk), and `23b8d75`, before the later ones (62 shrunk).
+
+| Error | Found | First after | Smallest example |
+| --- | --- | --- | --- |
+| E3 underlines | 4x | 0.2 h, 1,403 documents printed | 1 word, 1 setting |
+| E5 font size | 2x | 0.1 h, 626 | 1 word, no settings |
+| E7 hyphens, accents | 2x and 9x | 0.3 h, 1,026 | 1 word, 1 setting |
+| E9 baselines | 6x | 0.1 h, 1,115 | 1 word, 1 setting |
+| E12 little room, underline edges | 4x | 0.5 h, 1,677 | 1 word, 2 settings |
+| E1, E2, E4, E6, E8, E10, E11, E13, E14 | **missed** | | |
+
+E2 to E5 were fixed in one commit, so there the kind and the features left decide which error it was. Otherwise the commit that removes the difference decides. Of the missed ones, the fix for E8 changes none of the 800 documents, and those for E13, E1, E10, E6 and E14 change 1, 4, 9, 15 and 19. The fix for E11 changes 216, but none of them was shrunk for it.
+
+## New findings
+
+In `quire-corpus/finder/runs/t-3fd24c5e/differences/`, with both PDFs. Not in the notes searched for known causes; nobody has worked out Word's rules yet.
+
+- `00443-page-break`: an empty paragraph kept with the next, in two columns before a continuous section, gives Quire a second page.
+- `00334-missing-image`: a tall table in a footer starts 341 pt higher in Quire.
+- `00220-colour`: tab stops beyond the edge of a table cell; the text wraps to other lines, so rows get other heights.
+- `00137-missing-fill`: Word stretches the last line of a justified paragraph before a section break in Word 2007 mode.
+- `00199-advance-tiny`, `00704-advance-tiny`, `00089-advance-tiny`: Word also cuts text at dashes and no-break spaces, which moves letters. Dashes come up in four groups.
+- `00031-advance-small`, `00037-line-start-small`: text next to a page number is a dot off.
+- `00152-missing-line`, `00094-fill-position-across-large`: Quire doesn't strike through or highlight a tab.
+- `00227-glyph`, `00766-missing-glyph`: accented letters in Cambria with kerning.
+- `00041-pixels-colour-rounding`: Word writes colours with three decimals. One step of 255, but text colour is in 54% of real documents.
 
 ## Weaknesses
 
-- Most of the time goes to waiting for Word.
+- **It finds common causes, not rare ones.** An error in one document of a hundred is mostly missed. Those hidden behind a common difference of the same kind are, too.
+- **Much of what it finds is known**, 61% here. Most smallest documents have one to three features, so a hand-made list of documents with one or two features each would find many of them for less. What that wouldn't give are the combinations, such as `00443` and `00334`. This wasn't measured.
+- **Page breaks shrink badly**: they depend on everything before them. All five that gave up are kinds that depend on the place in the document, such as pictures or text missing from a page.
+- **Groups are rough.** One cause can be in several groups, and a common feature can pull in a different cause. "New" only means that `tools/find-known.json` has no rule for it.
 - Shrinking can slip from one cause to another of the same kind and size.
-- Groups split too finely: nearly every difference is a group of its own so far.
-- It can't find what it doesn't write: floating objects, text boxes, footnotes, equations, scripts other than Latin, right-to-left text, fields other than page numbers, nested tables, binary DOC, cached or missing fonts.
+- It can't find what it doesn't write: floating objects, text boxes, footnotes, equations, scripts other than Latin, right-to-left text, fields other than page numbers, nested tables, binary DOC, cached or missing fonts. Nor does it look at the screen, editing or saving.
 
 ## Known errors it should find again
 

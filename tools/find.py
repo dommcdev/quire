@@ -1462,13 +1462,13 @@ def covers(k, d):
 
 def groups(done):
     """Shrunk differences with the same likely cause: the same family of kinds, or kinds that show up together in one of the
-    smallest documents, and the same features left. One with more features left joins the group whose features it includes."""
+    smallest documents, and the same features left. One with one or two more features left joins the group whose features it includes."""
     out = []
     for d in sorted(done, key=lambda d: (len(strong(d["traits"])), len(d["traits"]), weight(d["doc"]))):
         f, t = family(d["sig"]), strong(d["traits"])
         near = [g for g in out if f in g["families"] or any(d["sig"] in x["also"] or x["sig"] in d["also"] for x in g["items"])]
         g = next((g for g in near if g["traits"] == t), None)
-        g = g or next((g for g in near if g["traits"] and g["traits"] < t and not all(WEAK.match(x) for x in g["traits"])), None)
+        g = g or next((g for g in near if g["traits"] and g["traits"] < t and len(t - g["traits"]) < 3 and not all(WEAK.match(x) for x in g["traits"])), None)
         if not g:
             g = dict(families=[], traits=t, items=[])
             out.append(g)
