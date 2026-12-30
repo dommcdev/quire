@@ -22,13 +22,16 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
     - [ ] Data for equations without Cambria Math, for Thai, and for letters Word takes from another font.
     - [ ] Kerning stops where the language changes. Double underlines are up to 0.7 pt from Word's.
   - [x] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in both. Left: page ends and table units (step 6 of [docs/research/placement-plan.md](docs/research/placement-plan.md)).
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in both. Page ends are in the same units. Left: table units (step 6 of [docs/research/placement-plan.md](docs/research/placement-plan.md)).
   - [ ] Pages and tables: same units.
 - [ ] Recheck old rules that may only hide the errors fixed above.
 - [x] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages. Done on 29 December 2026: 24 new documents, 62 pages, exact at 150 and 600 dpi through `quire-cli pdf`.
 
 ## Keep for later
 
+- Saving a DOCX loses a link's tooltip and target frame, adds `w:history` to links, drops some fields that go on past a paragraph, and adds a separator to fields without one. Once the writer keeps them, `docx/stretch.rs` can count past them (45 documents get closer to Word).
+- Keep `w:rsidR` and `w:rsidRPr`: Word doesn't join runs whose IDs differ, which moves letters by up to 0.1 pt.
+- MuPDF sometimes hints a TrueType glyph differently in two PDFs with the same outlines, places and lines, so `tools/exact.py` finds pixels in 25 of 630 underline cases. Poppler draws 23 of them alike. Compare with a second renderer before calling such a page wrong.
 - Leads from the 11 failures: autofit tables with a negative indent, table indents in binary DOC, page backgrounds and art borders in DOC, nested VML groups. See [docs/features.md](docs/features.md) and `quire-corpus/census/failures/`.
 - One document of the retired set gets worse with the real Calibri and Cambria (error 0.0 → 5.8). It hasn't been opened.
 - Earlier experiments are in `quire-corpus/sweep/Q*26/` and `quire-corpus/swarm/found.md`. Reuse their Word measurements where the environment is known.

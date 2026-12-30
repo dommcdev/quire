@@ -122,7 +122,7 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 5. **Cursor and selection from printed advances,** together with `glyph_run` on screen.
 6. **Page and table units** (step 4 of the decision).
 
-**Done, steps 1 to 5.** The four plain pages have no differing pixel at 150 and 600 dpi at six sizes, from DOCX through `quire-cli pdf`. What differs from the plan above:
+**Done, steps 1 to 5, and page ends and units of step 6.** The four plain pages have no differing pixel at 150 and 600 dpi at six sizes, from DOCX through `quire-cli pdf`. What differs from the plan above:
 
 - **Heights** are `f32` points that are always whole 1/4096 pt, not `i32`.
 - **Printed positions aren't part of layout.** `quire_layout::print::Printer` works out a line's letters when they're first needed, and `ParaPlace::baseline`, `highlight` and `printed_box` its vertical places. Layout costs nothing extra. The screen keeps its lines; the PDF doesn't.
@@ -130,9 +130,9 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 
 **Still open:**
 
-- **Cuts between equal-looking runs** need the model to keep where runs met in the file (`quire_place::pdf::stretches`).
-- **Keep with next:** chains longer than a page, and mixes of keep settings, end the page elsewhere than Word in 90 of 1,478 lab documents. `quire_place::pages::paginate` has them right; `flow.rs` still has its own rules.
+- **Table units.** Pages and paragraphs are in whole 1/4096 pt; rows and cells aren't yet. Their heights are rounded in two places of `flow.rs`: at the end of `place_table`, and in `rows_need`, which `keep_with_next` uses. Both can go once `place_rows` works in whole units.
 - **Table cells** are placed by the text's own rules, but their edges aren't measured.
+- **Runs Word keeps apart by revision ID.** The reader drops the IDs.
 - What [word-text.md](word-text.md#unexplained) lists as unexplained.
 
 ## Risks
