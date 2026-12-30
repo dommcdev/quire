@@ -470,6 +470,26 @@ fn stored_pages_match_word() {
 }
 
 #[test]
+fn dashes_and_no_break_spaces_start_new_pdf_operations() {
+    // Arial 11 pt, Word's TJ starts. A dash changes the operation even in a single run;
+    // accented letters and curly quotes don't.
+    for (text, starts) in [
+        ("Important—way", &[0, 9, 10][..]),
+        ("whole–life", &[0, 5, 6]),
+        ("think\u{a0}many.", &[0, 5, 6]),
+        ("ab–—cd", &[0, 2, 3, 4]),
+        ("abc——de", &[0, 3, 5]),
+        ("ab—  cd", &[0, 2, 3, 5]),
+        ("abc\u{a0}\u{a0}de", &[0, 3, 5]),
+        ("abécd", &[0]),
+        ("ab’cd", &[0]),
+    ] {
+        let chars: Vec<_> = text.chars().collect();
+        assert_eq!(pdf::operations(&chars, 0..chars.len(), &[0], true), starts);
+    }
+}
+
+#[test]
 fn stored_lines_match_word() {
     let score = check_lines(include_str!("data/lines.tsv"));
     assert!(score.lines > 40);
