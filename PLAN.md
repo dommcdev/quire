@@ -14,7 +14,8 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 8. **Old tweaks may break.** When a measured rule replaces a workaround, remove the workaround, even if some documents look worse for a while. Note what got worse and why. Numbers measured in Word still count.
 9. **Quire comes first, the spec later.** Derive the spec from the finished code and its measurements.
 10. **Stay current on Rune.** It moves fast and Quire has no users yet, so update the pinned revision often. Check that layout and PDF output don't change.
-11. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
+11. **Few tests.** The 414 layout test files from before the Word measurements were deleted on 29 December 2026: they mostly repeated tweaks that phase 3 replaces. The merge gate guards layout with real documents. Tests for reading and saving files stay. New layout tests are only for rules measured in Word. The old files hold some of Word's numbers; see them with `git show 1a3da2b:crates/quire-layout/tests/`.
+12. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
 
 ## Why we restarted · 28 December 2026
 

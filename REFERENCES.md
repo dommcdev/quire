@@ -98,14 +98,14 @@ OUT=$(mktemp -d /tmp/opencode/quire-run.XXXXXX)
 
 ## Spare the disk
 
-Each crate's tests are one program, listed in `tests/main.rs`; a test fails if a file is missing there. As 624 separate programs, one test run after a layout edit wrote about 15 GB. Don't add `[[test]]` targets. Worktrees in the lab keep build files in memory: `../quire-swarm/.cargo/config.toml` sets `build.build-dir` to `/tmp/quire-build`. Use one profile, don't copy or delete `target/` to force a rebuild, and test only what you changed until the end.
+Each crate's tests are one program, listed in `tests/main.rs`; a test fails if a file is missing there. As 624 separate programs, one test run after a layout edit wrote about 15 GB. Don't add `[[test]]` targets. Worktrees in the lab build without incremental files (`../quire-swarm/.cargo/config.toml`), so a full test run after a layout edit writes about 190 MB. Delete `target/` when a worktree is finished. Use one profile, don't copy or delete `target/` to force a rebuild, and test only what you changed until the end.
 
 ## Submit a compatibility fix
 
 **Paused for layout fixes since 28 December 2026.** The gate's pass rule is being replaced; see [TODO.md](TODO.md). The new gate, `tools/gate.py`, is ready for review: see [docs/gate.md](docs/gate.md) for submitting and [rules/README.md](rules/README.md) for writing a rule's cases. The steps below describe the old workflow.
 
 1. In a clean assigned worktree, `git merge swarm/main`. Claim one cause with `python3 "$LAB/swarm/claim.py" ID "cause"`. Keep agents on distinct questions, normally at most four at once.
-2. Write a **new** focused test file under `crates/quire-layout/tests/` or `crates/quire-formats/tests/` using synthetic content and Word’s numbers. Add its `mod` line to `tests/main.rs` and run `cargo test -p quire-layout TEST_NAME::` or the equivalent for formats. Keep the editor and PDF consistent.
+2. Write a focused test for the measured rule under `crates/quire-layout/tests/` or `crates/quire-formats/tests/` using synthetic content and Word’s numbers. Add its `mod` line to `tests/main.rs` and run `cargo test -p quire-layout TEST_NAME::` or the equivalent for formats. Keep the editor and PDF consistent.
 3. Run `python3 tools/swarm.py score`, check the relevant sweeps, and use `roundtrip` on authorized fixtures for format changes. Investigate losses. Do not tune to filenames or modify the evaluation sets.
 4. Commit, then run `tools/gate.py submit -m "Measured Word rule" --rule NAME`. [docs/gate.md](docs/gate.md) says what it checks and how to list leftovers.
 5. Report the rule, commit, paired results, remaining exceptions and exact generator and output stem. Preserve 300–500 representative cases per area. Use `archive.py NAME STEM [GEN.py]` for a single set and preserve any generator dependencies.
