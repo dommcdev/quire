@@ -117,7 +117,7 @@ impl Stretch {
             match e.name.as_str() {
                 "w:r" => {
                     let len = run_len(e)?;
-                    self.field_marks(e)?;
+                    self.field_marks(e);
                     if len > 0 && self.run(len) && !after_mark {
                         self.starts.insert(e as *const El as usize);
                     }
@@ -149,25 +149,17 @@ impl Stretch {
         Ok(())
     }
 
-    /// Follows the fields made of runs. Most of those in another's result lose their marks in saving.
-    fn field_marks(&mut self, run: &El) -> Known {
+    /// Follows the fields made of runs.
+    fn field_marks(&mut self, run: &El) {
         for c in run.elements() {
             match (c.name.as_str(), c.attr("w:fldCharType")) {
                 ("w:fldChar", Some("begin")) => self.fields.push(Default::default()),
                 ("w:fldChar", Some("separate")) => self.fields.last_mut().into_iter().for_each(|f| f.1 = true),
-                ("w:fldChar", Some("end")) => {
-                    let field = self.fields.pop();
-                    if let (Some((outer, true)), Some((i, _))) = (self.fields.last(), field)
-                        && !(is(outer, &["TOC", "INDEX", "BIBLIOGRAPHY", "HYPERLINK"]) && is(&i, &["REF", "PAGEREF"]))
-                    {
-                        return Err(Unknown);
-                    }
-                }
+                ("w:fldChar", Some("end")) => drop(self.fields.pop()),
                 ("w:instrText", _) => self.fields.last_mut().into_iter().for_each(|f| f.0 += &c.text()),
                 _ => {}
             }
         }
-        Ok(())
     }
 
     /// A field's three marks, its instruction and its result.

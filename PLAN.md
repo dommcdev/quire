@@ -16,6 +16,7 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 10. **Stay current on Rune.** It moves fast and Quire has no users yet, so update the pinned revision often. Check that layout and PDF output don't change.
 11. **Few tests.** The 414 layout test files from before the Word measurements were deleted on 29 December 2026: they mostly repeated tweaks that phase 3 replaces. The merge gate guards layout with real documents. Tests for reading and saving files stay. New layout tests are only for rules measured in Word. The old files hold some of Word's numbers; see them with `git show 1a3da2b:crates/quire-layout/tests/`.
 12. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
+13. **A field's saved result is ordinary text between two marks.** Quire shows it like the text around it, so formatting, links, bookmarks, pictures, tracked changes and nested fields in it need no special care, and tables of contents already worked this way. The marks hold the field's code as read. Only fields whose result Quire works out itself (page numbers, captions, plain references) or that show nothing stay objects. Those are saved as they were, with only the changed formatting replaced, until their result changes.
 
 ## Why we restarted · 28 December 2026
 

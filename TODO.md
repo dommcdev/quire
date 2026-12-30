@@ -29,9 +29,8 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 
 ## Keep for later
 
-- Saving a DOCX still takes links and references apart that go on past a paragraph, and drops the marks of fields within a link's result (an index entry) or a tracked change (a moved table of contents). `docx/stretch.rs` stops counting there, and at fields within a result, though those are now kept.
-- A field's result is one run on screen, so formatting and cuts within it don't show, and links that are only part of it (EndNote's) can't be clicked. The file keeps them until the field, its formatting or a bookmark in it changes; formatting one still loses them.
-- Accepting or rejecting changes doesn't reach tracked changes inside a field's result.
+- Saving a DOCX still takes links and references apart that go on past a paragraph. `docx/stretch.rs` stops counting there.
+- The result of a field Quire works out (`PAGE`, `SEQ`, `PAGEREF`, plain `REF`) is still one object, so nothing can be typed inside it, and formatting applies to all of it.
 - Text one person inserted and another deleted keeps only one of the two changes. A bookmark over table columns loses its `w:colFirst` and `w:colLast`.
 - MuPDF sometimes hints a TrueType glyph differently in two PDFs with the same outlines, places and lines, so `tools/exact.py` finds pixels in 25 of 630 underline cases. Poppler draws 23 of them alike. Compare with a second renderer before calling such a page wrong.
 - Leads from the 11 failures: autofit tables with a negative indent, table indents in binary DOC, page backgrounds and art borders in DOC, nested VML groups. See [docs/features.md](docs/features.md) and `quire-corpus/census/failures/`.
