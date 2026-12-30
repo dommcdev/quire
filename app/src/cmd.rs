@@ -277,12 +277,9 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::PageSetup => {
             let sect = s.ed.doc.final_section.clone();
-            let inch = |t: i32| TextEdit::new(format!("{:.2}", t as f32 / 1440.0));
-            s.setup_fields = [inch(sect.margin_top), inch(sect.margin_bottom), inch(sect.margin_left), inch(sect.margin_right)];
+            s.setup_fields = crate::chrome::margin_texts(&sect).map(TextEdit::new);
             s.setup_landscape = sect.landscape || sect.page_w > sect.page_h;
-            let short = sect.page_w.min(sect.page_h);
-            let long = sect.page_w.max(sect.page_h);
-            s.setup_paper = crate::chrome::PAPERS.iter().position(|(_, w, h)| (w - short).abs() < 60 && (h - long).abs() < 60).unwrap_or(usize::MAX);
+            s.setup_paper = crate::chrome::paper_of(&sect);
             s.setup_color = s.ed.doc.settings.page_color();
             s.setup_pageless = s.pageless;
             s.dialog = Some(Dialog::PageSetup);
@@ -871,18 +868,27 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::BordersShading => {
             let p = s.ed.doc.para_at(&s.ed.sel.focus).map(|p| p.props.clone()).unwrap_or_default();
-            let b = p.borders.unwrap_or_default();
-            let sides = [b.top, b.bottom, b.left, b.right, b.between].map(|x| x.filter(|x| x.style != BorderStyle::None));
+            let sides = |p: &ParaProps| {
+                let b = s.ed.doc.styles.resolve_para(p, &s.ed.doc.numbering).borders.unwrap_or_default();
+                [b.top, b.bottom, b.left, b.right, b.between].map(|x| x.filter(|x| x.style != BorderStyle::None))
+            };
+            let styled = sides(&ParaProps { borders: None, ..p.clone() }).iter().any(Option::is_some);
+            let sides = sides(&p);
             let first = sides.iter().flatten().next().copied();
-            s.border_dialog = crate::state::BorderDialog {
+            let mut d = crate::state::BorderDialog {
                 sides: sides.map(|x| x.is_some()),
-                width: first.map_or(8, |b| b.size.max(2)),
-                style: first.map_or(BorderStyle::Single, |b| if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) { b.style } else { BorderStyle::Single }),
-                color: first.map(|b| b.color).filter(|c| *c != Color::Auto),
+                width: first.map_or(8, |b| b.size),
+                style: first.map_or(BorderStyle::Single, |b| b.style),
+                color: first.map(|b| b.color),
                 shading: p.shading.flatten(),
                 shading_changed: false,
                 padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
+                initial: None,
+                initial_sides: sides.map(|x| x.is_some()),
+                styled,
             };
+            d.initial = first.map(|_| d.border());
+            s.border_dialog = d;
             s.dialog = Some(Dialog::ParaBorders);
         }
         Cmd::ImageOptions => {
@@ -1997,17 +2003,16 @@ fn open_table_dialog(s: &mut App, tx: &mut Tx) {
         }
     }
     let b = t.props.borders.as_ref().and_then(|b| b.top.or(b.left));
-    let border = b.map(|b| (if b.style == BorderStyle::None { 0 } else { b.size }, match b.color {
-        Color::Auto => Color::Rgb(Rgb(0)),
-        c => c,
-    }));
+    let border = b.map(|b| (if b.style == BorderStyle::None { 0 } else { b.size }, b.color));
+    let v_align = same(cells.into_iter());
     let initial = [col_w, row_h, pad, indent];
     s.table_dialog = crate::state::TableDialog {
         fields: initial.clone().map(TextEdit::new),
         initial,
         border,
         border_set: false,
-        v_align: same(cells.into_iter()),
+        v_align,
+        initial_v_align: v_align,
         align: Some(t.props.align.unwrap_or(Align::Left)),
     };
     s.dialog = Some(Dialog::TableProps);
@@ -2086,7 +2091,7 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
             }
         }
     }
-    if let Some(v) = d.v_align {
+    if let Some(v) = d.v_align.filter(|_| d.v_align != d.initial_v_align) {
         for r in r0..=r1.min(t.rows.len() - 1) {
             let cols = t.cell_cols(r);
             for (i, &g) in cols.iter().enumerate() {

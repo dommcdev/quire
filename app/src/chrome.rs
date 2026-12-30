@@ -3345,14 +3345,15 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
     tx.blur();
     let d = s.border_dialog.clone();
-    let space = d.padding.text.trim().trim_end_matches("pt").trim().parse::<f32>().ok().map_or(1, |v| v.clamp(0.0, 31.0).round() as u16);
-    let b = Border { style: d.style, size: d.width, space, color: d.color.unwrap_or(quire_model::Color::Rgb(Rgb(0))) };
-    // (Off, it takes the place of the style's.)
-    let side = |on: bool| Some(if on { b } else { Border::NONE });
-    let borders = d.sides.iter().any(|x| *x).then(|| Borders { top: side(d.sides[0]), bottom: side(d.sides[1]), left: side(d.sides[2]), right: side(d.sides[3]), between: side(d.sides[4]), ..Default::default() });
+    let borders = d.borders();
+    if borders.is_none() && !d.shading_changed {
+        return;
+    }
     s.ed.now = s.now;
     s.ed.format_para(move |p| {
-        p.borders = borders;
+        if let Some(b) = borders {
+            p.borders = b;
+        }
         d.apply_shading(p);
     });
     s.after_edit(tx);
@@ -3394,6 +3395,17 @@ pub const PAPERS: &[(&str, i32, i32)] = &[
     ("A5 (148 × 210 mm)", 8391, 11906),
     ("B5 (176 × 250 mm)", 9979, 14175),
 ];
+
+/// The place of a section's paper in [`PAPERS`].
+pub fn paper_of(sect: &Section) -> usize {
+    let (short, long) = (sect.page_w.min(sect.page_h), sect.page_w.max(sect.page_h));
+    PAPERS.iter().position(|(_, w, h)| (w - short).abs() < 60 && (h - long).abs() < 60).unwrap_or(usize::MAX)
+}
+
+/// A section's top, bottom, left and right margins as the dialog shows them, in inches.
+pub fn margin_texts(sect: &Section) -> [String; 4] {
+    [sect.margin_top, sect.margin_bottom, sect.margin_left, sect.margin_right].map(|t| format!("{:.2}", t as f32 / 1440.0))
+}
 
 fn paper_grid(s: &App) -> El {
     let mut g = col().gap(4.0).w_full();
@@ -3444,8 +3456,13 @@ fn page_colors(s: &App) -> El {
 
 pub fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     let parse = |t: &TextEdit| t.text.trim().trim_end_matches(['"', 'i', 'n']).trim().parse::<f32>().ok().filter(|v| (0.0..=5.0).contains(v)).map(|v| (v * 1440.0).round() as i32);
-    let m: Vec<Option<i32>> = s.setup_fields.iter().map(parse).collect();
-    let (landscape, paper) = (s.setup_landscape, PAPERS.get(s.setup_paper).map(|p| (p.1, p.2)));
+    // Only what was changed, for sections keep their own of the rest.
+    let last = s.ed.doc.final_section.clone();
+    let shown = margin_texts(&last);
+    let m: [Option<i32>; 4] = std::array::from_fn(|i| Some(&s.setup_fields[i]).filter(|f| f.text.trim() != shown[i]).and_then(parse));
+    let paper = PAPERS.get(s.setup_paper).filter(|_| s.setup_paper != paper_of(&last)).map(|p| (p.1, p.2));
+    let is_landscape = |sect: &Section| sect.landscape || sect.page_w > sect.page_h;
+    let landscape = Some(s.setup_landscape).filter(|l| *l != is_landscape(&last));
     let color = s.setup_color;
     s.pageless = s.setup_pageless;
     s.dialog = None;
@@ -3459,11 +3476,11 @@ pub fn apply_page_setup(s: &mut App, tx: &mut Tx) {
         s.ed.doc.styles_changed();
     }
     let apply = |sect: &mut Section| {
-        let (w, h) = paper.unwrap_or((sect.page_w.min(sect.page_h), sect.page_w.max(sect.page_h)));
-        let (w, h) = if landscape { (h, w) } else { (w, h) };
-        sect.page_w = w;
-        sect.page_h = h;
-        sect.landscape = landscape;
+        if paper.is_some() || landscape.is_some() {
+            let (w, h) = paper.unwrap_or((sect.page_w.min(sect.page_h), sect.page_w.max(sect.page_h)));
+            sect.landscape = landscape.unwrap_or(is_landscape(sect));
+            (sect.page_w, sect.page_h) = if sect.landscape { (h, w) } else { (w, h) };
+        }
         if let Some(v) = m[0] {
             sect.margin_top = v;
         }

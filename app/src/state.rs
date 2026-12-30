@@ -164,6 +164,7 @@ pub struct TableDialog {
     pub border: Option<(u16, Color)>,
     pub border_set: bool,
     pub v_align: Option<VAlign>,
+    pub initial_v_align: Option<VAlign>,
     pub align: Option<Align>,
 }
 
@@ -178,9 +179,31 @@ pub struct BorderDialog {
     pub shading: Option<Rgb>,
     pub shading_changed: bool,
     pub padding: TextEdit,
+    /// The borders it opened with, and whether the style gives any.
+    pub initial: Option<Border>,
+    pub initial_sides: [bool; 5],
+    pub styled: bool,
 }
 
 impl BorderDialog {
+    /// The border it describes.
+    pub fn border(&self) -> Border {
+        let space = self.padding.text.trim().trim_end_matches("pt").trim().parse::<f32>().ok().map_or(1, |v| v.clamp(0.0, 31.0).round() as u16);
+        Border { style: self.style, size: self.width, space, color: self.color.unwrap_or(Color::Rgb(Rgb(0))) }
+    }
+
+    /// The borders to give a paragraph, if they were changed.
+    pub fn borders(&self) -> Option<Option<Borders>> {
+        let b = self.border();
+        if self.sides == self.initial_sides && self.initial.is_none_or(|i| i == b) {
+            return None;
+        }
+        // (Off, it takes the place of the style's.)
+        let side = |i: usize| Some(if self.sides[i] { b } else { Border::NONE });
+        let any = self.styled || self.sides.contains(&true);
+        Some(any.then(|| Borders { top: side(0), bottom: side(1), left: side(2), right: side(3), between: side(4), ..Default::default() }))
+    }
+
     pub fn set_shading(&mut self, color: Option<Rgb>) {
         self.shading = color;
         self.shading_changed = true;
