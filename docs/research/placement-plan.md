@@ -147,6 +147,22 @@ Each was tried without on all visible references once heights were whole units. 
 - 12 pt for the height of objects in notes that go on to the next page, and 0.82 em for old drop caps' baseline: no reference shows them.
 - Rise and size of raised and lowered text in Palatino Linotype, Arial Narrow, Century Gothic, Corbel, Consolas and fonts without their own numbers: estimates, not the fonts' metrics.
 
+## What still differs
+
+After phase 2, 253 of 2,247 real documents are exact. Of the other 1,994, by what differs in them (most have several):
+
+| Difference | Documents | The only one in |
+|---|---|---|
+| Letters along the line | 1,273 | 155 |
+| Table lines and fills | 1,221 | 195 |
+| Line heights and baselines | 913 | 21 |
+| Fonts, sizes and glyphs | 864 | 55 |
+| Images and shapes | 842 | 137 |
+| Line and page breaks | 157 | 0 |
+| Only pixels, or unsorted | 46 | 46 |
+
+Four have another number of pages. In 192, Word draws a character in Symbol that Quire draws in Arial. Word parts text in about 95,000 places where Quire doesn't, 67,000 of them beside a character outside ASCII, in 404 documents; the rule isn't measured.
+
 ## Risks
 
 - **Rules tuned to unrounded output** will shift at steps 3 and 4. Expect tests to fail that were never exact.
