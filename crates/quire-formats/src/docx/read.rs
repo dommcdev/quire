@@ -1554,7 +1554,9 @@ impl Reader<'_> {
             lv.chars = c;
         }
         if symbol_bullet {
-            lv.chars.fonts = Fonts::all("Arial");
+            if font.is_none() {
+                lv.chars.fonts = Fonts::all("Arial");
+            }
             lv.symbol = font.map(|f| (f, raw.into()));
         }
         lv.source_xml = Some(l.to_xml().into());

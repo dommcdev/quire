@@ -29,13 +29,16 @@ impl DrawStyle {
     /// Whether its letters are printed by the measured rules: upright on the line, as wide as they are,
     /// without effects.
     pub fn printable(&self) -> bool {
-        let east_asian = |key| crate::metric_override::is_east_asian_font(key) || crate::metric_override::is_proportional(key) || symbols::is_symbol_font(key);
+        let key = self.font_name();
+        self.plain() && !crate::metric_override::is_east_asian_font(key) && !crate::metric_override::is_proportional(key) && !symbols::is_symbol_font(key)
+    }
+
+    fn plain(&self) -> bool {
         let fx = &self.fx;
         self.scale_x == 1.0
             && self.width_percent == 100
             && !(self.upright || self.leans || self.hidden || self.fitted.is_some())
             && !(fx.hollow || fx.relief != Relief::None || fx.shadow.is_some() || fx.stroke.is_some() || fx.fill.as_ref().is_some_and(|f| f.gradient.is_some()))
-            && !east_asian(self.font_name())
     }
 
     /// The size it's printed at, in dots.
@@ -98,7 +101,8 @@ impl DrawStyle {
 
     /// Whether `text` standing by itself is printed by the measured rules.
     pub fn prints(&self, text: &str) -> bool {
-        !text.is_empty() && text.chars().all(measured) && self.printable()
+        !text.is_empty() && (text.chars().all(measured) && self.printable()
+            || text.chars().count() == 1 && self.in_symbol_font() && self.plain())
     }
 
     /// Its entry in a PDF font's widths for `c`, if Word's font has a known width for it.

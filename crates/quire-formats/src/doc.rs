@@ -1248,7 +1248,9 @@ fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (L
         lv.picture = Some(PictureBullet { id: i32_at(&a, 0), media: None, scale: [1.0; 2] });
     }
     if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
-        lv.chars.fonts = Fonts::all("Arial");
+        if font.is_none() {
+            lv.chars.fonts = Fonts::all("Arial");
+        }
         let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
         lv.symbol = font.map(|f| (f.into(), raw.into()));
     }
