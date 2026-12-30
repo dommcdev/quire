@@ -223,12 +223,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         doc.final_section = Arc::new(sp);
     }
     flush_unclosed_field(&mut fields, &mut blocks);
-    // Bookmarks that end after the last paragraph end with its text.
-    if let Some(Block::Para(p)) = blocks.last_mut() {
-        let p = Arc::make_mut(p);
-        let at = p.len() as u32;
-        p.markers.extend(r.pending_markers.drain(..).map(|kind| Marker { at, kind }));
-    }
+    r.end_markers(&mut blocks);
     if !r.split_refs.is_empty() {
         let whole = |i: &str| {
             let mut words = i.split_whitespace();
@@ -1269,6 +1264,15 @@ impl Reader<'_> {
         out
     }
 
+    /// Bookmarks that end after the last paragraph end with its text.
+    fn end_markers(&mut self, blocks: &mut [Block]) {
+        if let Some(Block::Para(p)) = blocks.last_mut() {
+            let p = Arc::make_mut(p);
+            let at = p.len() as u32;
+            p.markers.extend(self.pending_markers.drain(..).map(|kind| Marker { at, kind }));
+        }
+    }
+
     /// Registers the image behind relationship `rid` and returns its media name.
     fn media_for(&mut self, rid: &str) -> Option<Arc<str>> {
         let rel = self.rel(rid)?;
@@ -2086,6 +2090,7 @@ impl Reader<'_> {
         let blocks = self.with_part(&path, |r| {
             let mut blocks = Vec::new();
             r.read_blocks(&x, &mut blocks, &mut FieldState::default(), false);
+            r.end_markers(&mut blocks);
             blocks
         });
         let idx = self.hf.len() as u32;
@@ -2108,6 +2113,7 @@ impl Reader<'_> {
             let mut blocks = Vec::new();
             let prev = self.in_note.replace(id);
             self.read_blocks(n, &mut blocks, &mut FieldState::default(), false);
+            self.end_markers(&mut blocks);
             self.in_note = prev;
             let mark = self.custom_marks.iter().find(|(nid, _)| *nid == id).map(|(_, m)| m.clone());
             out.push(Note { id, blocks, mark });
@@ -2120,6 +2126,7 @@ impl Reader<'_> {
         for c in x.children_named("w:comment") {
             let mut blocks = Vec::new();
             self.read_blocks(c, &mut blocks, &mut FieldState::default(), false);
+            self.end_markers(&mut blocks);
             out.push(Comment {
                 id: c.int("w:id").unwrap_or(0) as u32,
                 author: c.attr("w:author").unwrap_or("").into(),
@@ -2946,7 +2953,7 @@ impl Reader<'_> {
                                     let instr: Arc<str> = fields.instr.trim().into();
                                     let usual = fields.instr.strip_prefix(' ').and_then(|s| s.strip_suffix(' ')) == Some(&*instr);
                                     let head = fields.source.take().filter(|_| fields.composed && fields.in_result && fields.form.is_none() && fields.rev.is_none());
-                                    let unusual = fields.body && !(usual && fields.in_result && !fields.locked && head.is_none());
+                                    let unusual = !(usual && fields.in_result && !fields.locked && head.is_none());
                                     if unusual || fields.began.is_some() {
                                         let source = FieldSource {
                                             instr: instr.clone(),
@@ -3110,8 +3117,9 @@ impl Reader<'_> {
                         p.insert_object(at, Inline::Ruby(Arc::new(ruby)), &props);
                     }
                 }
-                // Positional tabs keep their XML (alignment, base, leader); layout reads it.
-                "w:ptab" if !collect => {
+                // Positional tabs keep their XML (alignment, base, leader); layout reads it. So does Word 6's
+                // page number, which isn't shown.
+                "w:ptab" | "w:pgNum" if !collect => {
                     let at = p.len();
                     p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
                 }

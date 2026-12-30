@@ -18,6 +18,7 @@ mod chart_plot_area_border;
 mod chart_titles_and_margins;
 mod clear_breaks;
 mod color_names;
+mod common_edits;
 mod complex_script_defaults;
 mod content_types_preservation;
 mod custom_dash_read;

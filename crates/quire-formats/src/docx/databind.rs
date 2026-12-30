@@ -90,6 +90,10 @@ fn shown(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<El>> {
     if pr.child("w:picture").is_some() || pr.child("w14:checkbox").is_some() {
         return None;
     }
+    // Tracked changes stay as they are stored (measured in Word).
+    if ["w:ins", "w:del", "w:moveFrom", "w:moveTo"].iter().any(|n| content.find(n).is_some()) {
+        return None;
+    }
     let mut value = match bound_text(pkg, pr.child("w:dataBinding")?) {
         Selected::Unsupported => return None,
         // A date control with no data store shows nothing, not its stored date.
@@ -114,6 +118,11 @@ fn shown(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<El>> {
             .child("w:dateFormat")
             .and_then(|f| f.val())
             .unwrap_or("M/d/yyyy");
+        // The names of months and days are in the control's language, as the stored date has them.
+        let lang = date.child("w:lid").and_then(|l| l.val()).unwrap_or("en");
+        if !lang.starts_with("en") && (pic.contains("MMM") || pic.contains("ddd")) && content.find("w:t").is_some() {
+            return None;
+        }
         value = format_date(&value, pic)?;
     }
     // A list control shows the display text of the item whose value is bound.
