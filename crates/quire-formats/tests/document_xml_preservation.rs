@@ -72,3 +72,33 @@ fn runs_that_look_alike_stay_apart_through_edits() {
     assert_eq!(texts, ["some ", "wrds", " here", " and", " there"]);
     assert_eq!((saved.matches(none).count(), saved.matches("w:val=\"nil\"").count()), (2, 1));
 }
+
+#[test]
+fn kinds_quire_draws_as_another_keep_their_names() {
+    let kinds = [
+        r#"<w:u w:val="dashDotHeavy"/>"#,
+        r#"<w:top w:val="basicWideMidline" w:sz="14" w:space="1" w:color="auto"/>"#,
+        r#"<w:pgNumType w:fmt="numberInDash" w:start="3"/>"#,
+    ];
+    let [line, border, number] = kinds;
+    let xml = format!("<w:p><w:r><w:rPr>{line}</w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:pgBorders>{border}</w:pgBorders>{number}</w:sectPr>");
+    let saved = body(&reopen(&crate::revision_ids::read(&xml)));
+    kinds.map(|kind| assert!(saved.contains(kind), "{kind} in {saved}"));
+}
+
+#[test]
+fn deleted_field_code_stays_deleted_text() {
+    // Word refuses the file otherwise.
+    let run = |inner: &str| format!("<w:r>{inner}</w:r>");
+    let edge = |kind: &str| run(&format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#));
+    let code = |code: &str| run(&format!("<w:delInstrText>{code}</w:delInstrText>"));
+    let del = |inner: &str| format!(r#"<w:del w:id="1" w:author="A">{inner}</w:del>"#);
+    let page = del(&format!("{}{}{}{}{}", edge("begin"), code(" PAGE "), edge("separate"), run("<w:delText>1</w:delText>"), edge("end")));
+    let address = run(r#"<w:instrText>HYPERLINK "http://b.test/"</w:instrText>"#);
+    let link = format!("{}{address}{}{}{}{}", edge("begin"), del(&code(r#"HYPERLINK "http://a.test/""#)), edge("separate"), run("<w:t>x</w:t>"), edge("end"));
+    let saved = body(&reopen(&crate::revision_ids::read(&format!("<w:p>{page}</w:p><w:p>{link}</w:p>"))));
+    for (i, _) in saved.match_indices("<w:delInstrText") {
+        assert!(saved[..i].rfind("<w:del ") > saved[..i].rfind("</w:del>"), "{saved}");
+    }
+    assert_eq!((saved.matches("<w:delInstrText").count(), saved.matches("<w:instrText").count()), (2, 1), "{saved}");
+}

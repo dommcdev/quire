@@ -44,7 +44,7 @@ fn border(b: &Option<Border>) -> Option<String> {
     if b.style == BorderStyle::None {
         return Some("none".into());
     }
-    let style = match b.style {
+    let style = match b.style.drawn() {
         BorderStyle::Double => "double",
         BorderStyle::Dotted => "dotted",
         BorderStyle::Dashed => "dashed",
@@ -197,7 +197,7 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
         write!(s, " fo:font-style=\"{v}\" style:font-style-asian=\"{v}\" style:font-style-complex=\"{v}\"").ok();
     }
     if let Some(u) = c.underline {
-        let (st, ty) = match u {
+        let (st, ty) = match u.drawn() {
             Underline::None => ("none", ""),
             Underline::Double => ("solid", " style:text-underline-type=\"double\""),
             Underline::Dotted => ("dotted", ""),

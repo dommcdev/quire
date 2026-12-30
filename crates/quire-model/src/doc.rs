@@ -1726,6 +1726,8 @@ pub struct Section {
     pub title_page: bool,
     pub page_num_start: Option<u32>,
     pub page_num_format: NumberFormatKind,
+    /// The name of a format Quire doesn't know, which it shows as decimal.
+    pub page_num_other: Option<Arc<str>>,
     /// The number of the last heading of this level goes before the page's, with a separator
     /// between them (`w:chapStyle`, `w:chapSep`).
     pub page_num_chapter: Option<(u8, char)>,
@@ -1816,6 +1818,7 @@ impl Default for Section {
             title_page: false,
             page_num_start: None,
             page_num_format: NumberFormatKind::Decimal,
+            page_num_other: None,
             page_num_chapter: None,
             page_borders: None,
             line_numbers: None,
@@ -1978,57 +1981,6 @@ impl Theme {
             ThemeFont::MinorEastAsia => &self.minor_ea,
             ThemeFont::MajorBidi => &self.major_cs,
             ThemeFont::MinorBidi => &self.minor_cs,
-        }
-    }
-
-    /// Gives `blocks` this theme's fonts and colours themselves, for a document with another theme.
-    pub fn write_out(&self, blocks: &mut [Block]) {
-        let border = |b: &mut Option<Border>| {
-            if let Some(b) = b {
-                b.color = b.color.plain();
-            }
-        };
-        let borders = |b: &mut Borders| [&mut b.top, &mut b.left, &mut b.bottom, &mut b.right, &mut b.between, &mut b.inside_v].into_iter().for_each(border);
-        let shading = |x: &mut Extra| {
-            if x.as_ref().is_some_and(|x| x.contains("w:theme")) {
-                without_shading(x);
-            }
-        };
-        let chars = |c: &mut Arc<CharProps>| {
-            let c = Arc::make_mut(c);
-            for f in [&mut c.fonts.ascii, &mut c.fonts.h_ansi, &mut c.fonts.east_asia, &mut c.fonts.cs] {
-                if let Some(FontRef::Theme(t)) = f {
-                    *f = Some(self.font(*t)).filter(|n| !n.is_empty()).map(|n| FontRef::Name(n.into()));
-                }
-            }
-            (c.color, c.underline_color) = (c.color.map(Color::plain), c.underline_color.map(Color::plain));
-            border(&mut c.border);
-            shading(&mut c.extra);
-        };
-        for b in blocks {
-            match b {
-                Block::Para(p) => {
-                    let p = Arc::make_mut(p);
-                    p.props.borders.iter_mut().for_each(borders);
-                    shading(&mut p.props.extra);
-                    p.runs.iter_mut().map(|r| &mut r.props).chain([&mut p.mark]).for_each(chars);
-                }
-                Block::Table(t) => {
-                    let t = Arc::make_mut(t);
-                    t.props.borders.iter_mut().for_each(borders);
-                    shading(&mut t.props.extra);
-                    for row in &mut t.rows {
-                        row.props.borders.iter_mut().for_each(borders);
-                        row.props.exceptions = None;
-                        for c in &mut row.cells {
-                            borders(&mut c.props.borders);
-                            [&mut c.props.diag_down, &mut c.props.diag_up].into_iter().for_each(border);
-                            shading(&mut c.props.extra);
-                            self.write_out(&mut c.blocks);
-                        }
-                    }
-                }
-            }
         }
     }
 
