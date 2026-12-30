@@ -416,6 +416,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
                 TabAlign::Right => "right",
                 TabAlign::Decimal => "decimal",
                 TabAlign::Bar => "bar",
+                TabAlign::Number => "num",
                 TabAlign::Clear => "clear",
             };
             let leader = match t.leader {

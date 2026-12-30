@@ -535,7 +535,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
             if let Some((media, h)) = &label.picture {
                 images.push(image_el(host, media, None, pp.x + lx, baseline - h, label.width, *h, k));
             }
-            letters(&label.text, &label.style, alone, pp.x + lx + label.dx, baseline, k, out);
+            letters(&label.text, &label.style, alone, pp.marker_x(*lx, turned) + label.dx, baseline, k, out);
             underline(&label.style, &[(*lx, label.width)], pp.x, baseline, k, out);
             if let Some((x, w)) = quire_layout::label_strike(pl) {
                 strike(&label.style, pp.x + x, w, baseline, k, out);

@@ -961,6 +961,8 @@ pub enum TabAlign {
     Right,
     Decimal,
     Bar,
+    /// The numbering level's explicit stop after a marker (`w:val="num"`).
+    Number,
     /// `w:tab w:val="clear"`: removes an inherited stop.
     Clear,
 }
@@ -1339,14 +1341,14 @@ impl ParaProps {
     }
 }
 
-/// Merges tab stops: later stops override earlier ones at the same position; `Clear` removes.
+/// Across layers Word replaces a stop within 25 twips (inclusive); `Clear` removes.
 /// Word takes both lists for sorted, and merges them so; one that isn't keeps its order, in which
 /// a tab goes to the first stop past it (measured in Word).
 pub fn merge_tabs(base: &[TabStop], over: &[TabStop]) -> Arc<[TabStop]> {
     let mut out: Vec<TabStop> = Vec::with_capacity(base.len() + over.len());
     let mut kept = base
         .iter()
-        .filter(|b| over.iter().all(|t| t.pos != b.pos))
+        .filter(|b| over.iter().all(|t| t.pos.abs_diff(b.pos) > 25))
         .peekable();
     for (i, t) in over.iter().enumerate() {
         out.extend(std::iter::from_fn(|| kept.next_if(|b| b.pos < t.pos)));

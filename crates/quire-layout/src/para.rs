@@ -224,7 +224,7 @@ pub struct Label {
     pub bounds: (f32, f32),
     /// The room its border takes before it, and above and below.
     pub room: f32,
-    /// How wide a space of its font is.
+    /// Width of the suffix space, zero for other suffixes.
     pub space: f32,
     /// From the start of that room to the paragraph's text, past the tab or space between them.
     pub span: f32,
@@ -232,6 +232,18 @@ pub struct Label {
     pub dx: f32,
     /// How much higher than its line's baseline it stands.
     pub rise: f32,
+}
+
+impl Label {
+    /// A suffix space is part of what Word centres or right-aligns; a tab isn't.
+    fn offset(&self) -> f32 {
+        let width = self.room + self.width + self.space;
+        match self.align {
+            Align::Right => width,
+            Align::Center => width / 2.0,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -997,12 +1009,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let mut sx = if edge > 0 { edge + indent } else if !beside_left { indent } else { indent.max(span_l + if first { edge_units(geom.first).max(0) } else { 0 }) };
                 if first && let Some(lb) = &label {
                     // The label sits at the first-line position; text follows its suffix.
-                    let lx = match lb.align {
-                        Align::Right => sx - units_of(lb.room + lb.width),
-                        Align::Center => sx - units_of((lb.room + lb.width) / 2.0),
-                        _ => sx,
-                    };
-                    sx = edge + edge_units(after_label(&geom, lb, in_points(lx - edge), in_points(right_edge - edge)));
+                    let lx = sx - units_of(lb.offset());
+                    sx = edge + units_of(after_label(&geom, lb, in_points(sx - edge), in_points(right_edge - edge)));
                     label_place = Some((Label { span: in_points(sx - lx), ..lb.clone() }, in_points(lx) + lb.room));
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
@@ -1887,9 +1895,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let (h, b) = empty_line(&shaped, &geom);
         let lx = match &label {
             Some(lb) => {
-                let x = geom.left + geom.first;
-                label_place = Some((Label { span: after_label(&geom, lb, x, right_edge) - x, ..lb.clone() }, x + lb.room));
-                x + lb.width
+                let anchor = geom.left + geom.first;
+                let x = anchor - lb.offset();
+                let body = after_label(&geom, lb, anchor, right_edge);
+                label_place = Some((Label { span: body - x, ..lb.clone() }, x + lb.room));
+                body
             }
             None => geom.left + geom.first,
         };
@@ -2112,27 +2122,31 @@ fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
     line_height(geom, shaped.mark_ascent, shaped.mark_descent)
 }
 
-/// Where the text starts after a list label at `lx`.
-pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32) -> f32 {
-    let x = lx + lb.room + lb.width;
+/// Where the text starts after a list label aligned at the first-line indent.
+pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, anchor: f32, right_edge: f32) -> f32 {
+    let lx = anchor - lb.offset();
+    let x = anchor + (lb.room + lb.width - lb.offset());
     // An empty label (`w:lvlText w:val=""`) or a hidden one takes its tab only under a first-line
     // or hanging indent (measured in Word).
     let suffix = if (lb.text.is_empty() && lb.width <= 0.0 || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
     match suffix {
         numbering::Suffix::Tab => {
-            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop` custom
-            // stops past it win, and without one default stops before it (measured in Word).
-            // A stop or indent right where the label ends holds the text there, but a default
-            // stop or one where an empty label starts doesn't (measured in Word).
-            // Compare the full advance: even a fraction of a twip past the stop skips it.
-            let fits = |p: f32| p > lx && p >= x;
-            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| fits(p));
-            match custom {
-                Some(p) if geom.no_indent_number_tab || !fits(geom.left) || p < geom.left => p,
-                _ if geom.no_indent_number_tab && geom.default_tab > 0.0 && geom.left > x => ((x / geom.default_tab).floor() * geom.default_tab + geom.default_tab).min(geom.left),
-                _ if fits(geom.left) => geom.left,
-                _ => default_tab(geom, x, right_edge, 0.0),
+            // An exact tie counts. The legacy option removes the indent only if
+            // the level's numbering stop still lies ahead (Word probes li_m20–24).
+            let fits = |p: f32| p > lx && units_of(p) >= units_of(x);
+            let mut skip_indent = false;
+            let mut stop = None::<f32>;
+            for t in geom.tabs.iter() {
+                let p = units::twips_to_pt(t.pos);
+                if matches!(t.align, TabAlign::Left | TabAlign::Number) && fits(p) {
+                    skip_indent |= geom.no_indent_number_tab && t.align == TabAlign::Number;
+                    stop = Some(stop.map_or(p, |s| s.min(p)));
+                }
             }
+            if !skip_indent && fits(geom.left) {
+                stop = Some(stop.map_or(geom.left, |s| s.min(geom.left)));
+            }
+            stop.unwrap_or_else(|| default_tab(geom, x, right_edge, 0.0))
         }
         numbering::Suffix::Space => x + lb.space.max(lb.room),
         numbering::Suffix::Nothing => x,

@@ -724,6 +724,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
                             2 => TabAlign::Right,
                             3 => TabAlign::Decimal,
                             4 => TabAlign::Bar,
+                            6 => TabAlign::Number,
                             _ => TabAlign::Left,
                         },
                         leader: match (tbd >> 3) & 7 {

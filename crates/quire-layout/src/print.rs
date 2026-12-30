@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use quire_model::*;
-use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks};
+use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, snap};
 use rustc_hash::FxHashMap;
 
 use crate::para::{Frag, ParaLayout};
@@ -198,6 +198,15 @@ pub fn dots_to_points(x: i32) -> f32 {
 }
 
 impl ParaLayout {
+    /// The two indents round to 1/4096 pt independently, then to dots together.
+    fn indent(&self, li: usize) -> f64 {
+        snap(from_points(self.geom.left)) + if li == self.lead { snap(from_points(self.geom.first)) } else { 0.0 }
+    }
+
+    fn marker_start(&self, x: f32) -> f64 {
+        self.indent(self.lead) + from_points(x - self.geom.left - self.geom.first)
+    }
+
     /// Line `li` as printed. It's kept: the screen asks again and again.
     pub fn printed(&self, li: usize) -> &PrintedLine {
         let lines = self.printed.get_or_init(|| self.lines.iter().map(|_| OnceLock::new()).collect());
@@ -219,6 +228,11 @@ impl ParaLayout {
 
 /// Lines and highlights of what's printed on whole dots.
 impl ParaPlace {
+    /// The label, like the text beside it, is printed relative to the rounded column edge.
+    pub fn marker_x(&self, x: f32, turned: bool) -> f32 {
+        if turned { self.x + x } else { dots_to_points(self.edge() + dots(self.layout.marker_start(x))) }
+    }
+
     /// The text's left edge, in dots.
     pub fn edge(&self) -> i32 {
         dots(from_points(self.x))
@@ -452,8 +466,10 @@ impl<'a> Printer<'a> {
 
         // The rule for whole lines stretches all of their spaces, but Word none that start one.
         whole &= !(stretched && (geom.align != Align::Justify || pieces.first().is_some_and(|p| p.glyphs.first().is_some_and(|g| g.space))));
-        let indent = geom.left + if li == pl.lead { geom.first } else { 0.0 };
-        let (text_width, indents) = (from_points(pl.width), from_points(indent + geom.right));
+        let indent = pl.indent(li);
+        let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
+        let right = dots(snap(from_points(pl.width)) - snap(from_points(geom.right)));
+        let width = from_points(pl.width) - from_points(geom.right) - indent;
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
@@ -466,8 +482,8 @@ impl<'a> Printer<'a> {
                     Align::Justify if stretched => Side::Justify,
                     _ => Side::Left,
                 };
-                let line = Line { width: text_width - indents, end: dots(text_width) - dots(indents), align, last: !stretched, mode15: !geom.legacy };
-                dots(from_points(indent)) + quire_place::place(&piece.glyphs, &line, &mut printed)
+                let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
+                left + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else {
                 // Spaces are as wide as they were made for the line.
                 let glyphs: Vec<Glyph> = piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
@@ -476,10 +492,20 @@ impl<'a> Printer<'a> {
                 }).collect();
                 let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
-                let x = quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
+                let mut x = quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
+                if li == pl.lead && start == range.start && let Some((label, lx)) = &pl.label {
+                    let marker = pl.marker_start(*lx);
+                    if label.suffix == numbering::Suffix::Tab {
+                        // Word admits a stop exactly at the end of a label, but the printed
+                        // text cannot start inside its rounded width (blind probe 9801).
+                        x = x.max(dots(marker) + from_points(label.width).round() as i32);
+                    } else {
+                        x = dots(pl.marker_start(stop));
+                    }
+                }
                 if stretched && i + 1 == count && geom.align == Align::Justify && line.beside.is_empty() {
                     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
-                    quire_place::fit_end(&mut printed, shown, dots(text_width) - dots(from_points(geom.right)) - x, true);
+                    quire_place::fit_end(&mut printed, shown, right - x, true);
                 }
                 x
             };

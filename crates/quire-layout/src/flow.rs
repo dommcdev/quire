@@ -361,7 +361,15 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         style = eng.shaper.times_style(&style);
     }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
-    let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
+    let width = match symbol.and_then(|(f, raw)| {
+        // The two default bullets, in design units (list probes 9802). Rounding to
+        // thousandths of an em can put the following text one printer dot out.
+        match (f.to_ascii_lowercase().as_str(), raw.as_ref()) {
+            ("symbol", "\u{F0B7}") => Some(942.0 / 2048.0),
+            ("wingdings", "\u{F0A7}") => Some(937.0 / 2048.0),
+            _ => symbols::symbol_text_width(f, raw),
+        }
+    }) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
     };
@@ -394,7 +402,8 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let picture = bullet.and_then(|(p, [_, h])| Some((p.media.clone()?, h)));
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
-    let space = if level.suffix == numbering::Suffix::Space { eng.shaper.measure(" ", &style) } else { 0.0 };
+    // Word uses an Arial space at the label's size, even for other label fonts.
+    let space = if level.suffix == numbering::Suffix::Space { style.size * (569.0 / 2048.0) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
     let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));

@@ -2023,6 +2023,7 @@ impl Reader<'_> {
                                 Some("right" | "end") => TabAlign::Right,
                                 Some("decimal") => TabAlign::Decimal,
                                 Some("bar") => TabAlign::Bar,
+                                Some("num") => TabAlign::Number,
                                 Some("clear") => TabAlign::Clear,
                                 _ => TabAlign::Left,
                             },
