@@ -8,6 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
+use crate::print::Rule;
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -1356,6 +1357,7 @@ fn layout_table_inner(
         let borders = tables[ri];
         let mut items = Vec::new();
         let mut lines = Vec::new();
+        let mut down = Vec::new();
         // For a page break above or below the row.
         let (mut open, mut close, mut others) = (Vec::new(), Vec::new(), Vec::new());
         let mut inner = Vec::new();
@@ -1496,7 +1498,7 @@ fn layout_table_inner(
                         let ch = span_h.max(1.0);
                         let sw = (b.size as f32 / 8.0).max(0.5);
                         let rgb = rgb(b.color);
-                        let dash = match b.style {
+                        let dash = match b.style.drawn() {
                             BorderStyle::Dotted => LineDash::SysDot,
                             BorderStyle::Dashed => LineDash::Dash,
                             _ => LineDash::Solid,
@@ -1574,7 +1576,7 @@ fn layout_table_inner(
                                 w: if horiz { len } else { t },
                                 h: if horiz { t } else { len },
                                 color,
-                                style,
+                                style: Rule::Plain(style),
                             });
                         }
                     };
@@ -1585,34 +1587,20 @@ fn layout_table_inner(
                 }
                 continue;
             }
-            // Borders: each cell draws its top and left, as contested with its neighbours; the last
-            // row and column close the box. A bottom or right that wins its edge is drawn too, for
-            // rows parted by a page break (`w:useSingleBorderforContiguousCells`: not twice).
-            let single_border = doc.settings.use_single_border_for_contiguous_cells;
+            // A shared edge prints once. Parted keeps the separate opening and
+            // closing lines needed if a page ends between the two cells.
             let end = c.col + c.span;
             let left_cell = cells.iter().find(|p| p.col + p.span == c.col);
             let left = match left_cell {
                 Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
                 None => c.borders.left.or(borders.left),
             };
-            let right = match cells.iter().find(|n| n.col == end) {
-                Some(n) => c.borders.right.filter(|b| !single_border && stronger(Some(*b), n.borders.left.or(borders.inside_v)) == Some(*b)),
+            let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
+            let right = match right_cell {
+                Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
                 None => c.borders.right.or(borders.right),
             };
-            let next_continues = ri + 1 < nrows
-                && t.rows[ri + 1]
-                    .cells
-                    .iter()
-                    .scan(t.rows[ri + 1].props.grid_before as usize, |acc, cc| {
-                        let at = *acc;
-                        *acc += cc.span();
-                        Some((at, cc.props.v_merge))
-                    })
-                    .any(|(at, vm)| at == c.col && vm == VMerge::Continue);
-            let bottom = match tops.get(ri + 1) {
-                None => c.borders.bottom.or(borders.bottom),
-                Some(below) => c.borders.bottom.filter(|b| !next_continues && !single_border && below.iter().filter(|(cols, _)| cols.start < end && cols.end > c.col).all(|(_, t)| *t == Some(*b))),
-            };
+            let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
             let tops = tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
             let tops = tops.map(|(cols, b)| {
                 let (from, to) = span_x(ri, cols.start, cols.end);
@@ -1632,8 +1620,11 @@ fn layout_table_inner(
             // Horizontal lines hang from the row's edge, vertical ones are centred on the column's
             // (measured in Word).
             let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, edge_width) } else { row_h };
-            edges.extend([(bottom, true, bottom_y, x0, x1), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0), (right, false, if rtl { x0 } else { x1 }, 0.0, 0.0)]);
+            edges.extend([(bottom, true, bottom_y, x0, x1), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0)]);
             let own_tops = edges.len() - 3;
+            let before = lines.len();
+            let below = down.len();
+            let offset = |at| if float.is_some() || nested { 0.0 } else { x + at };
             if paged {
                 edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
@@ -1644,9 +1635,10 @@ fn layout_table_inner(
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let width = edge_width(b);
                 let start = if horizontal { pos } else { pos - width / 2.0 };
-                let (over, style) = if compound(b).is_some() { (0.0, BorderStyle::Single) } else { (width / 2.0, b.style) };
+                let solid = matches!(b.style, BorderStyle::Single | BorderStyle::Thick);
+                let (over, style) = if compound(b).is_some() { (0.0, BorderStyle::Single) } else if solid { (0.0, b.style) } else { (width / 2.0, b.style) };
                 let (from, to) = if horizontal { (from - over, to + over) } else { (0.0, row_h) };
-                let runs = match style {
+                let runs = match style.drawn() {
                     BorderStyle::Dotted | BorderStyle::Dashed if horizontal => {
                         vec![(from, from + width, BorderStyle::Single), (from + width, to - width, style), (to - width, to, BorderStyle::Single)]
                     }
@@ -1663,7 +1655,24 @@ fn layout_table_inner(
                         w: if horizontal { to - from } else { thickness },
                         h: if horizontal { thickness } else { to - from },
                         color,
-                        style,
+                        style: if !solid {
+                            Rule::Plain(style)
+                        } else if horizontal {
+                            let (l, r) = if rtl { (right, left) } else { (left, right) };
+                            Rule::Across {
+                                offset: offset(from),
+                                left: if from == x0 { edge_w(l) } else { 0.0 },
+                                right: if to == x1 { edge_w(r) } else { 0.0 },
+                                bottom: k == own_tops || k == own_tops + 4,
+                            }
+                        } else {
+                            Rule::Down {
+                                offset: offset(pos),
+                                top: row_top,
+                                bottom: edge_w(bottom),
+                                corner: k == own_tops + 2 || left_cell.is_none(),
+                            }
+                        },
                     };
                     match k.checked_sub(own_tops) {
                         Some(3) => open.push(line),
@@ -1672,7 +1681,21 @@ fn layout_table_inner(
                             if paged && (k >= own_tops || pos > 0.0) {
                                 others.push(line.clone());
                             }
-                            lines.push(line);
+                            // Word paints each junction before the bar to its
+                            // right. Finish the top before the verticals and
+                            // bottom: changing order changes antialiased pixels.
+                            if let Item::Line { x, y, w, style: Rule::Down { offset, top, corner, .. }, .. } = line {
+                                let left = pos == x0;
+                                if top > 0.0 {
+                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { offset, corner: corner && ri == 0 } };
+                                    lines.insert(if left { before } else { lines.len() }, join);
+                                }
+                                down.insert(if left { below } else { down.len() }, line);
+                            } else if k == own_tops {
+                                down.push(line);
+                            } else {
+                                lines.push(line);
+                            }
                         }
                     }
                 }
@@ -1692,7 +1715,7 @@ fn layout_table_inner(
                         w: if horiz { len } else { t },
                         h: if horiz { t } else { len },
                         color,
-                        style,
+                        style: Rule::Plain(style),
                     });
                 }
             };
@@ -1723,6 +1746,7 @@ fn layout_table_inner(
             })
         });
         items.extend(lines);
+        items.extend(down);
         out.push(RowOut {
             margins: row_margins[ri],
             spacing: cell_sp.map_or(0.0, snap_points),
@@ -1829,7 +1853,7 @@ fn over(own: Option<Borders>, under: &Borders) -> Borders {
 /// dashed over dotted, then the widest, the most lines and the darkest.
 fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
     let rank = |b: Border| {
-        let solid = match b.style {
+        let solid = match b.style.drawn() {
             BorderStyle::Dotted => 0,
             BorderStyle::Dashed => 1,
             _ => 2,
@@ -1892,7 +1916,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> V
 pub(crate) fn compound(b: Border) -> Option<[f32; 3]> {
     use BorderStyle::*;
     let w = b.width_pt();
-    Some(match b.style {
+    Some(match b.style.drawn() {
         Double => [w, w, w],
         ThickThinSmallGap => [0.75, 0.75, w],
         ThinThickSmallGap => [w, 0.75, 0.75],

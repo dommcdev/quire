@@ -755,7 +755,7 @@ impl Shaper {
                 if r.kind == RevKind::Insert {
                     Underline::Single
                 } else {
-                    c.underline.unwrap_or_default()
+                    c.underline.unwrap_or_default().drawn()
                 },
                 if r.kind == RevKind::Insert {
                     None
@@ -766,7 +766,7 @@ impl Shaper {
             ),
             None => (
                 color,
-                c.underline.unwrap_or_default(),
+                c.underline.unwrap_or_default().drawn(),
                 underline_color,
                 c.strike.unwrap_or(false),
             ),

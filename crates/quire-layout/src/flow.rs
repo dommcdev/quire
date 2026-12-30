@@ -172,7 +172,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
 fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out: &mut Vec<Item>) {
     let width = |b: Option<Border>| b.map_or(0.0, edge_width);
     let (rw, bw) = (width(r), width(b));
-    let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: BorderStyle::Single });
+    let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
     if r.is_some() {
         let top = y0 + width(t);
         push(x1, top, rw, y1 + bw - top);
@@ -353,7 +353,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         let plain = CharProps { style: None, ..chars.clone() };
         style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
     }
-    style.underline = level.chars.underline.unwrap_or_default();
+    style.underline = level.chars.underline.unwrap_or_default().drawn();
     // (A paragraph hidden down to its mark shows nothing.)
     let hidden = |c: &CharProps| doc.styles.resolve_char(para_style.as_deref(), c).hidden == Some(true);
     style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
@@ -595,10 +595,10 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
         let mut line = |from: f32, to: f32, style: BorderStyle| {
             if to > from {
                 let (x, y, w, h) = if horizontal { (from, at, to - from, thick) } else { (at, from, thick, to - from) };
-                out.push(Item::Line { x, y, w, h, color, style });
+                out.push(Item::Line { x, y, w, h, color, style: crate::print::Rule::Plain(style) });
             }
         };
-        if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) {
+        if matches!(b.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) {
             line(from, from + corners.0, BorderStyle::Single);
             line(from + corners.0, to - corners.1, b.style);
             line(to - corners.1, to, BorderStyle::Single);
@@ -627,14 +627,14 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
                 }
                 None => push(false, ix, i.0, i.1, iw, e, is, (0.0, 0.0)),
             }
-        } else if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed)
+        } else if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed)
             && let Some((my, m)) = between
         {
             push(false, x, i.0.min(my), my, a, e, 0, (0.0, 0.0));
             push(false, x, my, i.1, a, e, 0, (edge_width(m), 0.0));
         } else {
             // (A solid one goes on under single lines at its ends.)
-            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
+            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
             push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, 0, (0.0, 0.0));
         }
     }
@@ -1925,7 +1925,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         "The picture can't be displayed."
     };
     let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
-    let line = |x: f32, y: f32, w: f32, h: f32| Item::Line { x, y, w, h, color: Rgb::BLACK, style: BorderStyle::Single };
+    let line = |x: f32, y: f32, w: f32, h: f32| Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) };
     let mut items = vec![line(x, y, w, PX), line(x, y + h - PX, w, PX), line(x, y, PX, h), line(x + w - PX, y, PX, h)];
     // The icon's top-left corner: 4 by 5 cells of a page with a red cross.
     let (ix, iy, cw, ch) = (x + 7.0 * PX, y + 7.0 * PX, 3.5 * PX, 3.2 * PX);
@@ -5141,7 +5141,7 @@ impl<'a> Paginator<'a> {
         if section.column_sep {
             for pair in cols.windows(2) {
                 let x = left + units::twips_to_pt(pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
-                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: BorderStyle::Single });
+                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
             }
         }
         let (mut col, mut used) = (0, 0.0);
@@ -5375,7 +5375,7 @@ impl<'a> Paginator<'a> {
             (left.0 + left.1 + right.0) / 2.0
         }).collect();
         for x in xs {
-            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: BorderStyle::Single });
+            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
         }
     }
 
@@ -5532,7 +5532,7 @@ impl<'a> Paginator<'a> {
                 let st = &sh.styles[c.style as usize];
                 let (up, thick) = eng.shaper.strikeout(st);
                 let (x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
-                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: BorderStyle::Single });
+                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single) });
             }
         }
         (h - before, lines)

@@ -129,7 +129,12 @@ pub fn detect(bytes: &[u8], name: &str) -> SourceFormat {
 /// Opens a document from bytes.
 pub fn open(bytes: &[u8], name: &str) -> Result<Document, Error> {
     match detect(bytes, name) {
-        SourceFormat::Docx => docx::read(bytes),
+        SourceFormat::Docx => {
+            let mut doc = docx::read(bytes)?;
+            let original = Some(Arc::new(doc.clone()));
+            Arc::make_mut(&mut doc.preserved).original = original;
+            Ok(doc)
+        }
         SourceFormat::Odt => odt::read(bytes),
         SourceFormat::Doc => doc::read(bytes),
         SourceFormat::Html => Ok(html::read(&String::from_utf8_lossy(bytes))),

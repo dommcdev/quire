@@ -493,6 +493,18 @@ impl Ctx<'_> {
         s.pop();
     }
 
+    fn table_bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
+        // Word rounds each component to three significant digits. For example
+        // 0xBB becomes 0.733, which MuPDF renders as 186 rather than 187.
+        let rgb = [c.r(), c.g(), c.b()].map(|v| {
+            let scale = if v < 3 { 100_000.0 } else if v < 26 { 10_000.0 } else { 1000.0 };
+            (f32::from(v) * scale / 255.0).round() / scale
+        });
+        s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
+        s.fill_rgb_rect(self.page.0.bar_f32(edges), rgb);
+        s.pop();
+    }
+
     /// Text whose gradients go across a box: left, top, right and bottom.
     fn text_across(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, across: Option<[f32; 4]>) {
         if text.is_empty() || st.hidden {
@@ -647,7 +659,8 @@ impl Ctx<'_> {
             for (ux, uw) in spans.iter().copied() {
                 let ux = x + ux;
                 match st.underline {
-                    Underline::None => {}
+                    // (Laid out as the kind it's drawn as.)
+                    Underline::None | Underline::Other(_) => {}
                     Underline::Single | Underline::Words => {
                         fill_rect(s, ux, y, uw, thick, ucol);
                     }
@@ -1099,11 +1112,12 @@ impl Ctx<'_> {
             match it {
                 Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
                 Item::Pattern { x, y, w, h, pattern } => fill_pattern(s, *x, *y, *w, *h, *pattern),
-                Item::Line { x, y, w, h, color, style } => {
+                Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style) } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);
                     }
                 }
+                Item::Line { x, y, w, h, color, style } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
                 Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
                     let media = media.clone();
                     self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);

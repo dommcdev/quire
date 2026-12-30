@@ -179,6 +179,58 @@ pub struct Bar {
     pub color: Rgb,
 }
 
+/// A table rule keeps its neighbours' widths until the row is on the page.
+/// Word rounds the grid positions, then joins the ink in whole printer dots.
+#[derive(Clone, Copy, Debug)]
+pub enum Rule {
+    Plain(BorderStyle),
+    Across { offset: f32, left: f32, right: f32, bottom: bool },
+    Join { offset: f32, corner: bool },
+    Down { offset: f32, top: f32, bottom: f32, corner: bool },
+}
+
+impl Rule {
+    /// Word's `re` rectangles, including the extra pass at the four outside
+    /// corners. Measured with single borders of sizes 2–96, on a 600 dpi grid.
+    pub fn bars(self, x: f32, y: f32, w: f32, h: f32, color: Rgb, mut draw: impl FnMut(Bar)) {
+        let ink = |pt: f32| if pt > 0.0 { ((twips(pt).round() as i32 * 5) / 12).max(1) } else { 0 };
+        // Like text indents, grid offsets round separately from the column
+        // margin (1417 + 5 twips prints at 590 + 2, not 593).
+        let grid = |x| (twips(x) * 5.0 / 12.0 + 0.5).floor() as i32;
+        let dot = |y| dots(from_points(y));
+        let mut bar = |l, r, t, b| {
+            if l < r && t < b {
+                draw(Bar { edges: [l, r, t, b], color });
+            }
+        };
+        match self {
+            Self::Plain(_) => unreachable!(),
+            Self::Across { offset, left, right, bottom } => {
+                let origin = dot(x - offset);
+                let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
+                bar(origin + grid(offset) + ink(left) / 2, origin + grid(offset + w) - (ink(right) + 1) / 2, t, t + ink(h));
+            }
+            Self::Join { offset, corner } => {
+                let l = dot(x + w / 2.0 - offset) + grid(offset) - (ink(w) + 1) / 2;
+                let t = dot(y);
+                bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h));
+                bar(l, l + ink(w), t, t + ink(h));
+            }
+            Self::Down { offset, top, bottom, corner } => {
+                let l = dot(x + w / 2.0 - offset) + grid(offset) - (ink(w) + 1) / 2;
+                let r = l + ink(w);
+                let (t, b) = (dot(y), dot(y + h));
+                let start = t + dot(top);
+                bar(l, r, start, b - ink(bottom));
+                bar(l, r, b - ink(bottom), b);
+                if corner {
+                    bar(l, r, b - ink(bottom), b);
+                }
+            }
+        }
+    }
+}
+
 /// The runs of clusters from `from` to `end` that have the same `look`, for those that have one.
 fn alike<T: PartialEq>(from: usize, end: usize, look: impl Fn(usize) -> Option<T>) -> Vec<(Range<usize>, T)> {
     let mut out: Vec<(Range<usize>, T)> = Vec::new();

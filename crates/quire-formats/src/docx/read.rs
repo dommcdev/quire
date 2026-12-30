@@ -30,7 +30,11 @@ fn ole_print_emf(bytes: &[u8]) -> Option<Arc<[u8]>> {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
-    let parts = crate::lazy_zip_parts(bytes)?;
+    read_parts(crate::lazy_zip_parts(bytes)?, None)
+}
+
+/// Reads a package, with the fonts and colours of `theme` instead of its own.
+pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<&Theme>) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
@@ -59,6 +63,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             let color = if l.find("a:shade").is_some() { 0x868686FF } else { 0x000000FF };
             r.chart_line = Some((color, l.int("w").map_or(0.5, |w| w as f32 / 12_700.0)));
         }
+    }
+    if let Some(t) = theme {
+        r.theme = t.clone();
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -740,7 +747,8 @@ pub(crate) fn field_head(instr: &str, locked: bool) -> String {
 }
 
 fn field_start(at: usize, head: &str, rev: &Option<Arc<Revision>>) -> Marker {
-    Marker { at: at as u32, kind: MarkerKind::FieldStart(FieldEdge { xml: head.replace("w:delInstrText", "w:instrText").into(), rev: rev.clone() }) }
+    let xml = if rev.is_some() { head.replace("w:delInstrText", "w:instrText").into() } else { head.into() };
+    Marker { at: at as u32, kind: MarkerKind::FieldStart(FieldEdge { xml, rev: rev.clone() }) }
 }
 
 pub(crate) const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
@@ -781,11 +789,24 @@ impl FieldState {
         }
     }
 
-    /// Takes in a run read with an instruction open.
-    fn keep_source(&mut self, r: &El) {
-        let nested = self.nested.iter_mut().filter(|n| n.in_instr).filter_map(|n| n.source.as_mut());
-        for s in self.source.as_mut().filter(|_| self.in_instr).into_iter().chain(nested) {
+    /// Takes in a run read with an instruction open, and the change it's part of unless the field's
+    /// start is too.
+    fn keep_source(&mut self, r: &El, rev: &Option<Arc<Revision>>) {
+        let nested = self.nested.iter_mut().filter(|n| n.in_instr).filter_map(|n| Some((n.source.as_mut()?, &n.rev)));
+        let own = self.source.as_mut().filter(|_| self.in_instr).map(|s| (s, &self.rev));
+        for (s, start) in own.into_iter().chain(nested) {
+            let Some(rev) = rev.as_ref().filter(|_| start.is_none()) else {
+                r.write_to(s);
+                continue;
+            };
+            let tag = if rev.kind == RevKind::Insert { "ins" } else { "del" };
+            write!(s, r#"<w:{tag} w:id="0" w:author="{}""#, xml::escape(&rev.author)).ok();
+            if let Some(date) = &rev.date {
+                write!(s, r#" w:date="{}""#, xml::escape(date)).ok();
+            }
+            s.push('>');
             r.write_to(s);
+            write!(s, "</w:{tag}>").ok();
         }
     }
 
@@ -1029,10 +1050,15 @@ struct Seams {
     sessions: Vec<(usize, Sessions)>,
     /// Where one of Word's stretches does.
     stretches: Vec<usize>,
+    /// Where any run does.
+    runs: Vec<usize>,
 }
 
 impl Seams {
     fn run(&mut self, r: &El, at: usize) {
+        if at > 0 && self.runs.last() != Some(&at) {
+            self.runs.push(at);
+        }
         let [added, formatted, deleted, ..] = sessions(r, "");
         let new = Sessions::of_run([added, formatted, deleted], self.paragraph);
         match self.sessions.last_mut() {
@@ -1050,6 +1076,14 @@ impl Seams {
         for at in self.stretches {
             if p.text.is_char_boundary(at) {
                 p.split_run_at(at);
+            }
+        }
+        // (The end of a stretch is a cut too, once an edit has joined the runs.)
+        for at in self.runs {
+            let i = p.runs.partition_point(|r| (r.end as usize) < at);
+            let differ = p.runs.get(i).zip(p.runs.get(i + 1)).is_some_and(|(a, b)| a.end as usize == at && (a.sessions != b.sessions || a.props != b.props));
+            if !differ && at < p.text.len() && p.text.is_char_boundary(at) {
+                p.markers.push(Marker { at: at as u32, kind: MarkerKind::Cut });
             }
         }
     }
@@ -1742,6 +1776,7 @@ impl Reader<'_> {
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
+                    c.border_frame = e.attr("w:frame").map(|v| matches!(v, "1" | "true" | "on"));
                     c.border_shadow = Some(e.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")));
                 }
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
@@ -2860,7 +2895,7 @@ impl Reader<'_> {
         self.seams.run(r, p.len());
         self.read_run_content(r, p, fields, link);
         if fields.depth > 0 {
-            fields.keep_source(r);
+            fields.keep_source(r, &self.cur_rev);
         }
     }
 
@@ -3047,6 +3082,9 @@ impl Reader<'_> {
                 }
                 "w:instrText" | "w:delInstrText" => {
                     if fields.depth == 1 && fields.in_instr {
+                        if c.name == "w:delInstrText" && fields.rev.is_none() {
+                            continue;
+                        }
                         let text = c.text();
                         fields.instr.push_str(&text);
                         if !text.trim().is_empty() {
@@ -4563,7 +4601,10 @@ impl Reader<'_> {
                 Some("lowerLetter") => NumberFormatKind::LowerLetter,
                 Some("upperLetter") => NumberFormatKind::UpperLetter,
                 Some("none") => NumberFormatKind::None,
-                _ => NumberFormatKind::Decimal,
+                other => {
+                    s.page_num_other = other.filter(|f| *f != "decimal").map(Into::into);
+                    NumberFormatKind::Decimal
+                }
             };
         }
     }

@@ -68,6 +68,22 @@ impl Page {
         let (width, height) = (self.across.units(right) - self.across.units(left), self.down.units(bottom) - self.down.units(top));
         [self.x(left), self.y(bottom), points(width), points(height)]
     }
+    /// The same operands without formatting and parsing four strings per
+    /// rectangle. One unit is exactly 24 thousandths of a point.
+    pub fn bar_f32(&self, [left, right, top, bottom]: [i32; 4]) -> [f32; 4] {
+        let (l, r) = (self.across.units(left), self.across.units(right));
+        let (t, b) = (self.down.units(top), self.down.units(bottom));
+        [l, self.height * 5 - b, r - l, b - t].map(|units| {
+            let thousandths = i64::from(units) * 24;
+            let step = match thousandths.abs() {
+                0..100_000 => 1,
+                100_000..1_000_000 => 10,
+                1_000_000..10_000_000 => 100,
+                _ => 1000,
+            };
+            ((thousandths + step / 2).div_euclid(step) * step) as f32 / 1000.0
+        })
+    }
 }
 
 fn points(units: i32) -> String {
@@ -172,41 +188,41 @@ pub fn operations(
     for i in line.clone() {
         let c = paragraph[i];
         if i == line.start || runs.binary_search(&i).is_ok() {
-            run = runs[..runs.partition_point(|&r| r <= i)].last().copied().unwrap_or(0);
+            run = runs[..runs.partition_point(|&r| r <= i)]
+                .last()
+                .copied()
+                .unwrap_or(0);
             part = i;
             starts.push(i);
-            if c == ' ' && i > line.start {
-                starts.push(i + 1);
-            }
         } else {
             let whole = (i - run).is_multiple_of(if mode15 { 256 } else { 512 });
-            if whole {
+            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left.
+            if whole || i == part + 125 {
                 part = i;
-            }
-            // Every 256 characters of a run (512 before mode 15) and every 125 glyphs of what's left. A space there
-            // stands alone.
-            if whole || i > part && (i - part).is_multiple_of(125) {
                 starts.push(i);
-                if c == ' ' {
-                    starts.push(i + 1);
-                }
             }
         }
-        // Hyphens stand alone too, and so does a space after them. The 125 start again there.
-        let hyphen = |i: Option<usize>| matches!(i.and_then(|i| paragraph.get(i)), Some('-' | '\u{2011}'));
+        // Word prints a group of identical dashes or no-break spaces by itself. Only PDF rounding
+        // restarts here; the printer's advance correction still runs across the whole line.
         if c == '\u{AD}' {
             starts.push(i + 1);
-        } else if hyphen(Some(i)) {
-            if !hyphen(i.checked_sub(1)) {
+        } else if matches!(c, '-' | '\u{2011}' | '–' | '—' | '\u{A0}' | '\u{2002}') {
+            if i == line.start || paragraph[i - 1] != c {
                 starts.push(i);
             }
-            if !hyphen(Some(i + 1)) {
+            if paragraph.get(i + 1) != Some(&c) {
                 part = i + 1;
                 starts.push(part);
-                if paragraph.get(part) == Some(&' ') {
-                    starts.push(part + 1);
-                }
             }
+        }
+        // At a cut within a line all leading spaces stand apart from the following text.
+        if i == part && i > line.start && c == ' ' {
+            starts.push(
+                i + paragraph[i..line.end]
+                    .iter()
+                    .take_while(|&&s| s == ' ')
+                    .count(),
+            );
         }
     }
     starts.sort_unstable();

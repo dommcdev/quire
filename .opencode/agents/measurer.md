@@ -1,7 +1,7 @@
 ---
 description: Answers narrow questions about Word's layout by experiment. Makes documents, prints them in Word, reads exact positions and finds the rule.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash#max
+model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: subagent
     resource: "*"
