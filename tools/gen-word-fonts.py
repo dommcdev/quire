@@ -26,6 +26,8 @@ KERNED = [*range(0x20, 0x7F), *range(0xA0, 0xAD), *range(0xAE, 0x180), *range(0x
 MEASURED = {("agency fb", 0): (2015, 410, 0), ("agency fb", 1): (2042, 410, 0)}
 # Word leaves this unkerned in ordinary documents although its file has pairs.
 UNKERNED = {"yu mincho"}
+# Nor these italics, whose pairs are only in an old `kern` table (measured for Segoe UI itself).
+UNKERNED_ITALICS = {"segoe ui", "segoe ui light", "segoe ui semilight", "segoe ui semibold"}
 # (Joins the letter beside it, and is nothing itself.)
 JOIN = "\u200d"
 DIGITS = [chr(c) for c in range(ord("#"), ord("~") + 1) if chr(c) not in "\\|"]
@@ -184,7 +186,7 @@ def main(folders):
             letters = [chr(c) for c in range(0x600, 0x700) if c in f.getBestCmap() and unicodedata.category(chr(c)) in ("Lo", "Lm", "Nd", "Po", "So")] if f.getBestCmap() else []
             if "ب" in letters:
                 forms.append(f"{name}|{k}|" + "|".join(arabic(path, i, em, letters)))
-            got = {} if name in UNKERNED else pairs(path, i, em, [chr(c) for c in KERNED if c in w])
+            got = {} if name in UNKERNED or k >= 2 and name in UNKERNED_ITALICS else pairs(path, i, em, [chr(c) for c in KERNED if c in w])
             print(f"{name} {FACES[k]}: {len(w)} letters, {len(got)} pairs", file=sys.stderr)
             if got:
                 kerns[f"{name}|{k}"] = grouped(got)
