@@ -92,6 +92,15 @@ class Shrinking(unittest.TestCase):
         s = shrink(self.find(shows), shows)
         self.assertEqual([n["a"]["size"] for n in F.walk(s["doc"]) if n["t"] == "r"], [22])
 
+    def test_lift(self):
+        """What doesn't need the header or table it is in, gets out."""
+        shows = lambda d: any(n["t"] == "r" and "?" in n["x"] for n in F.walk(d))
+        inside = lambda d: shows(d) and not any(c["t"] == "p" and shows(dict(d, c=[dict(d["c"][0], c=[c], hdr=[], ftr=[], hdr1=[], ftr1=[])])) for s in d["c"] for c in s["c"])
+        d = next(d for i in range(3000) if inside(d := F.make(f"l/{i}")))
+        s = shrink(d, shows)["doc"]
+        self.assertEqual([[n["t"] for n in x["c"]] for x in s["c"]], [["p"]])
+        self.assertFalse(set(s["c"][0]) & {"hdr", "ftr", "hdr1", "ftr1"})
+
     def test_nothing_helps(self):
         d = self.find(lambda d: True)
         self.assertEqual(shrink(d, lambda x: x == d)["doc"], d)
@@ -116,7 +125,7 @@ class Results(unittest.TestCase):
 
     def test_groups(self):
         """More left than needed joins the group it includes; another kind doesn't."""
-        d = lambda name, sig, *t: dict(name=name, sig=sig, traits=list(t), doc=F.make("g/1"))
+        d = lambda name, sig, *t: dict(name=name, sig=sig, traits=list(t), also=[], doc=F.make("g/1"))
         g = F.groups([d("a", "advance small", "para.indent-left"), d("b", "line start small", "para.indent-left", "text.kerning"), d("c", "line height or spacing small", "para.indent-left")])
         self.assertEqual(sorted(sorted(x["name"] for x in y["items"]) for y in g), [["a", "b"], ["c"]])
 

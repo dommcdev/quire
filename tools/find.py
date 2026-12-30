@@ -869,6 +869,11 @@ def edits(d, phase):
                 out += [["del", c["id"]] for c in n["c"]]
             elif t == "list" and len(n["lv"]) > 1:
                 out.append(["del", n["lv"][-1]["id"]])
+        elif phase == "lift":  # does it need the table, header or footer it is in?
+            if t == "sect":
+                out += [["lift", c["id"]] for k in ("hdr", "hdr1", "ftr", "ftr1") for c in n.get(k, ())]
+            if t in ("sect", "tc"):
+                out += [["lift", c["id"]] for c in n["c"] if c["t"] == "tbl"]
         elif phase == "words" and t == "r":
             out += [["word", i, j] for j in range(len(tokens(n["x"])))]
         elif phase == "settings":
@@ -912,7 +917,16 @@ def apply(d, todo):
         n = at.get(e[1])
         if e[0] in ("del", "join"):
             gone.add(e[1])
-        if e[0] == "join":  # the section's content goes to the one before
+        if e[0] == "lift":
+            if n["t"] == "tbl":
+                l = next(x[k] for x in at.values() for k in KIDS if any(c is n for c in x.get(k, ())))
+                i = next(i for i, c in enumerate(l) if c is n)
+                l[i : i + 1] = [x for r in n["c"] for c in r["c"] for x in c["c"]]
+            else:
+                s, k = next((x, k) for x in d["c"] for k in ("hdr", "hdr1", "ftr", "ftr1") if any(c is n for c in x.get(k, ())))
+                s[k] = [c for c in s[k] if c is not n]
+                s["c"].append(n)
+        elif e[0] == "join":  # the section's content goes to the one before
             i = next(i for i, s in enumerate(d["c"]) if s is n)
             while i and d["c"][i - 1]["id"] in gone:
                 i -= 1
@@ -982,10 +996,11 @@ def weight(d):
     s = size(d)
     odd = sum(1 for n in walk(d) for k, v in n["a"].items() if k in PLAIN and v != PLAIN[k])
     letters = sum(len(re.sub("[n ]", "", n["x"])) for n in walk(d) if n["t"] == "r")
-    return 6 * s["paragraphs"] + 3 * s["runs"] + s["words"] + 3 * s["settings"] + odd + letters / 50
+    around = sum(n["t"] == "tbl" for n in walk(d)) + sum(len(n.get(k, ())) for n in d["c"] for k in ("hdr", "hdr1", "ftr", "ftr1"))
+    return 4 * around + 6 * s["paragraphs"] + 3 * s["runs"] + s["words"] + 3 * s["settings"] + odd + letters / 50
 
 
-PHASES = "blocks", "inside", "words", "settings", "values"
+PHASES = "blocks", "inside", "lift", "words", "settings", "values"
 
 
 class Shrink:
@@ -1407,16 +1422,22 @@ def family(sig):
         return "lines and fills"
     if re.match("(missing |extra )?(image|shape)|pen", sig):
         return "pictures and shapes"
-    return sig
+    return sig.split()[0]
 
 
-def common_in(traits):
-    """The share of real documents that use all of these together."""
+@functools.cache
+def sample():
+    """The features of 400 random documents, for what the census doesn't count."""
+    return [traits(make(f"sample/{i}")) for i in range(400)]
+
+
+def common_in(t):
+    """The share of real documents that use all of these together. What the census lacks is taken from random documents."""
     rs = census()
-    known = {f for r in rs for f in r[0]}
-    want = {t for t in traits if t in known}
-    fonts = {t[5:] for t in traits if t.startswith("font ")}
-    return sum(want <= f and all(x in v.get("font-latin", {}) for x in fonts) for f, v in rs) / len(rs)
+    known = {x for x in t if any(x in f for f, _ in rs) or x.startswith("font ")}
+    share = sum(all(x[5:] in v.get("font-latin", {}) if x.startswith("font ") else x in f for x in known) for f, v in rs) / len(rs)
+    with_ = [x for x in sample() if known <= x]
+    return share * sum(set(t) <= x for x in with_) / len(with_) if with_ and known != set(t) else share
 
 
 def strong(t):
@@ -1434,21 +1455,25 @@ def covers(k, d):
 
 
 def groups(done):
-    """Shrunk differences that share a kind and what was left. One with more left joins the group whose features it includes."""
+    """Shrunk differences with the same likely cause: the same family of kinds, or kinds that show up together in one of the
+    smallest documents, and the same features left. One with more features left joins the group whose features it includes."""
     out = []
     for d in sorted(done, key=lambda d: (len(strong(d["traits"])), len(d["traits"]), weight(d["doc"]))):
-        f, s = family(d["sig"]), strong(d["traits"])
-        g = next((g for g in out if g["family"] == f and g["traits"] == s), None)
-        g = g or next((g for g in out if g["family"] == f and g["traits"] < s and len(g["traits"]) > 0 and not all(WEAK.match(x) for x in g["traits"])), None)
+        f, t = family(d["sig"]), strong(d["traits"])
+        near = [g for g in out if f in g["families"] or any(d["sig"] in x["also"] or x["sig"] in d["also"] for x in g["items"])]
+        g = next((g for g in near if g["traits"] == t), None)
+        g = g or next((g for g in near if g["traits"] and g["traits"] < t and not all(WEAK.match(x) for x in g["traits"])), None)
         if not g:
-            g = dict(family=f, traits=s, items=[])
+            g = dict(families=[], traits=t, items=[])
             out.append(g)
         g["items"].append(d)
+        if f not in g["families"]:
+            g["families"].append(f)
     known = load(HERE + "/find-known.json", [])
     for g in out:
         g["common"] = common_in(g["traits"])
         g["best"] = min(g["items"], key=lambda d: weight(d["doc"]))
-        g["name"] = f"{g['family']}: {', '.join(sorted(g['traits'])) or 'plain text'}"
+        g["name"] = f"{' + '.join(g['families'])}: {', '.join(sorted(g['traits'])) or 'plain text'}"
         g["known"] = next((k for k in known if covers(k, g["best"])), None)
     return sorted(out, key=lambda g: (-g["common"] * (1 + math.log(len(g["items"]))), g["name"]))
 
