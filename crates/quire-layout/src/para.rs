@@ -2131,8 +2131,8 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, anchor: f32, right_edge: 
     let suffix = if (lb.text.is_empty() && lb.width <= 0.0 || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
     match suffix {
         numbering::Suffix::Tab => {
-            // An exact tie counts. The legacy option removes the indent only if
-            // the level's numbering stop still lies ahead (Word probes li_m20–24).
+            // An exact tie counts. With the legacy option, a numbering stop
+            // can bypass the indent (Word probes li_m20–24).
             let fits = |p: f32| p > lx && units_of(p) >= units_of(x);
             let mut skip_indent = false;
             let mut stop = None::<f32>;
@@ -2144,6 +2144,12 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, anchor: f32, right_edge: 
                 }
             }
             if !skip_indent && fits(geom.left) {
+                // Without an explicit stop, Word can take a default stop before
+                // the indent (e.g. 48 pt before a 64.35 pt indent in mode 11).
+                if stop.is_none() && geom.no_indent_number_tab && geom.default_tab > 0.0 {
+                    let d = geom.default_tab;
+                    return geom.left.min((x / d).floor() * d + d);
+                }
                 stop = Some(stop.map_or(geom.left, |s| s.min(geom.left)));
             }
             stop.unwrap_or_else(|| default_tab(geom, x, right_edge, 0.0))
