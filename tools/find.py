@@ -5,7 +5,7 @@
 # ///
 """Finds documents that Quire lays out differently from Word, shrinks them and groups them by likely cause.
 
-  find.py run [--cli QUIRE] [--seed N] [--docs 300] [--shrink 40] [--hours H]   find and shrink; run again to go on
+  find.py run [--cli QUIRE] [--seed N] [--docs 800] [--shrink 100] [--hours H]   find and shrink; run again to go on
   find.py report [RUN]            the groups, most common features first, each with its smallest document
   find.py score [RUN]             how well the finder itself works, from the saved data
   find.py recheck --cli QUIRE [RUN]   which groups does another build fix? Needs no Word
@@ -1569,7 +1569,7 @@ class Run:
             t0 = time.time()
             docs = self.docs()
             all_ = self.differences()
-            work = [d for d in all_ if d["state"] == "open"]
+            work = sorted((d for d in all_ if d["state"] == "open"), key=lambda d: d["since"])
             while len(work) < ACTIVE and sum(d["state"] != "explained" for d in all_) < shrink and (d := self.pick(docs, all_)):
                 work.append(d), all_.append(d)
             # What each open difference wants to try next.
@@ -1587,7 +1587,7 @@ class Run:
                         b = docx(x)
                         tries.append((e, kind, x, digest(b), b))
                 new = [t for t in tries if t[3] not in want and not self.lab.has(t[3])]
-                if len(want) + len(new) > BATCH:
+                if len(want) + len(new) > (BATCH if len(docs) >= total else BATCH // 2):
                     continue
                 want.update({t[3]: t[4] for t in new})
                 plans.append((d, tries, len(new)))
@@ -1822,8 +1822,8 @@ def main():
     p.add_argument("rest", nargs="*")
     p.add_argument("--cli", default=os.environ.get("QUIRE_CLI") or os.path.dirname(HERE) + "/target/release/quire-cli")
     p.add_argument("--seed", default="1")
-    p.add_argument("--docs", type=int, default=300)
-    p.add_argument("--shrink", type=int, default=40, help="differences to shrink")
+    p.add_argument("--docs", type=int, default=800)
+    p.add_argument("--shrink", type=int, default=100, help="differences to shrink")
     p.add_argument("--hours", type=float, default=12)
     p.add_argument("--name")
     a = p.parse_args()
