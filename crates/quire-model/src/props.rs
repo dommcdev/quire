@@ -657,6 +657,8 @@ pub struct CharProps {
     pub border: Option<Border>,
     /// The character border casts a shadow (`w:bdr/@w:shadow`).
     pub border_shadow: Option<bool>,
+    /// `w:bdr/@w:frame`. It isn't seen, but Word cuts text where it changes.
+    pub border_frame: Option<bool>,
     /// Its one character is a glyph of this font, whatever `fonts` says.
     pub symbol: Option<Arc<Symbol>>,
     /// Letter spacing in twips (`w:spacing`).
@@ -782,6 +784,7 @@ impl CharProps {
             highlight,
             border,
             border_shadow,
+            border_frame,
             shading,
             shade_pattern,
             symbol,

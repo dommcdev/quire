@@ -1057,6 +1057,9 @@ pub enum MarkerKind {
     /// Around a field's result that is text.
     FieldStart(FieldEdge),
     FieldEnd(FieldEdge),
+    /// A run ended here in the file and one that looks the same went on. Word prints text a little
+    /// differently depending on its runs, so they're saved as they were.
+    Cut,
 }
 
 /// Preserved structural XML wrapper boundaries (`<w:sdt>`, `<w:customXml>`) attached to blocks,
@@ -2345,6 +2348,8 @@ pub struct Preserved {
     pub hf_paths: Vec<Arc<str>>,
     /// Imported stories, shared until an edit, in the same order as `hf_paths`.
     pub original_header_footers: Arc<Vec<HeaderFooter>>,
+    /// The DOCX as it was read. Parts whose content is still the same are saved as they were.
+    pub original: Option<Arc<Document>>,
     /// How imported fields were written, if not in the usual way.
     pub field_sources: Vec<FieldSource>,
     /// Imported (type, target, ID) for parts the DOCX writer regenerates.

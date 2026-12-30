@@ -1029,10 +1029,15 @@ struct Seams {
     sessions: Vec<(usize, Sessions)>,
     /// Where one of Word's stretches does.
     stretches: Vec<usize>,
+    /// Where any run does.
+    runs: Vec<usize>,
 }
 
 impl Seams {
     fn run(&mut self, r: &El, at: usize) {
+        if at > 0 && self.runs.last() != Some(&at) {
+            self.runs.push(at);
+        }
         let [added, formatted, deleted, ..] = sessions(r, "");
         let new = Sessions::of_run([added, formatted, deleted], self.paragraph);
         match self.sessions.last_mut() {
@@ -1050,6 +1055,14 @@ impl Seams {
         for at in self.stretches {
             if p.text.is_char_boundary(at) {
                 p.split_run_at(at);
+            }
+        }
+        // (The end of a stretch is a cut too, once an edit has joined the runs.)
+        for at in self.runs {
+            let i = p.runs.partition_point(|r| (r.end as usize) < at);
+            let differ = p.runs.get(i).zip(p.runs.get(i + 1)).is_some_and(|(a, b)| a.end as usize == at && (a.sessions != b.sessions || a.props != b.props));
+            if !differ && at < p.text.len() && p.text.is_char_boundary(at) {
+                p.markers.push(Marker { at: at as u32, kind: MarkerKind::Cut });
             }
         }
     }
@@ -1740,6 +1753,7 @@ impl Reader<'_> {
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
+                    c.border_frame = e.attr("w:frame").map(|v| matches!(v, "1" | "true" | "on"));
                     c.border_shadow = Some(e.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")));
                 }
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
