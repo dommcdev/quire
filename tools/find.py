@@ -1093,6 +1093,11 @@ def small(v):
     return "tiny" if abs(v) < 0.055 else "small" if abs(v) <= 0.25 else "large"
 
 
+def wrong_font(a, b):
+    a, b = (re.sub("([-,]|PS|MT|Bold|Italic|Oblique|Regular|Roman)+$", "", x) for x in (a, b))
+    return "font style" if a == b else "font family"
+
+
 def signs(r):
     """The kinds of difference in exact.py's result: {kind: example}. Two documents show the same difference if they share one."""
     if "error" in r:
@@ -1109,8 +1114,8 @@ def signs(r):
             across, down = max(abs(d[0]), abs(d[2])), max(abs(d[1]), abs(d[3]))
             k += " across" if across >= down else " down"
             k += " " + small(max(across, down))
-        elif k in ("font", "font version", "glyph"):
-            k += f" {w} > {q}" if k != "glyph" else ""
+        elif k == "font":
+            k = wrong_font(w, q)
         elif k in ("line height or spacing", "baseline", "line start", "advance", "size"):
             k += " " + small(c["by"])
         out.setdefault(k, f"page {c['page']}{', ' + repr(c['where']) if c['where'] else ''}: Word {w}, Quire {q}, x{c['count']}")
