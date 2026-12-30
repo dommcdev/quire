@@ -12,7 +12,7 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - [x] Record the reference environment and test that Word's exports repeat. See [docs/reference-environment.md](docs/reference-environment.md).
 - [x] Turn off Word and Windows updates (`updates-off.ps1` in the lab; `updates-on.ps1` undoes it).
 - [x] Export the 1,730 LibreOffice references of 17 December again, keeping the old copies. 87 had changed.
-- [ ] Check whether the 904 web references change when documents with missing fonts get their own Word session.
+- [x] Print the 904 web references again: 46 replaced and 12 more unusable on 30 December 2026. See [docs/reference-environment.md](docs/reference-environment.md).
 - [x] Build and validate the exact comparison tool: `tools/exact.py`.
 - [x] Build the new merge gate: [docs/gate.md](docs/gate.md).
 - [x] Review it and switch over: `tools/gate.py submit` replaces `swarm.py submit`.
