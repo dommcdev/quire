@@ -1203,36 +1203,37 @@ impl Ctx<'_> {
             (img, fx, fy, fw, fh, cropped)
         };
         let Some(size) = Size::from_wh(fw.max(0.1), fh.max(0.1)) else { return };
-        let clip = match quire_layout::geom::picture_clip(adjust, x, y, w, h) {
-            Some(outlines) => {
-                let mut pb = PathBuilder::new();
-                for c in outlines {
-                    pb.move_to(c[0][0], c[0][1]);
-                    c[1..].iter().for_each(|p| pb.line_to(p[0], p[1]));
-                    pb.close();
-                }
-                // (A shape that's only a line shows none of its picture.)
-                pb.finish().or_else(|| Rect::from_xywh(x, y, 1e-3, 1e-3).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() }))
-            }
-            None => frame_clip.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten(),
-        };
         // Turned and mirrored about the picture's centre.
         let turned = adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v;
+        // DrawingML images are always clipped to their box/quad/shape; VML and `.doc` images are
+        // clipped only when turned, cropped, or cut to a shape (50/50 DML, 8/8 VML in corpus).
+        let clip_rect = !adjust.vml || turned || frame_clip;
         let pdf_h = pdf_page_h(s, self.page.1);
-        if let Some(h) = pdf_h && (clip.is_none() || !turned) {
-            if let Some(c) = &clip {
-                s.push_clip_path(c, &FillRule::NonZero);
+        if let Some(h_page) = pdf_h {
+            let clip_path = pdf_image_clip(h_page, x, y, w, h_box, adjust, turned, clip_rect);
+            let [a, b, c, d, e, f] = pdf_image_matrix(h_page, fx, fy, fw, fh, x, y, w, h_box, adjust, turned);
+            s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h_page));
+            if let Some(cp) = &clip_path {
+                s.push_clip_path(cp, &FillRule::EvenOdd);
             }
-            let [a, b, c, d, e, f] = pdf_image_matrix(h, fx, fy, fw, fh, x, y, w, h_box, adjust, turned);
-            s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
-            s.push_transform(&Transform::from_row(a, b, -c, -d, e + c, f + d));
+            s.push_transform(&Transform::from_row(a, b, -c, -d, pre_add(e, c), pre_add(f, d)));
             s.draw_image(img, Size::from_wh(1.0, 1.0).unwrap());
             s.pop();
-            s.pop();
-            if clip.is_some() {
+            if clip_path.is_some() {
                 s.pop();
             }
+            s.pop();
         } else {
+            let clip = match quire_layout::geom::picture_clip_contours(adjust, w, h_box) {
+                Some(contours) => {
+                    let mut pb = PathBuilder::new();
+                    for c in &contours {
+                        trace(&mut pb, None, [x, y], &c.points, &c.curves, true);
+                    }
+                    pb.finish().or_else(|| Rect::from_xywh(x, y, 1e-3, 1e-3).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() }))
+                }
+                None => clip_rect.then(|| Rect::from_xywh(x, y, w.max(0.1), h_box.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten(),
+            };
             if turned {
                 let (cx, cy) = (x + w / 2.0, y + h_box / 2.0);
                 let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
@@ -1243,7 +1244,7 @@ impl Ctx<'_> {
                 s.push_transform(&t);
             }
             if let Some(c) = &clip {
-                s.push_clip_path(c, &FillRule::NonZero);
+                s.push_clip_path(c, &FillRule::EvenOdd);
             }
             s.push_transform(&Transform::from_translate(fx, fy));
             s.draw_image(img, size);
@@ -1737,6 +1738,85 @@ fn pdf_image_matrix(page_h: f32, fx: f32, fy: f32, fw: f32, fh: f32, x: f32, y: 
     ]
 }
 
+/// Returns `p` near `target + delta` such that `p - delta` hits `target` as closely as `f32` allows
+/// when krilla composes `draw_image`'s unit Y-flip `(1, 0, 0, -1, 0, 1)`.
+fn pre_add(target: f32, delta: f32) -> f32 {
+    let sum = target + delta;
+    let err = (sum - delta) - target;
+    if err > 0.0 {
+        let down = sum.next_down();
+        if ((down - delta) - target).abs() < err.abs() {
+            return down;
+        }
+    } else if err < 0.0 {
+        let up = sum.next_up();
+        if ((up - delta) - target).abs() < err.abs() {
+            return up;
+        }
+    }
+    sum
+}
+
+/// Word's image clip path in native PDF bottom-up coordinates with 5 significant digits:
+/// shape contours (preserving Bézier curves) when `adjust.shape` is set, the rotated 4-corner
+/// quad when turned, or the upright `(x, y, w, h)` rectangle when `clip_rect` is set (`px_img_*`).
+#[allow(clippy::too_many_arguments)]
+fn pdf_image_clip(page_h: f32, x: f32, y: f32, w: f32, h: f32, adjust: &quire_model::ImageAdjust, turned: bool, clip_rect: bool) -> Option<krilla::geom::Path> {
+    let (cx, cy) = (f64::from(x) + f64::from(w) / 2.0, f64::from(y) + f64::from(h) / 2.0);
+    let sx = if adjust.flip_h { -1.0 } else { 1.0 };
+    let sy = if adjust.flip_v { -1.0 } else { 1.0 };
+    let (sn, cs) = f64::from(adjust.rot).to_radians().sin_cos();
+    let (ta, tb, tc, td) = (cs * sx, sn * sx, -sn * sy, cs * sy);
+    let (te, tf) = (cx - ta * cx - tc * cy, cy - tb * cx - td * cy);
+    let map = |px: f64, py: f64| {
+        let (tx, ty) = if turned { (ta * px + tc * py + te, tb * px + td * py + tf) } else { (px, py) };
+        (pdf_num(tx), pdf_num(f64::from(page_h) - ty))
+    };
+
+    if let Some(mut contours) = quire_layout::geom::picture_clip_contours(adjust, w, h) {
+        let mut pb = PathBuilder::new();
+        for c in &mut contours {
+            for p in c.places_mut() {
+                let (px, py) = (f64::from(x) + f64::from(p[0]), f64::from(y) + f64::from(p[1]));
+                let (mx, my) = map(px, py);
+                *p = [mx, my];
+            }
+            trace(&mut pb, None, [0.0, 0.0], &c.points, &c.curves, true);
+        }
+        // (A shape that's only a line shows none of its picture.)
+        return pb.finish().or_else(|| {
+            let (x0, y0) = map(f64::from(x), f64::from(y));
+            Rect::from_xywh(x0, y0, 1e-3, 1e-3).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })
+        });
+    }
+    if !clip_rect {
+        return None;
+    }
+
+    let mut pb = PathBuilder::new();
+    if !turned {
+        let x0 = pdf_num(f64::from(x));
+        let rw = pdf_num(f64::from(w.max(0.1)));
+        let rh = pdf_num(f64::from(h.max(0.1)));
+        let y0 = pdf_num(f64::from(page_h) - f64::from(y) - f64::from(h.max(0.1)));
+        pb.move_to(x0, y0);
+        pb.line_to(x0 + rw, y0);
+        pb.line_to(x0 + rw, y0 + rh);
+        pb.line_to(x0, y0 + rh);
+        pb.close();
+    } else {
+        let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let (x0, y0) = map(f64::from(corners[0][0]), f64::from(corners[0][1]));
+        pb.move_to(x0, y0);
+        for &[cx, cy] in &corners[1..] {
+            let (px, py) = map(f64::from(cx), f64::from(cy));
+            pb.line_to(px, py);
+        }
+        pb.close();
+    }
+    pb.finish()
+}
+
 /// The stroke of an outline `width` wide with `dashes` in line widths, still without its colour.
 fn pen_stroke(pen: LinePen, closed: bool, dashes: &[f32], width: f32) -> Stroke {
     let (cap, join, dashes) = quire_layout::geom::outline_pen(pen, closed, dashes, width);
@@ -1928,6 +2008,19 @@ mod tests {
             super::pdf_image_matrix(792.0, 144.0, 144.0, 120.0, 80.0, 144.0, 144.0, 120.0, 80.0, &adj, true),
             [84.853, -84.853, 56.569, 56.569, 133.29, 622.14]
         );
+        // Rotated quad clip corners and ellipse cubic Bézier clip match Word (`px_img_rot45`, `px_img_oval`).
+        assert!(super::pdf_image_clip(792.0, 144.0, 144.0, 120.0, 80.0, &adj, true, true).is_some());
+        assert_eq!(super::pre_add(622.3, 36.275) - 36.275, 622.3);
+        let mut oval = quire_model::ImageAdjust::default();
+        oval.shape = quire_model::PictureShape::new(quire_model::Geom::Preset("ellipse".into(), Vec::new()));
+        let contours = quire_layout::geom::picture_clip_contours(&oval, 160.0, 100.0).unwrap();
+        assert_eq!(contours.len(), 1);
+        assert_eq!(contours[0].curves.len(), 4);
+        assert!(super::pdf_image_clip(792.0, 100.0, 100.0, 160.0, 100.0, &oval, false, true).is_some());
+        // Uncropped upright VML images have no per-image box clip (`n777345.docx`).
+        let mut vml = quire_model::ImageAdjust::default();
+        vml.vml = true;
+        assert!(super::pdf_image_clip(792.0, 72.0, 74.15, 11.3, 11.3, &vml, false, false).is_none());
     }
 
     #[test]

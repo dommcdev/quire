@@ -1106,6 +1106,12 @@ pub fn picture_clip(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32) -> Opt
     Some(contours.into_iter().filter(|c| c.fill && c.points.len() > 2).map(|c| c.points.iter().map(|p| [x + p[0], y + p[1]]).collect()).collect())
 }
 
+/// The filled contours a picture of `w` by `h` is cut to, with their Bézier curves, before turning.
+pub fn picture_clip_contours(adjust: &ImageAdjust, w: f32, h: f32) -> Option<Vec<Contour>> {
+    let contours = shape_contours(adjust.shape.as_ref()?, w, h);
+    Some(contours.into_iter().filter(|c| c.fill && c.points.len() > 2).collect())
+}
+
 /// The shadow of a picture of `w` by `h` that's cut to a shape: what a part casts that is the
 /// picture with its line, and is as see-through.
 pub fn picture_shadow(adjust: &ImageAdjust, w: f32, h: f32) -> Option<ShapePart> {
