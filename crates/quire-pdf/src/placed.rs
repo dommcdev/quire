@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use krilla::geom::{Point, Transform};
 use krilla::surface::{Location, Surface};
+use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, Glyph, GlyphId, Placed};
 use quire_place::pdf::{self, Page};
 
@@ -21,7 +22,6 @@ pub struct PlacedGlyph {
 }
 
 /// Glyphs Word writes in one go: one font and size, from one point.
-#[derive(Clone, Copy)]
 pub struct Run<'a> {
     /// Made by `Font::new_with_widths`.
     pub font: &'a Font,
@@ -30,6 +30,11 @@ pub struct Run<'a> {
     pub at: (i32, i32),
     pub text: &'a str,
     pub glyphs: &'a [PlacedGlyph],
+    /// Synthetic italic shear in degrees.
+    pub skew: f32,
+    /// Word draws it itself when the font has no bold face: fill and stroke.
+    pub embolden: bool,
+    pub paint: Fill,
 }
 
 struct Out {
@@ -86,6 +91,25 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
     let at = Point::from_xy(number(page.x(run.at.0)), number(page.y(run.at.1)));
     // PDF's own coordinates, so that nothing is left to calculate for whoever draws the page.
     s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, height));
-    s.draw_glyphs(at, &glyphs, run.font.clone(), run.text, pdf::font_size(run.em), false);
+    if run.skew != 0.0 {
+        let k = run.skew.to_radians().tan();
+        s.push_transform(&Transform::from_translate(at.x, at.y));
+        s.push_transform(&Transform::from_row(1.0, 0.0, k, 1.0, 0.0, 0.0));
+        s.push_transform(&Transform::from_translate(-at.x, -at.y));
+    }
+    let size = pdf::font_size(run.em);
+    if run.embolden {
+        // Word's synthetic bold: outline the glyph in its own colour, 1/35 em wide.
+        s.set_stroke(Some(Stroke { paint: run.paint.paint.clone(), opacity: run.paint.opacity, width: size / 35.0, ..Default::default() }));
+    }
+    s.draw_glyphs(at, &glyphs, run.font.clone(), run.text, size, false);
+    if run.embolden {
+        s.set_stroke(None);
+    }
+    if run.skew != 0.0 {
+        s.pop();
+        s.pop();
+        s.pop();
+    }
     s.pop();
 }

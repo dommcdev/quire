@@ -675,10 +675,9 @@ impl<'a> Printer<'a> {
                 && measured(ch)
                 && c.adv > 0.0
                 && match glyphs {
-                    [g, rest @ ..] if sh.fonts[g.font as usize].skew == 0.0 => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),
+                    [g, rest @ ..] => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),
                     // (The rest of a ligature.)
                     [] => st.ligatures && open && out.glyphs.last().is_some_and(|g| cl[g.cluster as usize].style == c.style),
-                    _ => false,
                 };
             if !own {
                 if !is_picture {

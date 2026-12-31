@@ -87,6 +87,7 @@ impl LineMetrics {
 pub struct FontSystem {
     pub fcx: FontContext,
     resolved: FxHashMap<String, &'static str>,
+    installed: FxHashMap<String, bool>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
     /// The document's embedded fonts, by their content.
     embedded: Vec<u64>,
@@ -125,6 +126,7 @@ impl FontSystem {
         let mut fs = FontSystem {
             fcx,
             resolved: FxHashMap::default(),
+            installed: FxHashMap::default(),
             metrics: FxHashMap::default(),
             embedded: Vec::new(),
             own: None,
@@ -167,8 +169,19 @@ impl FontSystem {
         self.fcx.collection.family_id(name)
     }
 
+    /// Whether a family of that name is installed with a font file that can draw text (not a raster
+    /// `.fon`, which fontconfig lists and Word does not use).
     pub fn is_installed(&mut self, name: &str) -> bool {
-        self.family_id(name).is_some()
+        if let Some(&yes) = self.installed.get(name) {
+            return yes;
+        }
+        let yes = self.family_id(name).and_then(|id| self.fcx.collection.family_by_name(name).map(|f| (id, f)))
+            .is_some_and(|(_, family)| family.fonts().iter().any(|font| {
+                font.load(Some(&mut self.fcx.source_cache))
+                    .is_some_and(|b| skrifa::FontRef::from_index(b.data(), font.index()).is_ok())
+            }));
+        self.installed.insert(name.to_owned(), yes);
+        yes
     }
 
     fn first_installed(&mut self, names: &[&str]) -> Option<&'static str> {
@@ -189,7 +202,7 @@ impl FontSystem {
             || lower == "aptos display"
             || crate::metric_tables::KEYS.contains(&lower.as_str())
             || crate::windows_tables::KEYS.contains(&lower.as_str())
-            || crate::metric_override::key_for(&lower).is_some() && !quire_model::fonts::downloaded(&lower)
+            || crate::metric_override::key_for_named(&lower).is_some() && !quire_model::fonts::downloaded(&lower)
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
@@ -412,6 +425,7 @@ impl FontSystem {
             self.fcx.collection.register_fonts(Blob::new(Arc::new(f.data.to_vec())), Some(name));
         }
         self.resolved.clear();
+        self.installed.clear();
         self.arabic.clear();
         self.lacking.clear();
         true

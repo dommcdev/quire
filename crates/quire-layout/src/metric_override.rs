@@ -7,7 +7,18 @@
 /// decides the layout whichever font draws the text, the real one included: that can be another
 /// version than Word's.
 pub(crate) fn key_for(requested: &str) -> Option<&'static str> {
-    let requested = english_name(requested.trim());
+    key_of(english_name(requested.trim()))
+}
+
+/// Like [`key_for`], but treats an ASCII `requested` as its own name rather than a stand-in for
+/// another font (MS Sans Serif and Palatino are fonts Word lacks, not its Microsoft Sans Serif and
+/// Palatino Linotype).
+pub(crate) fn key_for_named(requested: &str) -> Option<&'static str> {
+    let requested = requested.trim();
+    key_of(if requested.is_ascii() { requested } else { english_name(requested) })
+}
+
+fn key_of(requested: &str) -> Option<&'static str> {
     ["consolas", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested)).or_else(|| crate::word_fonts::key(requested))
 }
 

@@ -437,10 +437,11 @@ impl Ctx<'_> {
         let run = &runs[0];
         let Some((font, widths)) = self.font(&run.font, st) else { return false };
         let glyphs: Vec<PlacedGlyph> = run.glyphs.iter().zip(advances).map(|(g, advance)| PlacedGlyph { id: g.0, text: g.4.clone(), advance, width: widths.get(g.0 as usize).copied().unwrap_or(0).into() }).collect();
-        s.set_fill(Some(ink(st)));
+        let fill = ink(st);
+        s.set_fill(Some(fill.clone()));
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - to_dots(st.shift));
-        placed::draw(s, &self.page.0, self.page.1, &placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs });
+        placed::draw(s, &self.page.0, self.page.1, &placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs, skew: runs[0].skew, embolden: runs[0].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill });
         true
     }
 
@@ -493,11 +494,12 @@ impl Ctx<'_> {
                 PlacedGlyph { id: id.into(), text, advance: g.advance, width: width.into() }
             })
             .collect();
-        s.set_fill(Some(ink(st)));
+        let fill = ink(st);
+        s.set_fill(Some(fill.clone()));
         s.set_stroke(None);
         let shift = to_dots(st.shift);
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
-            let run = placed::Run { font: &font, em: st.em(), at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]] };
+            let run = placed::Run { font: &font, em: st.em(), at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
             placed::draw(s, &self.page.0, self.page.1, &run);
         }
         end
@@ -550,7 +552,9 @@ impl Ctx<'_> {
                 let Some((font, _)) = self.font(&run.font, st) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
                 // Normalize by the printed size to keep the layout advances in points.
-                let (size, scale) = printed_transform(st, run.size);
+                let (_, scale) = printed_transform(st, run.size);
+                // Word prints text at the printer's whole 600 dpi dots, whatever font and scaling.
+                let size = (run.size.max(0.1) * 25.0 / 3.0).round() * 0.12;
                 let wide = scale * run.squeeze;
                 let squeeze = if scale == sx { run.squeeze } else { wide / sx };
                 let mut pen = x0;
@@ -572,14 +576,24 @@ impl Ctx<'_> {
                         }
                     })
                     .collect();
+                // Word's synthetic bold: fill and outline the glyph in its own colour, 1/35 em wide.
+                let paint = |s: &mut Surface, back: Transform, outlined: bool| {
+                    let fill = fill(back);
+                    let fake = if run.embolden && !outlined && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font) {
+                        fill.as_ref().map(|f| (f.paint.clone(), f.opacity))
+                    } else {
+                        None
+                    };
+                    s.set_fill(fill);
+                    s.set_stroke(stroke(back).or_else(|| fake.map(|(paint, opacity)| Stroke { paint, opacity, width: size / 35.0, ..Default::default() })));
+                };
                 if st.upright {
                     // Each letter is turned back around its middle.
                     for (g, (_, gx, _, adv, _)) in glyphs.iter().zip(&run.glyphs) {
                         let (mx, my) = (x + dx + (gx + adv / 2.0) * sx, base + dy - st.middle());
                         s.push_transform(&Transform::from_row(0.0, -1.0, 1.0, 0.0, mx - my, my + mx));
                         let back = Transform::from_row(0.0, 1.0, -1.0, 0.0, my + mx, my - mx);
-                        s.set_fill(fill(back));
-                        s.set_stroke(stroke(back));
+                        paint(s, back, outlined);
                         s.draw_glyphs(Point::from_xy(mx - adv / 2.0, my + st.middle()), std::slice::from_ref(g), font.clone(), text, size, outlined);
                         s.pop();
                     }
@@ -593,15 +607,13 @@ impl Ctx<'_> {
                     s.push_transform(&t);
                     let (k, px, py) = (skew.to_radians().tan(), x + dx + x0 * sx, base + dy);
                     let back = Transform::from_row(1.0 / wide, 0.0, k / wide, 1.0, (-px - k * py) / wide, -py);
-                    s.set_fill(fill(back));
-                    s.set_stroke(stroke(back));
+                    paint(s, back, outlined);
                     s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, outlined);
                     s.pop();
                     s.pop();
                 } else {
                     // A preceding fallback run may have used a synthetic slant.
-                    s.set_fill(fill(Transform::identity()));
-                    s.set_stroke(stroke(Transform::identity()));
+                    paint(s, Transform::identity(), outlined);
                     s.draw_glyphs(Point::from_xy(x + dx + x0, base + dy), &glyphs, font, text, size, outlined);
                 }
             }

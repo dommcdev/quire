@@ -1433,7 +1433,7 @@ impl Shaper {
                     let wm: LineMetrics = self.fonts.metrics(run.font());
                     let size = run.font_size();
                     let synthesis = run.synthesis();
-                    let own = GlyphFont { data: run.font().clone(), embolden: synthesis.embolden(), skew: synthesis.skew().unwrap_or(0.0) };
+                    let own = GlyphFont { data: run.font().clone(), embolden: synthesis.embolden(), skew: if synthesis.skew().is_some() { (1.0f32 / 3.0).atan().to_degrees() } else { 0.0 } };
                     let font = fonts.iter().position(|f| *f == own).unwrap_or_else(|| {
                         fonts.push(own);
                         fonts.len() - 1
@@ -2078,7 +2078,8 @@ impl Shaper {
                     size: run.font_size(),
                     embolden: synth.embolden(),
                     // (By a third, measured in Word.)
-                    skew: if st.leans { (1.0f32 / 3.0).atan().to_degrees() } else { synth.skew().unwrap_or(0.0) },
+                    // (Word slants a font without an italic face itself, at 1/3.)
+                    skew: if st.leans || synth.skew().is_some() { (1.0f32 / 3.0).atan().to_degrees() } else { 0.0 },
                     squeeze,
                     glyphs: glyphs.split_off(from),
                 });
@@ -2765,7 +2766,12 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 
 /// An East Asian font has its own symbols, wider than those of a Western stand-in.
 fn east_asian_symbols(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
-    let Some(face) = st.metrics.and_then(crate::metric_override::east_asian_face) else { return };
+    let Some(key) = st.metrics else { return };
+    let Some(face) = crate::metric_override::east_asian_face(key) else { return };
+    // (When Word's own font is installed, it draws its own symbols.)
+    if st.family.eq_ignore_ascii_case(crate::metric_override::english_name(key)) {
+        return;
+    }
     for (at, part) in text[range.clone()].match_indices(|c| matches!(c, '\u{2100}'..='\u{2BFF}')) {
         b.push(StyleProperty::FontFamily(family_stack(face, None, None)), range.start + at..range.start + at + part.len());
     }
@@ -3256,6 +3262,20 @@ impl GlyphRunOut {
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
 /// other scripts), as Word and browsers fall back.
 const FALLBACK: &[&str] = &[
+    // Word's own fonts first: Cambria Math for missing math signs, Yu Gothic for the compatibility
+    // ideographs Microsoft YaHei lacks, and the Japanese and Chinese fonts Word falls back to.
+    "Cambria Math",
+    "Segoe UI Emoji",
+    "Yu Gothic",
+    "MS Gothic",
+    "MS PGothic",
+    "MS Mincho",
+    "MS PMincho",
+    "SimSun",
+    "Microsoft YaHei",
+    "PMingLiU",
+    "Malgun Gothic",
+    // (For people who lack Word's fonts.)
     "DejaVu Sans",
     "Noto Sans",
     "Noto Sans Math",

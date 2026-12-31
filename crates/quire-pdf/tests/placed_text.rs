@@ -16,7 +16,7 @@ fn page(advances: &[i32]) -> String {
     let mut sheet = document.start_page_with(PageSettings::from_wh(612.0, 792.0).unwrap().with_rgb_group(true));
     let mut surface = sheet.surface();
     let glyphs: Vec<_> = (0..).zip(advances).map(|(i, &advance)| PlacedGlyph { id: i as u32 + 3, text: i..i + 1, advance, width: 500 }).collect();
-    let run = Run { font: &font, em: 100, at: (600, 686), text: &"abcdefgh"[..advances.len()], glyphs: &glyphs };
+    let run = Run { font: &font, em: 100, at: (600, 686), text: &"abcdefgh"[..advances.len()], glyphs: &glyphs, skew: 0.0, embolden: false, paint: Default::default() };
     draw(&mut surface, &Page::new(12240.0, 15840.0), 792.0, &run);
     surface.finish();
     sheet.finish();
