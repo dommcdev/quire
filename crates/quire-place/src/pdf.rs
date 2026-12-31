@@ -280,6 +280,11 @@ pub fn operations(
         // restarts here; the printer's advance correction still runs across the whole line.
         if c == '\u{AD}' {
             starts.push(i + 1);
+        } else if matches!(c, '\\' | '™') {
+            // Word gives each of these its own operation even when they repeat.
+            starts.push(i);
+            part = i + 1;
+            starts.push(part);
         } else if matches!(c, '-' | '\u{2011}' | '–' | '—' | '\u{A0}' | '\u{2002}') {
             if i == line.start || paragraph[i - 1] != c {
                 starts.push(i);

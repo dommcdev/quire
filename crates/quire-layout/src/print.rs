@@ -767,9 +767,16 @@ impl<'a> Printer<'a> {
             && open
             && let Some(last) = out.glyphs.last().copied()
         {
-            let c = &cl[last.cluster as usize];
+            let k = last.cluster as usize;
+            let c = &cl[k];
             let st = &sh.styles[c.style as usize];
             if let (Some(id), Some(own), Some(piece)) = (self.whole_glyph(last.font, '-'), st.own_width("-", 0..1), pieces.last_mut()) {
+                let pair = if geom.legacy { 0.0 } else { sh.hyphen_kern(k, range.end) };
+                if pair != 0.0 && let Some(glyph) = piece.glyphs.last_mut() {
+                    let r = c.start as usize..c.end as usize;
+                    let ch = sh.text[r.clone()].chars().next().unwrap_or(' ');
+                    *glyph = st.glyph(ch, c.adv + pair, st.own_width(&sh.text, r));
+                }
                 piece.glyphs.push(st.glyph('-', own as f32 / 2048.0 * st.size + st.letter_spacing, Some(own)));
                 piece.clusters.push(cl.len());
                 hyphen = Some(piece.glyphs.len());

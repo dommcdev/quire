@@ -580,6 +580,9 @@ mod tests {
         // A space that starts a run stands alone, and so does a hyphen that doesn't break.
         assert_eq!(cut("two runs", 0..8, &[0, 3]), [0, 3, 4]);
         assert_eq!(cut("a\u{2011}b\u{AD}c", 0..5, &[0]), [0, 1, 2, 4]);
+        // Word's separator probes split consecutive backslashes and trademark signs,
+        // and the following space, but leave forward slashes in their text.
+        assert_eq!(cut(r"a\\ b/c™™d", 0..10, &[0]), [0, 1, 2, 3, 4, 7, 8, 9]);
         // Before mode 15, a line that starts at character 511 counts as a run's start.
         assert!(pdf::restarts(0, 511) && pdf::restarts(511, 1022) && !pdf::restarts(0, 512) && !pdf::restarts(0, 0));
     }
