@@ -576,6 +576,19 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let base = parts.baseline(quire_place::from_points(top), 0.0);
         base - quire_place::dots(parts.ascent - parts.lead)
     };
+    let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
+    let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
+    let at_line_bottom = (last_top + pl.lines[last_line].height - bottom).abs() < 0.01;
+    let last_parts = pl.lines[last_line].parts;
+    let pbot = {
+        let base = last_parts.baseline(quire_place::from_points(last_top), 0.0);
+        base + quire_place::dots(last_parts.descent) + quire_place::dots(last_parts.extra)
+    };
+    let bottom_dot = if last {
+        if at_line_bottom { pbot } else { dot(bottom) }
+    } else {
+        dot(bottom)
+    };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
     let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
     let (l_dot, r_dot) = (dot(left), dot(left + w));
@@ -584,7 +597,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     if let Some(c) = g.shading {
         // Word draws paragraph shading on the 600 dpi printer grid (measured in Word).
         let top_dot = if first && !join.joined { text_top - gap(top_line) } else { text_top };
-        let bottom_dot = if last { text_bottom + gap(bottom_line) } else { text_bottom };
+        let shade_bottom = if last { text_bottom + gap(bottom_line) } else { text_bottom };
         let mut rect = |from: i32, to: i32| {
             if to > from && right_inner > left_inner {
                 out.push(Item::grid_shading(to_pt(left_inner), to_pt(from), to_pt(right_inner - left_inner), to_pt(to - from), c, g.shade_pattern));
@@ -592,10 +605,10 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         };
         if join.joined {
             let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0, |b| gap(Some(b))) } else { 0 };
-            rect(top_dot, bottom_dot - room);
-            rect(bottom_dot - room, bottom_dot);
+            rect(top_dot, shade_bottom - room);
+            rect(shade_bottom - room, shade_bottom);
         } else {
-            rect(top_dot, bottom_dot);
+            rect(top_dot, shade_bottom);
         }
     }
     let left_outer = left_inner - ink(b.left);
@@ -608,7 +621,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         dot(top)
     };
     let box_bottom = if last && takes_room(bottom_line).is_some() {
-        text_bottom + gap(bottom_line) + ink(bottom_line)
+        bottom_dot + gap(bottom_line) + ink(bottom_line)
     } else if last {
         dot(bottom + join.bottom_pad + join.gap_below)
     } else {
