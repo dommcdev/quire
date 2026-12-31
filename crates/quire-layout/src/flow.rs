@@ -170,7 +170,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
 /// line casting it, right of the box from its top line down and below it from its left line on.
 fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], grid: bool, out: &mut Vec<Item>) {
-    let width = |b: Option<Border>| b.map_or(0.0, edge_width);
+    let width = |b: Option<Border>| b.map_or(0.0, |b| if grid { border_ink_dots(b) as f32 * 0.12 } else { edge_width(b) });
     let (rw, bw) = (width(r), width(b));
     let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid });
     if r.is_some() {
@@ -427,6 +427,20 @@ fn border_gap_dots(b: Border) -> i32 {
     (b.space as f64 * 25.0 / 3.0 + 1e-9).floor() as i32
 }
 
+/// A border's drawn thickness in printer dots: `floor(sz * 25 / 24)`.
+fn border_ink_dots(b: Border) -> i32 {
+    if b.style == BorderStyle::None {
+        return 0;
+    }
+    if b.style.is_art() {
+        return quire_place::dots(quire_place::from_points(b.width_pt())).max(1);
+    }
+    if compound(b).is_some() {
+        return quire_place::dots(quire_place::from_points(edge_width(b))).max(1);
+    }
+    ((b.size as f64 * 25.0 / 24.0) + 1e-9).floor().max(1.0) as i32
+}
+
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
 /// right). In a text frame a side with no border has no room to spare.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
@@ -458,11 +472,11 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 /// above, through the gap between them). Beside a wrapped object they end at its edge, with no
 /// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, exact_frame: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
     let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
-        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, join, out);
+        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, join, out);
     }
     // The part with a line's first text, and others with more of it.
     let parts = |l: &crate::LineBox| {
@@ -483,18 +497,18 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
         // Nor are they above a line that went below an object.
         if l.gap > 0.0 && !(k == 0 && dropped) {
             if k > 0 && start.0 < y {
-                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, join, out);
+                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, join, out);
             }
             start = (y + l.gap, k == 0);
             start_line = li;
         }
         for &part in parts(l).iter().skip(1) {
-            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, join, out);
+            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, join, out);
         }
         let end = k + 1 == chunk.len();
         if end || main(&chunk[k + 1]) != main(l) {
             let to = if end { bottom } else { below };
-            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, join, out);
+            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, join, out);
             start = (to, false);
             start_line = li + 1;
         }
@@ -529,7 +543,7 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, exact_frame: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
     // A hanging first line (and its label) sits inside the box (Word).
     let hang = g.first.min(0.0);
@@ -545,46 +559,35 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let left = if beside.0.is_finite() { beside.0 } else { left };
     let w = (if beside.1.is_finite() { beside.1 } else { right } - left).max(0.0);
     let (left, b) = (x + left, &b);
-    let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
-    let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
+    let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
+    let to_pt = crate::print::dots_to_points;
+    let gap = |side: Option<Border>| takes_room(side).map_or(0, border_gap_dots);
+    let ink = |side: Option<Border>| takes_room(side).map_or(0, border_ink_dots);
     let (l, r) = (takes_room(b.left), takes_room(b.right));
-    // Top, between and bottom lines run across the side borders to their outer edges.
-    let (reach_l, reach_r) = side_reach(b, framed);
-    let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
     let (top_line, bottom_line) = (join.top.filter(|_| first), join.bottom.filter(|_| last));
     let between = top_line.filter(|_| join.joined);
-    // The line between two paragraphs of a box, and what's below it.
-    let line_y = y0 + join.top_pad - join.top_line;
+    let first_line = lines.start.min(pl.lines.len().saturating_sub(1));
+    let parts = pl.lines[first_line].parts;
+    let text_top = if !first {
+        dot(top)
+    } else if join.joined || join.gap_above != 0.0 {
+        dot(top - join.gap_above)
+    } else {
+        let base = parts.baseline(quire_place::from_points(top), 0.0);
+        base - quire_place::dots(parts.ascent - parts.lead)
+    };
+    let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
+    let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
+    let (l_dot, r_dot) = (dot(left), dot(left + w));
+    let left_inner = l_dot - room(b.left) - gap(b.left);
+    let right_inner = r_dot + room(b.right) + gap(b.right);
     if let Some(c) = g.shading {
-        // Word draws paragraph shading on the 600 dpi printer grid, one line at a time
-        // (measured in Word). Its text edges plus 12 dots are stopped by the gap to a
-        // side border, and top and bottom borders stop it at their inner edges.
-        let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
-        let to_pt = crate::print::dots_to_points;
-        let gap = |side: Option<Border>| takes_room(side).map_or(0, border_gap_dots);
-        let first_line = lines.start.min(pl.lines.len().saturating_sub(1));
-        let parts = pl.lines[first_line].parts;
-        let top_dot = if !first {
-            quire_place::dots(quire_place::from_points(top))
-        } else if join.joined || join.gap_above != 0.0 {
-            quire_place::dots(quire_place::from_points(top - join.gap_above))
-        } else {
-            let base = parts.baseline(quire_place::from_points(top), 0.0);
-            let ptop = base - quire_place::dots(parts.ascent - parts.lead);
-            ptop - gap(top_line)
-        };
-        let bottom_dot = if last {
-            quire_place::dots(quire_place::from_points(bottom + join.gap_below)) + gap(bottom_line)
-        } else {
-            quire_place::dots(quire_place::from_points(bottom))
-        };
-        let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-        let (l_dot, r_dot) = (dot(left), dot(left + w));
-        let left_dot = l_dot - room(b.left) - gap(b.left);
-        let right_dot = r_dot + room(b.right) + gap(b.right);
+        // Word draws paragraph shading on the 600 dpi printer grid (measured in Word).
+        let top_dot = if first && !join.joined { text_top - gap(top_line) } else { text_top };
+        let bottom_dot = if last { text_bottom + gap(bottom_line) } else { text_bottom };
         let mut rect = |from: i32, to: i32| {
-            if to > from && right_dot > left_dot {
-                out.push(Item::grid_shading(to_pt(left_dot), to_pt(from), to_pt(right_dot - left_dot), to_pt(to - from), c, g.shade_pattern));
+            if to > from && right_inner > left_inner {
+                out.push(Item::grid_shading(to_pt(left_inner), to_pt(from), to_pt(right_inner - left_inner), to_pt(to - from), c, g.shade_pattern));
             }
         };
         if join.joined {
@@ -595,12 +598,41 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
             rect(top_dot, bottom_dot);
         }
     }
+    let left_outer = left_inner - ink(b.left);
+    let right_outer = right_inner + ink(b.right);
+    let box_top = if first && !join.joined && takes_room(top_line).is_some() {
+        text_top - gap(top_line) - ink(top_line)
+    } else if first {
+        dot(top - join.top_pad - join.gap_above)
+    } else {
+        dot(top)
+    };
+    let box_bottom = if last && takes_room(bottom_line).is_some() {
+        text_bottom + gap(bottom_line) + ink(bottom_line)
+    } else if last {
+        dot(bottom + join.bottom_pad + join.gap_below)
+    } else {
+        dot(bottom)
+    };
+    let (hx, hw, y0, y1, line_y, grid_box) = if exact_frame {
+        let (reach_l, reach_r) = side_reach(b, framed);
+        let hx = left - reach_l;
+        let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
+        let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
+        (hx, w + reach_l + reach_r, y0, y1, y0 + join.top_pad - join.top_line, false)
+    } else {
+        let hx = to_pt(left_outer);
+        let hw = to_pt(right_outer - left_outer);
+        let y0 = to_pt(box_top);
+        let y1 = to_pt(box_bottom);
+        (hx, hw, y0, y1, to_pt(dot(top - join.gap_above - join.top_line)), true)
+    };
     let drawn = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
     let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line].map(drawn);
     if b.shadow {
-        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], false, out);
+        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], grid_box, out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), false, out);
+    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), grid_box, out);
 }
 
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
@@ -608,17 +640,18 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
 /// another; top and bottom lines go over the corners, where dotted and dashed ones are solid, and a
 /// line across stays inside the sides (measured in Word).
 fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], between: Option<(f32, Border)>, grid: bool, out: &mut Vec<Item>) {
-    let spare = |b: Option<Border>| b.map_or(0.0, |b| b.width_pt() - b.off_page().width_pt());
+    let width = |b: Border| if grid { if compound(b).is_some() { edge_width(b) } else { border_ink_dots(b) as f32 * 0.12 } } else { b.width_pt() };
+    let spare = |b: Option<Border>| b.map_or(0.0, |b| width(b) - if grid { border_ink_dots(b.off_page()) as f32 * 0.12 } else { b.off_page().width_pt() });
     (x1, y1) = (x1 - spare(sides[2]), y1 - spare(sides[3]));
     let [l, t, r, b] = sides.map(|b| b.map(Border::off_page));
     let between = between.map(|(y, b)| (y, b.off_page()));
-    let parts = |b: Border| compound(b).unwrap_or([b.width_pt(), 0.0, 0.0]);
+    let parts = |b: Border| if grid { compound(b).unwrap_or([width(b), 0.0, 0.0]) } else { compound(b).unwrap_or([b.width_pt(), 0.0, 0.0]) };
     // From a side's outer edge: where the inner box starts, or the side ends.
     let inner = |b: Option<Border>, near: bool| {
         b.map_or(0.0, |b| match compound(b) {
             Some([a, gap, _]) if near => a + gap,
             Some([_, gap, z]) => gap + z,
-            None => b.width_pt(),
+            None => width(b),
         })
     };
     let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
@@ -643,7 +676,7 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
             line(from, to, if compound(b).is_some() { BorderStyle::Single } else { b.style });
         }
     };
-    let corners = (l.map_or(0.0, edge_width), r.map_or(0.0, edge_width));
+    let corners = (l.map_or(0.0, width), r.map_or(0.0, width));
     for (side, x, near) in [(l, x0, true), (r, x1, false)] {
         let Some(e) = side else { continue };
         let [a, gap, z] = parts(e);
@@ -2887,7 +2920,7 @@ fn layout_unpaged_pass(
                 if let Some(least) = framed {
                     bottom = (bottom + pl.geom.after).max(least - join.bottom_pad);
                 }
-                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, fr.text_frame.is_some_and(|least| least > 0.0), &join, &mut decor);
                 if eng.shade_from_text {
                     decor = shade_from_text(&pl, top, decor);
                 }
@@ -6332,7 +6365,7 @@ impl<'a> Paginator<'a> {
                         decor.push(Item::shading(self.col_x + left - SIDE_ROOM, self.y - bare_up, (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, bottom_y - self.y, color, g.shade_pattern));
                     }
                 } else {
-                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, &join, &mut decor);
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, &join, &mut decor);
                     if end == n {
                         run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
                     }
