@@ -402,6 +402,9 @@ fn printed_letters(pl: &Arc<ParaLayout>, li: usize, k: f32) -> Rc<[(Glyphs, f32)
             let cluster = |g: &PrintedGlyph| (g.cluster as usize).min(line.first + line.placed.len() - 1);
             let style = |g: &PrintedGlyph| sh.clusters[cluster(g)].style;
             let rise = |g: &PrintedGlyph| {
+                if pl.geom.text_alignment.is_none() {
+                    return 0.0;
+                }
                 let b = sh.clusters[cluster(g)].start;
                 pl.frags.iter().find(|f| f.line as usize == li && f.bytes.start <= b && b < f.bytes.end).map_or(0.0, |f| f.rise)
             };
