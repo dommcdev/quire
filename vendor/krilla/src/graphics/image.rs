@@ -126,6 +126,7 @@ impl SampleBytes {
 
 struct JpegRepr {
     data: Data,
+    size: Option<(u32, u32)>,
     bits_per_component: BitsPerComponent,
     invert_cmyk: bool,
 }
@@ -274,6 +275,7 @@ impl Image {
             let data = reencode(data.as_ref()).map_or(data, Data::from);
             Ok(Repr::Jpeg(JpegRepr {
                 data,
+                size: None,
                 bits_per_component: BitsPerComponent::Eight,
                 invert_cmyk: false,
             }))
@@ -284,6 +286,79 @@ impl Image {
             sip: hash,
             interpolate: true,
         })))
+    }
+
+    /// Re-encode a JPEG at a target pixel size on krilla's deferred workers.
+    /// Returning `None` keeps the original JPEG bytes and dimensions.
+    #[doc(hidden)]
+    pub fn from_jpeg_resized(
+        data: Data,
+        orig_size: (u32, u32),
+        target_size: (u32, u32),
+        color_space: ImageColorspace,
+        encode: fn(&[u8], (u32, u32)) -> Option<Vec<u8>>,
+    ) -> Image {
+        let hash = (data.as_ref().sip_hash(), target_size, 0x4A50_4752u32).sip_hash();
+        let metadata = ImageMetadata {
+            size: target_size,
+            color_space,
+            has_alpha: false,
+            bits_per_component: BitsPerComponent::Eight,
+            icc: None,
+        };
+        let inner = Deferred::new(move || {
+            let (data, size) = match encode(data.as_ref(), target_size) {
+                Some(bytes) => (Data::from(bytes), Some(target_size)),
+                None => (data, Some(orig_size)),
+            };
+            Ok(Repr::Jpeg(JpegRepr {
+                data,
+                size,
+                bits_per_component: BitsPerComponent::Eight,
+                invert_cmyk: false,
+            }))
+        });
+        Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: true,
+        }))
+    }
+
+    /// Resample an 8-bit lossless RGB(A) image on krilla's deferred workers,
+    /// using black-matte soft masks and raw-if-smaller/tied stream encoding.
+    #[doc(hidden)]
+    pub fn from_png_resized(
+        data: Data,
+        target_size: (u32, u32),
+        has_alpha: bool,
+        encode: fn(&[u8], (u32, u32)) -> Result<(Vec<u8>, Option<Vec<u8>>), String>,
+    ) -> Image {
+        let hash = (data.as_ref().sip_hash(), target_size, 0x504E_4752u32).sip_hash();
+        let metadata = ImageMetadata {
+            size: target_size,
+            color_space: ImageColorspace::Rgb,
+            has_alpha,
+            bits_per_component: BitsPerComponent::Eight,
+            icc: None,
+        };
+        let inner = Deferred::new(move || {
+            let (rgb, alpha) = encode(data.as_ref(), target_size)?;
+            let black_matte = alpha.is_some();
+            Ok(Repr::Sampled(SampledRepr {
+                color_channel: SampleBytes::compress_if_smaller(rgb),
+                alpha_channel: alpha.map(SampleBytes::compress_if_smaller),
+                bits_per_component: BitsPerComponent::Eight,
+                black_matte,
+            }))
+        });
+        Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: false,
+        }))
     }
 
     /// Create a new bitmap image from a `.jpg` file with custom ICC profile.
@@ -541,10 +616,15 @@ impl Image {
                     .finish(&serialize_settings),
             };
 
+            let (out_w, out_h) = match repr {
+                Repr::Jpeg(j) => j.size.unwrap_or(self.size()),
+                Repr::Sampled(_) => self.size(),
+            };
+
             let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
             filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
-            image_x_object.width(self.size().0 as i32);
-            image_x_object.height(self.size().1 as i32);
+            image_x_object.width(out_w as i32);
+            image_x_object.height(out_h as i32);
 
             if let Some(icc_ref) = icc_ref {
                 image_x_object.pair(Name(b"ColorSpace"), icc_ref);
@@ -754,6 +834,7 @@ fn decode_jpeg(data: Data) -> Result<Repr, String> {
     ) {
         Ok(Repr::Jpeg(JpegRepr {
             data,
+            size: None,
             bits_per_component: BitsPerComponent::Eight,
             invert_cmyk: matches!(input_color_space, ColorSpace::YCCK | ColorSpace::CMYK),
         }))

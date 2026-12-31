@@ -4101,6 +4101,7 @@ dependencies = [
  "krilla",
  "libjpeg-turbo-rs",
  "parley",
+ "png",
  "quire-formats",
  "quire-layout",
  "quire-model",

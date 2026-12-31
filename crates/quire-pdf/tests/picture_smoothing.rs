@@ -81,6 +81,49 @@ fn png_uses_words_premultiplied_samples_and_black_matte() {
 }
 
 #[test]
+fn large_png_downsamples_and_shares_dominant_target() {
+    // r2x_fl.docx image2.png (500x12 RGBA) at cx=1_522_730, cy=114_300 -> 333x12.
+    let data = include_bytes!("fixtures/word-downsample-rgba.png");
+    let export_extents = |extents: &[(i64, i64)]| {
+        let media = Media { name: "a".into(), mime: "image/png".into(), data: data.as_slice().into() };
+        let mut doc = Document { media: vec![media].into(), ..Default::default() };
+        let mut p = Paragraph::default();
+        for &(cx, cy) in extents {
+            let picture = Image {
+                media: "a".into(),
+                cx,
+                cy,
+                xfrm: [0, 0],
+                effect: [0, 0, 0, 0],
+                alt: None,
+                crop: [0.0; 4],
+                adjust: Default::default(),
+                anchor: None,
+                source_xml: None,
+            };
+            p.insert_object(p.text.len(), Inline::Image(picture), &Default::default());
+        }
+        doc.body = vec![Block::para(p)];
+        let mut engine = Engine::new();
+        let layout = engine.layout(&doc);
+        quire_pdf::export(&doc, &layout, &mut engine).unwrap()
+    };
+    let has = |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+
+    // Single shrunk drawing emits 333x12 with a black-matte soft mask.
+    let shrunk = export_extents(&[(1_522_730, 114_300)]);
+    assert!(has(&shrunk, b"/Width 333"));
+    assert!(has(&shrunk, b"/Height 12"));
+    assert!(has(&shrunk, b"/Matte[0 0 0]"));
+    assert!(!has(&shrunk, b"/Width 500"));
+
+    // Adding an unshrunk drawing (500x12 dominates 333x12) keeps a single 500x12 XObject.
+    let shared = export_extents(&[(1_522_730, 114_300), (2_540_000, 114_300)]);
+    assert!(has(&shared, b"/Width 500"));
+    assert!(!has(&shared, b"/Width 333"));
+}
+
+#[test]
 fn stroke_only_shape_does_not_show_a_rectangular_picture() {
     let embeds_image = |fill| {
         let part = ShapePart {

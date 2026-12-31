@@ -167,6 +167,8 @@ struct Ctx<'a> {
     /// The page being drawn: its scale and height.
     page: (quire_place::pdf::Page, f32),
     images: HashMap<Arc<str>, Option<Image>>,
+    /// Dominant target `(w, h)` for repeated uncropped, unadjusted rasters (Part 4 §4.7).
+    dominant_targets: HashMap<Arc<str>, (u32, u32)>,
     /// Drawing text that's turned or stretched, or on a turned page.
     turned: bool,
 }
@@ -381,6 +383,45 @@ impl Ctx<'_> {
         } else {
             quire_formats::metafile::decode_raster(bytes)
         }
+    }
+
+    /// A picture for an uncropped, unadjusted drawing at `(w, h)` points,
+    /// downsampled with Word's large-regime Fant box rule when triggered.
+    fn image_for_size(&mut self, media: &Arc<str>, w: f32, h: f32) -> Option<Image> {
+        let bytes = &self.doc.media(media)?.data;
+        let Some(src) = picture_pixels::probe_raster_size(bytes) else {
+            return self.image(media);
+        };
+        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
+            return self.image(media);
+        }
+        let target = self
+            .dominant_targets
+            .get(media)
+            .copied()
+            .unwrap_or_else(|| picture_pixels::target_size(src, w, h));
+        if target == src {
+            return self.image(media);
+        }
+        let key: Arc<str> = format!("{media}\u{1f}ds{}x{}", target.0, target.1).into();
+        if let Some(i) = self.images.get(&key) {
+            return i.clone();
+        }
+        let data: krilla::Data = bytes.to_vec().into();
+        let img = if bytes.starts_with(&[0xFF, 0xD8]) {
+            picture_pixels::jpeg_resample_info(bytes).map(|(orig, cs)| {
+                Image::from_jpeg_resized(data, orig, target, cs, picture_pixels::jpeg_resized)
+            })
+        } else if bytes.starts_with(b"\x89PNG") {
+            picture_pixels::png_resample_info(bytes).map(|(_, has_alpha)| {
+                Image::from_png_resized(data, target, has_alpha, picture_pixels::png_resized)
+            })
+        } else {
+            None
+        };
+        let img = img.or_else(|| self.image(media));
+        self.images.insert(key, img.clone());
+        img
     }
 
     /// A picture with colour adjustments: decoded, adjusted and kept under its own key.
@@ -1143,7 +1184,11 @@ impl Ctx<'_> {
             let fy = y + (it - crop[1]) * scy;
             (img, fx, fy, (1.0 - il - ir) * scx, (1.0 - it - ib) * scy, false)
         } else {
-            let Some(img) = self.adjusted(media, adjust) else { return };
+            let Some(img) = (if !cropped && adjust.is_identity() {
+                self.image_for_size(media, w, h)
+            } else {
+                self.adjusted(media, adjust)
+            }) else { return };
             let pixels = raster;
             let crop = if cropped && pixels { quire_layout::picture::whole_pixels(crop, img.size()) } else { crop };
             let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
@@ -1429,10 +1474,103 @@ pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<
     export_pages(doc, layout, engine, None)
 }
 
+/// Collects target `(w, h)` across all uncropped, unadjusted drawings of each
+/// large-regime raster so repeated uses share a single dominant XObject when
+/// one occurrence's target dominates all others on both axes (Word P8 rule).
+fn compute_dominant_targets(doc: &Doc, layout: &DocLayout, indices: &[usize]) -> HashMap<Arc<str>, (u32, u32)> {
+    let mut uses: HashMap<Arc<str>, Vec<(u32, u32)>> = HashMap::new();
+    let mut record = |media: &Arc<str>, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust| {
+        if crop.iter().any(|c| c.abs() > 1e-4) || !adjust.is_identity() {
+            return;
+        }
+        let Some(m) = doc.media(media) else { return };
+        let Some(src) = picture_pixels::probe_raster_size(&m.data) else { return };
+        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
+            return;
+        }
+        let target = picture_pixels::target_size(src, w, h);
+        uses.entry(media.clone()).or_default().push(target);
+    };
+    fn walk_items(
+        items: &[Item],
+        record: &mut impl FnMut(&Arc<str>, f32, f32, [f32; 4], &quire_model::ImageAdjust),
+    ) {
+        let identity = quire_model::ImageAdjust::default();
+        for it in items {
+            match it {
+                Item::Image { w, h, media, crop, adjust, .. } => {
+                    record(media, *w, *h, *crop, adjust);
+                }
+                Item::Para(pp) => {
+                    if let Some((label, _)) = &pp.layout.label
+                        && let Some((media, lh)) = &label.picture
+                    {
+                        record(media, label.width, *lh, [0.0; 4], &identity);
+                    }
+                    let sh = &pp.layout.shaped;
+                    for o in &pp.layout.objs {
+                        if !pp.lines.contains(&o.line) {
+                            continue;
+                        }
+                        if let Some(ObjBox::Image { dw, dh, media, crop, adjust, floating: false, .. }) =
+                            sh.objects.get(o.index as usize)
+                        {
+                            record(media, *dw, *dh, *crop, adjust);
+                        }
+                    }
+                }
+                Item::Shape { w, h, drawing, text, .. } => {
+                    for part in &drawing.parts {
+                        if let Some(media) = &part.image {
+                            let [_, _, rw, rh] = part.rect;
+                            let (pw, ph) = ((rw * w).max(0.1), (rh * h).max(0.1));
+                            let fill = part.effects.picture;
+                            if fill.tile.is_none() {
+                                let ([_, _, fw, fh], _) = quire_layout::geom::picture_frame(part, pw, ph);
+                                let [l, t, r, b] = fill.inset;
+                                let (iw, ih) = (fw * (1.0 - l - r), fh * (1.0 - t - b));
+                                if iw > 0.0 && ih > 0.0 {
+                                    let adj = quire_model::ImageAdjust {
+                                        transparency: fill.transparency,
+                                        ..Default::default()
+                                    };
+                                    record(media, iw, ih, fill.crop, &adj);
+                                }
+                            }
+                        }
+                    }
+                    for st in text {
+                        walk_items(&st.items, record);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for &i in indices {
+        let page = &layout.pages[i];
+        let mut header = page.hf_items.as_slice();
+        if let Some(Item::Image { media, src: None, .. }) = header.first()
+            && doc.settings.background_tile.as_ref().is_some_and(|(name, _, _)| name == media)
+        {
+            let n = header.iter().take_while(|it| matches!(it, Item::Image { media: m, src: None, .. } if m == media)).count();
+            header = &header[n..];
+        }
+        walk_items(header, &mut record);
+        walk_items(&page.items, &mut record);
+    }
+    let mut dominant = HashMap::new();
+    for (media, list) in uses {
+        if let Some(&dom) = list.iter().find(|&&(dw, dh)| list.iter().all(|&(uw, uh)| dw >= uw && dh >= uh)) {
+            dominant.insert(media, dom);
+        }
+    }
+    dominant
+}
+
 /// Renders selected 0-based `pages` (`None` = all pages) of `layout` as a PDF.
 pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: Option<&[usize]>) -> Result<Vec<u8>, String> {
     let mut pdf = Document::new();
-    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), turned: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
     let indices: Vec<usize> = match pages {
         Some(list) => list.iter().copied().filter(|&i| i < layout.pages.len()).collect(),
         None => (0..layout.pages.len()).collect(),
@@ -1440,6 +1578,8 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
     if indices.is_empty() {
         return Err("No pages selected.".into());
     }
+    let dominant_targets = compute_dominant_targets(doc, layout, &indices);
+    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), dominant_targets, turned: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
     for i in indices {
         let page = &layout.pages[i];
         // Pages are whole dots too: A4 is 595.32 by 841.92 pt.
