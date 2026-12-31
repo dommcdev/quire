@@ -766,6 +766,21 @@ impl ImageAdjust {
     }
 }
 
+/// A floating picture's base extent box, drawn frame and signed effect room, in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatingPicture {
+    pub w: f32,
+    pub h: f32,
+    pub rw: f32,
+    pub rh: f32,
+    pub l: f32,
+    pub t: f32,
+    pub r: f32,
+    pub b: f32,
+    pub outer_w: f32,
+    pub outer_h: f32,
+}
+
 /// A picture's inline layout box and the frame Word draws inside it, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InlinePicture {
@@ -819,6 +834,23 @@ impl Image {
         InlinePicture { w, h, h_pic, dx, dy, dw, dh }
     }
 
+    /// Word's floating picture box: extent floored to twips, signed effect extents rounded to
+    /// twips, and the raw `a:xfrm` aspect fitted into the extent box (measured in Word).
+    pub fn floating_picture(&self) -> FloatingPicture {
+        let w_tw = self.cx.div_euclid(635);
+        let h_tw = self.cy.div_euclid(635);
+        let tw = |v: Emu| ((v as f64) / 635.0 + 0.5).floor();
+        let [el, et, er, eb] = self.effect.map(tw);
+        let (xw, xh) = self.xfrm_size();
+        let k = (w_tw as f64 * 635.0 / xw.max(1) as f64).min(h_tw as f64 * 635.0 / xh.max(1) as f64);
+        let rw = (k * xw as f64 / 635.0 / 20.0) as f32;
+        let rh = (k * xh as f64 / 635.0 / 20.0) as f32;
+        let w = w_tw as f32 / 20.0;
+        let h = h_tw as f32 / 20.0;
+        let (l, t, r, b) = ((el / 20.0) as f32, (et / 20.0) as f32, (er / 20.0) as f32, (eb / 20.0) as f32);
+        FloatingPicture { w, h, rw, rh, l, t, r, b, outer_w: w + l + r, outer_h: h + t + b }
+    }
+
     /// Extra room outside Word's upright or quarter-turned box needed to
     /// keep an inline picture's corners inside the line.
     pub(crate) fn rotation_pad(&self) -> [f32; 4] {
@@ -868,6 +900,10 @@ pub struct Anchor {
     pub wrap_polygon: Option<Vec<(i32, i32)>>,
     /// Whether this floating object may overlap other floating objects (`wp:anchor/@allowOverlap`).
     pub allow_overlap: bool,
+    /// `wp14:pctPosHOffset` / `wp14:pctPosVOffset` (thousandths of a percent), used instead of
+    /// `x`/`y` when present.
+    pub pct_x: Option<i64>,
+    pub pct_y: Option<i64>,
     /// Whether a floating object anchored inside a table cell is positioned relative to the cell
     /// (`wp:anchor/@layoutInCell`).
     pub layout_in_cell: bool,
@@ -921,6 +957,8 @@ impl Default for Anchor {
             rel_y: AnchorRel::Paragraph,
             align_x: None,
             align_y: None,
+            pct_x: None,
+            pct_y: None,
             dist: [0, 0, 114_300, 114_300],
             wrap_polygon: None,
             allow_overlap: true,

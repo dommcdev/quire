@@ -4293,13 +4293,13 @@ impl Reader<'_> {
     /// A `wp:anchor`'s placement.
     fn read_anchor(&self, container: &El) -> Option<Anchor> {
         Some({
-            let pos = |name: &str| -> (AnchorRel, i64, Option<PosAlign>) {
+            let pos = |name: &str| -> (AnchorRel, i64, Option<PosAlign>, Option<i64>) {
                 // Word 2010+ may wrap the position in `mc:AlternateContent` (a `wp14:pctPos*Offset`
                 // choice with an absolute `wp:posOffset` fallback): use the fallback.
                 let alt = || {
                     container.children_named("mc:AlternateContent").find_map(|ac| ac.child("mc:Fallback").and_then(|f| f.child(name)))
                 };
-                let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None) };
+                let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
                     Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
@@ -4312,6 +4312,8 @@ impl Reader<'_> {
                     _ => AnchorRel::Column,
                 };
                 let off = p.child("wp:posOffset").and_then(|o| o.text().trim().parse().ok()).unwrap_or(0);
+                let pct_name = if name.contains('H') { "wp14:pctPosHOffset" } else { "wp14:pctPosVOffset" };
+                let pct = p.child(pct_name).and_then(|o| o.text().trim().parse::<i64>().ok());
                 let align = p.child("wp:align").map(|a| match a.text().trim() {
                     "center" => PosAlign::Center,
                     "right" | "bottom" => PosAlign::End,
@@ -4319,19 +4321,19 @@ impl Reader<'_> {
                             "outside" => PosAlign::Outside,
                     _ => PosAlign::Start,
                 });
-                (rel, off, align)
+                (rel, off, align, pct)
             };
-            let (mut rel_x, mut x, align_x) = pos("wp:positionH");
-            let (mut rel_y, mut y, align_y) = pos("wp:positionV");
+            let (mut rel_x, mut x, align_x, pct_x) = pos("wp:positionH");
+            let (mut rel_y, mut y, align_y, pct_y) = pos("wp:positionV");
             // `simplePos="1"`: `wp:simplePos` gives the place on the page, in EMUs or with a unit
             // ("10cm"), instead of the offsets; an alignment still wins (measured in Word).
             let simple = container.child("wp:simplePos").filter(|_| container.attr("simplePos").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
             if let Some(p) = simple {
                 let at = |n: &str| p.int(n).or_else(|| Some(crate::xml::measure_twips(p.attr(n)?)? as i64 * 635)).unwrap_or(0);
-                if align_x.is_none() {
+                if align_x.is_none() && pct_x.is_none() {
                     (rel_x, x) = (AnchorRel::Page, at("x"));
                 }
-                if align_y.is_none() {
+                if align_y.is_none() && pct_y.is_none() {
                     (rel_y, y) = (AnchorRel::Page, at("y"));
                 }
             }
@@ -4394,7 +4396,7 @@ impl Reader<'_> {
                 && container.find_outside("wps:bodyPr", "w:txbxContent").and_then(|b| b.attr("vert")).is_none_or(|v| v == "horz");
             let rel_size = [rel("wp14:sizeRelH", "wp14:pctWidth"), rel("wp14:sizeRelV", "wp14:pctHeight").filter(|_| !fits)];
             let height = container.attr("relativeHeight").and_then(|v| v.trim().parse().ok()).map_or(Anchor::HEIGHT, Anchor::drawing_height);
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), height, x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), height, x, y, rel_x, rel_y, align_x, align_y, pct_x, pct_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
         })
     }
 
@@ -5477,6 +5479,8 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
         rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
         align_x: align("mso-position-horizontal"),
         align_y: align("mso-position-vertical"),
+        pct_x: None,
+        pct_y: None,
         dist,
         wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
         allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),

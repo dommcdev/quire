@@ -1610,23 +1610,25 @@ impl Pictures<'_> {
         let pib = shape.pib? as usize;
         let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
         let media = self.add(format!("pib:{pib}"), blip);
+        let adjust = ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
+            // It stands on the picture's edges and takes room there (measured in Word).
+            Some(c) if shape.kind == 75 => {
+                let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
+                let width = shape.line_w as f32 / 12700.0;
+                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust }
+            }
+            _ => shape.adjust,
+        } };
+        let effect = adjust.pad.map(units::pt_to_emu);
         Some(Image {
             media,
             cx: units::twips_to_emu((spa.right - spa.left).max(1)),
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
             xfrm: [0, 0],
-            effect: [0, 0, 0, 0],
+            effect,
             alt: None,
             crop: shape.crop.map(officeart_crop),
-            adjust: ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
-                // It stands on the picture's edges and takes room there (measured in Word).
-                Some(c) if shape.kind == 75 => {
-                    let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
-                    let width = shape.line_w as f32 / 12700.0;
-                    ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust }
-                }
-                _ => shape.adjust,
-            } },
+            adjust,
             anchor: (!shape.inline).then(|| Self::anchor(spa, shape)),
             source_xml: None,
         })

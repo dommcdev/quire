@@ -73,3 +73,19 @@ fn inline_picture_effect_extent_floors_after_sum_and_truncates_offsets() {
     assert!((p.dw - 60.443).abs() < 0.002);
     assert!((p.dh - 41.65).abs() < 0.002);
 }
+
+#[test]
+fn floating_picture_fits_xfrm_and_rounds_signed_effects() {
+    // q2frac case f0, Word 16.0.20729, mode 15, Letter: extent 1140710×417734,
+    // xfrm 776198×557943, effectExtent l=181785. Word draws 45.7 × 32.85 pt,
+    // inside a 89.8 × 32.85 pt extent box with 14.3 pt effect room on the left.
+    let img = base_image(1140710, 417734, [776198, 557943], [181785, 0, 0, 0]);
+    let p = img.floating_picture();
+    assert!((p.w - 89.8).abs() < 1e-4);
+    assert!((p.h - 32.85).abs() < 1e-4);
+    assert!((p.l - 14.3).abs() < 1e-4);
+    assert!((p.rw - 45.7).abs() < 0.002);
+    assert!((p.rh - 32.85).abs() < 0.002);
+    assert!((p.outer_w - 104.1).abs() < 1e-4);
+    assert!((p.outer_h - 32.85).abs() < 1e-4);
+}

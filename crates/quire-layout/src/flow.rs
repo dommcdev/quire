@@ -1448,7 +1448,14 @@ fn floating_images(
             align_y: a.align_y.map(|al| al.on_page(fr.even)),
             ..a.clone()
         };
-        let (mut w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
+        let fp = match obj {
+            Inline::Image(img) => Some(img.floating_picture()),
+            _ => None,
+        };
+        let (mut w, mut h) = match &fp {
+            Some(p) => (p.w, p.h),
+            None => (units::emu_to_pt(cx), units::emu_to_pt(cy)),
+        };
         let mut fitted: Option<Arc<Drawing>> = None;
         // A text box whose lines don't wrap (`bodyPr wrap="none"`) is as wide as its text whatever
         // its stored width. Text of several lines, by a break or because it's wider than the page
@@ -1711,21 +1718,27 @@ fn floating_images(
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
-            None => lo + units::emu_to_pt(off),
+            // Floating pictures' numeric offsets are whole twips by truncation toward zero (measured in Word).
+            None => lo + if fp.is_some() { ((off / 635) as f32) / 20.0 } else { units::emu_to_pt(off) },
         };
         // Word has no alignment to a paragraph, nor to anything in a cell: the object, in a cell
         // with its effects, starts at its top (measured in Word).
         let aligned_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
         let align_y = aligned_y.filter(|_| in_cell_box.is_none());
-        let off_y = if a.align_y.is_some() { 0 } else { a.y };
+        let off_y = if a.align_y.is_some() || a.pct_y.is_some() { 0 } else { a.y };
         // Aligned anchors position the outer box including `wp:effectExtent`; before Word 2013,
         // aligning either axis shifts both axes by `effectExtent` (measured in Word).
         let mut pad = object_room(obj, w, h);
-        let (mut effects, on_side) = match obj {
-            Inline::Image(img) => (img.adjust.pad, img.adjust.on_side),
-            Inline::Shape(s) => (s.pad, s.on_side()),
+        let (mut effects, on_side) = match (&fp, obj) {
+            (Some(p), Inline::Image(img)) if !img.adjust.on_side => ([p.l, p.t, p.r, p.b], false),
+            (_, Inline::Image(img)) => (img.adjust.pad, img.adjust.on_side),
+            (_, Inline::Shape(s)) => (s.pad, s.on_side()),
             _ => ([0.0; 4], false),
         };
+        if let Some(p) = &fp && !matches!(obj, Inline::Image(img) if img.adjust.on_side) {
+            pad = [p.l, p.t, p.r, p.b];
+            effects = pad;
+        }
         if (a.align_x.is_some() || a.align_y.is_some() || sized.is_some())
             && let Inline::Shape(d) = obj
             && (a.wrap == Wrap::None || d.parts.first().is_some_and(|p| p.effects.text_path.is_some()))
@@ -1746,10 +1759,15 @@ fn floating_images(
         // (VML aligned to its paragraph has its effects below the top of it.)
         let inset_y = aligned_y.is_some() || (a.align_y.is_some() && matches!(obj, Inline::Shape(d) if d.is_vml()));
         // A relative size is the outer box's, so that's what is placed (measured in Word).
-        let (inset_x, inset_y) = (a.align_x.is_some() || a.rel_size[0].is_some(), inset_y || a.rel_size[1].is_some());
+        let (inset_x, inset_y) = (a.align_x.is_some() || a.pct_x.is_some() || a.rel_size[0].is_some(), inset_y || a.pct_y.is_some() || a.rel_size[1].is_some());
         let eff_x = inset_x || (legacy && inset_y);
         let eff_y = inset_y || (legacy && inset_x);
-        let mut x = if eff_x {
+        let frac = |v: i64| ((v / 100) as f64 / 1000.0) as f32;
+        let pct_w = if in_cell_box.is_some() { in_cell_box.unwrap_or(col.1) } else { fr.w - fr.ml - fr.mr };
+        let mut x = if let Some(pv) = a.pct_x {
+            let len = if matches!(a.rel_x, AnchorRel::Paragraph | AnchorRel::Line) { pct_w } else { rx1 - rx0 };
+            rx0 + len * frac(pv) + pad[0]
+        } else if eff_x {
             place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + if a.align_x.is_some() { pad[0] } else { effects[0] }
         } else {
             place(rx0, rx1, w, a.align_x, a.x)
@@ -1769,7 +1787,14 @@ fn floating_images(
             let left = fr.ox - inset + pad[0];
             x = x.clamp(left, left + (width - w - pad[0] - pad[2]).max(0.0));
         }
-        let mut y = if eff_y {
+        let mut y = if let Some(pv) = a.pct_y {
+            let len = if matches!(a.rel_y, AnchorRel::Paragraph | AnchorRel::Line) {
+                if let Some((_, cw)) = cell { cw } else { fr.h - fr.mt - fr.mb }
+            } else {
+                ry1 - ry0
+            };
+            ry0 + len * frac(pv) + pad[1]
+        } else if eff_y {
             place(ry0, ry1, h + pad[1] + pad[3], align_y, off_y) + if aligned_y.is_some() { pad[1] } else { effects[1] }
         } else {
             place(ry0, ry1, h, align_y, off_y)
@@ -1834,11 +1859,25 @@ fn floating_images(
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
         placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2], y1: y + h + pad[3], allow_overlap: a.allow_overlap, wrapped });
+        // Wrapping uses the raw offset, while the picture's drawn matrix truncates it to twips
+        // (measured in Word, as in header/footer banner pictures).
+        let raw_off_x = if fp.is_some() && a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
+            units::emu_to_pt(a.x) - ((a.x / 635) as f32) / 20.0
+        } else {
+            0.0
+        };
+        let raw_off_y = if fp.is_some() && a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
+            units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
+        } else {
+            0.0
+        };
+        let (wx, wy) = (x + raw_off_x, y + raw_off_y);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
             Inline::Image(img) => {
-                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
+                let (iw, ih) = fp.map_or((w, h), |p| (p.rw, p.rh));
+                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w: iw, h: ih, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
                 out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, layer));
             }
             Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), layer)),
@@ -1865,7 +1904,7 @@ fn floating_images(
                     (d[0], d[1]) = (0.0, 0.0);
                 }
                 let from = excl.len();
-                polygon_excls(x, y, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                polygon_excls(wx, wy, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
                 // Before Word 2013 nothing makes room for one all of whose polygon is in the page's side
                 // margins, however far it keeps text away (measured in Word).
                 let (x0, x1) = excl[from..].iter().fold((f32::MAX, f32::MIN), |(a, b), e| (a.min(e.x0 + d[2]), b.max(e.x1 - d[3])));
@@ -1879,7 +1918,7 @@ fn floating_images(
                     e.out = (y + h + pad[3] - e.y1).max(0.0);
                 }
             } else {
-                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0 });
+                excl.push(Excl { x0: wx - d[2], y0: wy - d[0], x1: wx + w + d[3], y1: wy + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0 });
             }
         }
         if outside && let Some(list) = &mut eng.outside {
