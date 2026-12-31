@@ -212,8 +212,8 @@ pub struct Bar {
     pub color: Rgb,
 }
 
-/// A collapsed cell's shading in Word 2013 and later. Keep the unrounded
-/// distances until the row has been placed, just as for its borders.
+/// A collapsed cell's shading in Word. Keep the unrounded distances until the
+/// row has been placed, just as for its borders.
 #[derive(Clone, Debug)]
 pub struct CellShade {
     pub(crate) offset: f32,

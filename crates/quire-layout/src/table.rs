@@ -1360,6 +1360,14 @@ fn layout_table_inner(
     }
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
+    // Modes 11 and 14 also paint the cell and its line backgrounds separately
+    // (cell-fill-modes). Their merged grids and cells containing tables need
+    // separate measurements before using the same paint geometry.
+    let solid_cell_shades = !old || t.rows.iter().all(|r| {
+        r.props.grid_before == 0 && r.props.grid_after == 0 && r.cells.len() == ncols
+            && r.cells.iter().all(|c| c.span() == 1 && c.props.v_merge == VMerge::None
+                && c.blocks.iter().all(|b| matches!(b, Block::Para(_))))
+    });
     let page_float = float.as_ref()
         .filter(|f| f.h_anchor == AnchorRel::Page && f.x_align.is_none() && !nested && !rtl)
         .map(|_| {
@@ -1517,7 +1525,7 @@ fn layout_table_inner(
                     };
                     if let Some(at) = fill_at
                         && let Item::Rect { cell, .. } = &mut items[at]
-                        && !old && !rtl && !nested && float.is_none() && cell_sp.is_none()
+                        && solid_cell_shades && !rtl && !nested && float.is_none() && cell_sp.is_none()
                         && k == ri + 1 && c.inner.is_empty()
                         && [left, right].into_iter().chain(cell_tops().map(|(_, b)| *b)).flatten()
                             .all(|b| matches!(b.style, BorderStyle::None | BorderStyle::Single | BorderStyle::Thick))
@@ -1711,6 +1719,17 @@ fn layout_table_inner(
             }
             // Dotted and dashed lines are solid where they cross (measured in Word).
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(horizontal_stroke_width).fold(0.0, f32::max);
+            // A continuing merge has no top of its own. Its leading side still
+            // joins the neighbour's horizontal stroke at the row boundary
+            // (Word merged-joins-same, modes 14 and 15).
+            let continued_left_top = left.filter(|b| b.style == BorderStyle::Single && b.size > 0)
+                .filter(|_| !rtl && left_cell.is_some() && c.v_merge == VMerge::Continue)
+                .and_then(|side| {
+                    tops[ri].iter().find_map(|(cols, edge)| {
+                        edge.filter(|b| cols.end == c.col && b.style == BorderStyle::Single && b.size > 0 && rgb(b.color) == rgb(side.color))
+                    })
+                })
+                .map(horizontal_stroke_width);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let isolated = if horizontal {
@@ -1784,7 +1803,7 @@ fn layout_table_inner(
                         } else {
                             Rule::Down {
                                 columns: columns(pos),
-                                top: row_top,
+                                top: if pos == x0 { continued_left_top.unwrap_or(row_top) } else { row_top },
                                 bottom: row_w(bottom),
                                 corner: k == own_tops + 2 || left_cell.is_none(),
                             }
