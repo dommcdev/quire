@@ -515,7 +515,7 @@ impl<'a> Printer<'a> {
         let mut whole = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty();
         let mut stretched = false;
         let mut end = 0.0;
-        let mut pics: Vec<usize> = Vec::new();
+        let mut pics: Vec<(usize, bool)> = Vec::new();
         let mut pictures_ok = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty()
             && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify)
             && geom.fill == 1.0 && !line.hyphen;
@@ -529,8 +529,8 @@ impl<'a> Printer<'a> {
             let ch = sh.text[c.start as usize..].chars().next().unwrap_or(' ');
             let is_picture = match c.kind {
                 Kind::Object(idx) if !st.hidden => match sh.objects.get(idx as usize) {
-                    Some(ObjBox::Image { floating: false, .. }) => {
-                        pics.push(k);
+                    Some(ObjBox::Image { floating, .. }) => {
+                        pics.push((k, !*floating));
                         true
                     }
                     _ => {
@@ -629,17 +629,20 @@ impl<'a> Printer<'a> {
             && pieces.iter().all(|p| p.clusters.len() == p.glyphs.len())
             && pieces.iter().map(|p| p.glyphs.len()).sum::<usize>() + pics.len() == range.len()
         {
-            let mut seq: Vec<(usize, Glyph, bool)> = Vec::new();
+            let mut seq: Vec<(usize, Glyph, bool, bool)> = Vec::new();
             for piece in &pieces {
                 for (&k, &g) in piece.clusters.iter().zip(&piece.glyphs) {
-                    seq.push((k, g, false));
+                    seq.push((k, g, false, false));
                 }
             }
-            for &k in &pics {
+            for &(k, sync) in &pics {
                 let twips = (f64::from(pl.advs[k]) * 20.0).round() as i64;
                 let exact = twips as f64 / 2.4;
                 let native = (exact + 1e-9).floor() as i32;
-                seq.push((k, Glyph { exact, native, space: false }, true));
+                // A floating anchor takes no room in the text line; Word's correction window
+                // runs straight across it.
+                let g = if sync { Glyph { exact, native, space: false } } else { Glyph { exact: 0.0, native: 0, space: true } };
+                seq.push((k, g, true, sync));
             }
             seq.sort_by_key(|e| e.0);
             if seq.len() == range.len() && seq.iter().map(|e| e.0).collect::<std::collections::BTreeSet<_>>().len() == range.len() {
@@ -652,11 +655,12 @@ impl<'a> Printer<'a> {
                 let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
                 let glyphs: Vec<Glyph> = seq.iter().map(|e| e.1).collect();
                 let picture: Vec<bool> = seq.iter().map(|e| e.2).collect();
+                let sync_at: Vec<bool> = seq.iter().map(|e| e.3).collect();
                 let mut printed = Vec::new();
-                let shift = quire_place::place_with_pictures(&glyphs, &picture, &line, &mut printed);
+                let shift = quire_place::place_with_pictures(&glyphs, &picture, &sync_at, &line, &mut printed);
                 let mut x = left + shift;
                 let mut ti = 0;
-                for (i, &(k, _, is_picture)) in seq.iter().enumerate() {
+                for (i, &(k, _, is_picture, _)) in seq.iter().enumerate() {
                     let adv = printed[i];
                     if !is_picture {
                         let g = &mut out.glyphs[ti];

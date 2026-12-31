@@ -4416,7 +4416,7 @@ impl Reader<'_> {
         let media = blip.attr("r:embed").or_else(|| blip.attr("r:link")).and_then(|rid| self.media_for(rid)).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
+        let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| r.int(n).unwrap_or(0) as f32 / 100_000.0));
         let mut adjust = self.blip_adjust(blip);
         let mut xfrm = [0, 0];
         if let Some(sp_pr) = picture.child("pic:spPr") {

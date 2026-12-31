@@ -163,7 +163,7 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
 /// picture advances are `floor(layout width / 2.4)` dots, text correction windows run across
 /// pictures without counting them, and alignment uses the combined printed width. `out` has one
 /// advance per glyph (pictures included); returns the shift from the line's left edge in dots.
-pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], line: &Line, out: &mut Vec<i32>) -> i32 {
+pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], sync_at: &[bool], line: &Line, out: &mut Vec<i32>) -> i32 {
     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
     let count = (0..shown).filter(|&i| !picture[i] && glyphs[i].space).count();
     let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
@@ -181,10 +181,10 @@ pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], line: &Line, out:
             gs[i].exact += more;
             gs[i].native += stretch(more);
         }
-        advances_with_pictures(&gs, picture, out);
+        advances_with_pictures(&gs, picture, sync_at, out);
         return 0;
     }
-    advances_with_pictures(glyphs, picture, out);
+    advances_with_pictures(glyphs, picture, sync_at, out);
     let free = line.end - out[..shown].iter().sum::<i32>();
     match line.align {
         Align::Right => free,
@@ -196,7 +196,7 @@ pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], line: &Line, out:
 /// Pulls text advances back towards their exact widths window by window, ignoring pictures: at
 /// each picture the preceding text is finished to its exact width, and the picture keeps its
 /// whole-dot advance.
-fn advances_with_pictures(glyphs: &[Glyph], picture: &[bool], out: &mut Vec<i32>) {
+fn advances_with_pictures(glyphs: &[Glyph], picture: &[bool], sync_at: &[bool], out: &mut Vec<i32>) {
     out.clear();
     out.resize(glyphs.len(), 0);
     let mut window: Vec<usize> = Vec::new();
@@ -213,7 +213,9 @@ fn advances_with_pictures(glyphs: &[Glyph], picture: &[bool], out: &mut Vec<i32>
     };
     for i in 0..glyphs.len() {
         if picture[i] {
-            sync(&window, out, xs, &mut ptext);
+            if sync_at[i] {
+                sync(&window, out, xs, &mut ptext);
+            }
             out[i] = glyphs[i].native;
             continue;
         }

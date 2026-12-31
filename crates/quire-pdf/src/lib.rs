@@ -1054,6 +1054,36 @@ impl Ctx<'_> {
         s.pop();
     }
 
+    /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`.
+    fn cropped_raster(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, crop: [f32; 4]) -> Option<Image> {
+        let key: Arc<str> = format!("{}\u{1f}crop{:.6},{:.6},{:.6},{:.6}|{}", media, crop[0], crop[1], crop[2], crop[3], adjust.key()).into();
+        if let Some(img) = self.images.get(&key) {
+            return img.clone();
+        }
+        let made = self.decode_media(media).and_then(|(w, h, mut px)| {
+            let f = |v: f32| f32::from(v).max(0.0);
+            let x0 = (f(crop[0]) * w as f32).round() as u32;
+            let x1 = (w as f32 - (f(crop[2]) * w as f32).round()).clamp(x0 as f32 + 1.0, w as f32) as u32;
+            let y0 = (f(crop[1]) * h as f32).round() as u32;
+            let y1 = (h as f32 - (f(crop[3]) * h as f32).round()).clamp(y0 as f32 + 1.0, h as f32) as u32;
+            let (cw, ch) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
+            let mut crop_px = Vec::with_capacity((cw * ch * 4) as usize);
+            for row in y0.min(h.saturating_sub(1))..y0.min(h.saturating_sub(1)) + ch {
+                let start = ((row * w + x0.min(w.saturating_sub(1))) * 4) as usize;
+                let end = (start + cw as usize * 4).min(px.len());
+                if start < end {
+                    crop_px.extend_from_slice(&px[start..end]);
+                }
+            }
+            if !adjust.is_identity() {
+                adjust.apply(&mut crop_px, true);
+            }
+            Some(Image::from_rgba8(crop_px, cw, ch))
+        });
+        self.images.insert(key, made.clone());
+        made
+    }
+
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
     #[allow(clippy::too_many_arguments)]
     fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust) {
@@ -1071,10 +1101,26 @@ impl Ctx<'_> {
             return;
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
-        let Some(img) = self.adjusted(media, adjust) else { return };
-        let pixels = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
-        let crop = if cropped && pixels { quire_layout::picture::whole_pixels(crop, img.size()) } else { crop };
-        let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
+        let raster = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
+        let (sx, sy) = (1.0 - crop[0] - crop[2], 1.0 - crop[1] - crop[3]);
+        let plain_raster = cropped && raster && sx > 1e-4 && sy > 1e-4
+            && adjust.cut.is_none() && adjust.layer.is_none() && adjust.shape.is_none()
+            && adjust.background.is_none() && adjust.effects.camera.is_none()
+            && adjust.effects.soft <= 0.0 && adjust.effects.glow.is_none() && adjust.effects.reflection.is_none();
+        let (img, fx, fy, fw, fh, frame_clip) = if plain_raster {
+            let Some(img) = self.cropped_raster(media, adjust, crop) else { return };
+            let (il, it, ir, ib) = (crop[0].max(0.0), crop[1].max(0.0), crop[2].max(0.0), crop[3].max(0.0));
+            let (scx, scy) = (w / sx, h / sy);
+            let fx = x + (il - crop[0]) * scx;
+            let fy = y + (it - crop[1]) * scy;
+            (img, fx, fy, (1.0 - il - ir) * scx, (1.0 - it - ib) * scy, false)
+        } else {
+            let Some(img) = self.adjusted(media, adjust) else { return };
+            let pixels = raster;
+            let crop = if cropped && pixels { quire_layout::picture::whole_pixels(crop, img.size()) } else { crop };
+            let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
+            (img, fx, fy, fw, fh, cropped)
+        };
         let Some(size) = Size::from_wh(fw.max(0.1), fh.max(0.1)) else { return };
         let clip = match quire_layout::geom::picture_clip(adjust, x, y, w, h) {
             Some(outlines) => {
@@ -1087,7 +1133,7 @@ impl Ctx<'_> {
                 // (A shape that's only a line shows none of its picture.)
                 pb.finish().or_else(|| Rect::from_xywh(x, y, 1e-3, 1e-3).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() }))
             }
-            None => cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten(),
+            None => frame_clip.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten(),
         };
         // Turned and mirrored about the picture's centre.
         let turned = adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v;
