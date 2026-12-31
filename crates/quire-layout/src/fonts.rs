@@ -177,7 +177,9 @@ impl FontSystem {
     /// document's alternative for it never applies.
     pub fn word_has(&self, name: &str) -> bool {
         let lower = name.trim().to_ascii_lowercase();
-        SUBSTITUTES.iter().any(|(n, _)| *n == lower)
+        // (Liberation is a Linux font Word itself lacks; it is installed or not on this side.)
+        let liberation = lower.starts_with("liberation ");
+        SUBSTITUTES.iter().any(|(n, _)| *n == lower) && !liberation
             || lower == "aptos display"
             || crate::metric_tables::KEYS.contains(&lower.as_str())
             || crate::windows_tables::KEYS.contains(&lower.as_str())
@@ -260,7 +262,7 @@ impl FontSystem {
     /// The font text in `name` is laid out as, if it's a measured one: that one, or the one that
     /// `family`, drawn for it, has the widths of.
     pub(crate) fn metrics_key(&mut self, name: &str, family: &'static str) -> Option<&'static str> {
-        crate::metric_override::key_for(name).or_else(|| twin(family))
+        crate::metric_override::key_for(name).or_else(|| crate::metric_override::key_for(family)).or_else(|| twin(family))
     }
 
     /// Whether `family` has Arabic letters.

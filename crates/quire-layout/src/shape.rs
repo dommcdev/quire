@@ -711,8 +711,14 @@ impl Shaper {
         // (Having a font doesn't count where Word on another computer set the text without it, unless
         // the document brings it.)
         let brought = doc.embedded_fonts.iter().any(|f| f.family.eq_ignore_ascii_case(&name));
-        let ours = listed.is_some() && !brought && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || !self.fonts.is_installed(&name));
+        let lower = name.to_ascii_lowercase();
+        // An installed Liberation font stays as the user has it (what is installed is the configuration).
+        let installed_liberation = lower.starts_with("liberation ") && self.fonts.is_installed(&name);
+        // Carlito and Caladea are bundled stand-ins; Word has neither, and picks its own stand-in
+        // from the font table (measured: Calibri/Cambria).
+        let bundled = lower == "carlito" || lower == "caladea" || lower.starts_with("carlito ") || lower.starts_with("caladea ");
+        let ours = listed.is_some() && !brought && !installed_liberation && NOT_WORDS.iter().any(|f| lower.starts_with(f));
+        let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || bundled || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
