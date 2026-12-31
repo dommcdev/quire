@@ -7,7 +7,7 @@ use quire_layout::{Engine, Item};
 use quire_model::*;
 use quire_place::pdf::Page;
 
-fn separator_edges(font: &str, size: u16) -> [f32; 4] {
+fn separator_edges(font: &str, size: u16, sep_line: i32) -> [f32; 4] {
     let style = Arc::new(CharProps {
         fonts: Fonts::all(font),
         size: Some(size),
@@ -48,7 +48,7 @@ fn separator_edges(font: &str, size: u16) -> [f32; 4] {
     let p = Arc::make_mut(p);
     p.props.space_before = Some(0);
     p.props.space_after = Some(0);
-    p.props.line = Some(LineSpacing::Exact(300));
+    p.props.line = Some(LineSpacing::Exact(sep_line));
     p.objects.clear();
     p.insert_object(0, Inline::Opaque("<w:separator/>".into()), &style);
     let layout = Engine::new().layout(&doc);
@@ -76,9 +76,10 @@ fn separator_edges(font: &str, size: u16) -> [f32; 4] {
 fn note_separator_rule_uses_whole_dot_strikeout_metrics() {
     // Calibri 11 (default separator run): 6 dots thick, 23 dots above baseline.
     assert_eq!(
-        separator_edges("Calibri", 22),
+        separator_edges("Calibri", 22, 300),
         [72.024, 91.944, 144.02, 0.72]
     );
-    // Arial 10: 4 dots thick, 21 dots above baseline.
-    assert_eq!(separator_edges("Arial", 20), [72.024, 91.944, 144.02, 0.48]);
+    // Arial 10: 4 dots thick, 21 dots above baseline. Exact 200-twip separator line.
+    assert_eq!(separator_edges("Arial", 20, 300), [72.024, 91.944, 144.02, 0.48]);
+    assert_eq!(separator_edges("Arial", 20, 200), [72.024, 90.864, 144.02, 0.48]);
 }

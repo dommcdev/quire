@@ -5264,7 +5264,7 @@ impl<'a> Paginator<'a> {
     /// The room the separator needs, with that kept below the notes.
     fn footnote_sep_h(&self, eng: &mut Engine, continued: bool) -> f32 {
         let notice = if self.doc.settings.compat_mode < 15 { self.footnote_notice(eng, self.col_w).0 } else { 0.0 };
-        self.footnote_separator(eng, self.col_w, continued).0 + notice
+        self.footnote_separator(eng, self.col_w, continued, None).0 + notice
     }
 
     /// The notice below notes that go on on the next page. Before Word 2013 its room is kept on
@@ -5280,8 +5280,8 @@ impl<'a> Paginator<'a> {
 
     /// The separator's height and line. At the bottom of the page its space before doesn't count
     /// (measured in Word).
-    fn footnote_separator(&self, eng: &mut Engine, width: f32, continued: bool) -> (f32, Vec<Item>) {
-        self.note_separator(eng, &self.doc.footnote_separators[continued as usize], width, continued, !self.footnotes_beneath_text)
+    fn footnote_separator(&self, eng: &mut Engine, width: f32, continued: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
+        self.note_separator(eng, &self.doc.footnote_separators[continued as usize], width, continued, !self.footnotes_beneath_text, at)
     }
 
     /// Word leaves the mandatory paragraph after a final table before document-end notes.
@@ -5339,12 +5339,13 @@ impl<'a> Paginator<'a> {
             if count > cols.len() { low = mid; } else { high = mid; }
         }
         let top = self.bottom - high;
-        let (sep_h, sep) = self.footnote_separator(eng, width, false);
+        let (sep_h, _) = self.footnote_separator(eng, width, false, None);
         if top < self.max_y.max(self.y) + sep_h - EPS {
             return false;
         }
+        let (_, sep) = self.footnote_separator(eng, width, false, Some((left, top - sep_h)));
         for it in &sep {
-            self.push(offset(it, left, top - sep_h));
+            self.push(it.clone());
         }
         if section.column_sep {
             for pair in cols.windows(2) {
@@ -5456,7 +5457,6 @@ impl<'a> Paginator<'a> {
             let (ml, mr) = self.margins_of(&section);
             (left, (self.page().w - ml - mr).max(1.0))
         };
-        let (sep_h, sep) = self.footnote_separator(eng, fn_w, is_cont);
         let base = if self.footnotes_beneath_text {
             self.max_y.max(self.y + if !self.at_top { self.pending_after } else { 0.0 })
         } else {
@@ -5467,9 +5467,10 @@ impl<'a> Paginator<'a> {
             // The notes end flush with the bottom margin below their separator (measured in Word).
             (self.bottom - avail_h).max(self.top)
         };
+        let (sep_h, sep) = self.footnote_separator(eng, fn_w, is_cont, Some((x, base)));
         let from = self.out.pages.last().map_or(0, |p| p.items.len());
         for it in &sep {
-            self.push(offset(it, x, base));
+            self.push(it.clone());
         }
         let mut y = base + sep_h;
         let (notice_h, notice) = self.footnote_notice(eng, fn_w);
@@ -5619,7 +5620,7 @@ impl<'a> Paginator<'a> {
         let doc = self.doc;
         // Notes snap to the section's line grid, the separator doesn't (measured in Word).
         let frame = Frame { grid: self.grid, ..Frame::of_box(self.col_w) };
-        let (sep_h, sep) = self.endnote_separator(eng, false);
+        let (sep_h, _) = self.endnote_separator(eng, false, None);
         for (i, note) in notes.into_iter().enumerate() {
             let mut tmp = Vec::new();
             let h = layout_unpaged(
@@ -5653,7 +5654,12 @@ impl<'a> Paginator<'a> {
                 if self.y + sep_h + first_h > limit && !self.at_top {
                     self.new_page(eng, false);
                 }
-                self.push_separator(sep_h, &sep);
+                let (_, sep) = self.endnote_separator(eng, false, Some((self.col_x, self.y)));
+                for it in &sep {
+                    self.push(it.clone());
+                }
+                self.y += sep_h;
+                self.at_top = false;
             } else if self.y + first_h > limit && !self.at_top {
                 self.continue_endnotes(eng);
             }
@@ -5695,13 +5701,10 @@ impl<'a> Paginator<'a> {
     /// Starts the next page of endnotes beneath the continuation separator.
     fn continue_endnotes(&mut self, eng: &mut Engine) {
         self.new_page(eng, false);
-        let (h, sep) = self.endnote_separator(eng, true);
-        self.push_separator(h, &sep);
-    }
-
-    fn push_separator(&mut self, h: f32, items: &[Item]) {
-        for it in items {
-            self.push(offset(it, self.col_x, self.y));
+        let (h, _) = self.endnote_separator(eng, true, None);
+        let (_, sep) = self.endnote_separator(eng, true, Some((self.col_x, self.y)));
+        for it in &sep {
+            self.push(it.clone());
         }
         self.y += h;
         self.at_top = false;
@@ -5711,11 +5714,11 @@ impl<'a> Paginator<'a> {
     /// them out as ordinary paragraphs, without the first one's space before. The line has the
     /// position and thickness of the font's strikeout (measured in Word); the continuation
     /// separator's spans the column.
-    fn endnote_separator(&self, eng: &mut Engine, continued: bool) -> (f32, Vec<Item>) {
-        self.note_separator(eng, &self.doc.endnote_separators[continued as usize], self.col_w, continued, true)
+    fn endnote_separator(&self, eng: &mut Engine, continued: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
+        self.note_separator(eng, &self.doc.endnote_separators[continued as usize], self.col_w, continued, true, at)
     }
 
-    fn note_separator(&self, eng: &mut Engine, blocks: &[Block], width: f32, continued: bool, drop_before: bool) -> (f32, Vec<Item>) {
+    fn note_separator(&self, eng: &mut Engine, blocks: &[Block], width: f32, continued: bool, drop_before: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
         let mut tmp = Vec::new();
         let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), width, &mut Counter::default(), None, None, &mut tmp);
         let before = if drop_before {
@@ -5744,8 +5747,19 @@ impl<'a> Paginator<'a> {
                 let scale = 1.0 / 0.12f32;
                 let thick = (thick_pt * scale + 0.5).floor().max(1.0);
                 let bottom = ((up - thick_pt) * scale + 0.5).floor();
-                let (x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
-                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * 0.12, w, h: thick * 0.12, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
+                let (mut x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
+                let mut y = pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * 0.12;
+                if let Some((ox, oy)) = at {
+                    x += ox;
+                    // The rule sits off the line's whole-dot baseline, which Word rounds itself.
+                    let mut parts = line.parts;
+                    parts.before = 0.0;
+                    let top = quire_place::from_points(oy + pp.oy - before + line.top);
+                    let after = if o.line as usize + 1 == pp.layout.lines.len() { quire_place::from_points(pp.after) } else { 0.0 };
+                    let base = parts.baseline(top, after) as f32;
+                    y = (base - bottom - thick) * 0.12;
+                }
+                lines.push(Item::Line { x, y, w, h: thick * 0.12, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
             }
         }
         (h - before, lines)
