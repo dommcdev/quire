@@ -453,13 +453,30 @@ impl Ctx<'_> {
         // Only JPEGs are smoothed when enlarged (measured in Word).
         let raster = |r: Option<(u32, u32, Vec<u8>)>| r.map(|(w, h, px)| Image::from_rgba8(px, w, h));
         let img = if bytes.starts_with(b"\x89PNG") {
-            // Word's lossless 8-bit PNGs floor-premultiply their samples and
-            // put the black matte in the soft mask (e34–e37 PDF probes).
-            Image::from_png_with_black_matte(data()).ok()
+            // Word's lossless PNG rules: 1-bit gray, /Indexed palettes (>265 px,
+            // bpc 1/4/8 without tRNS), 8-bit L -> RGB, floor-premultiplied RGBA/LA/tRNS
+            // with black-matte soft mask, and stripped profiles (P3/P6 probes).
+            picture_pixels::png_lossless_info(bytes)
+                .map(|(sz, cs, alpha)| {
+                    Image::from_word_lossless(data(), sz, cs, alpha, picture_pixels::png_lossless)
+                })
+                .or_else(|| Image::from_png(data(), false).ok())
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
             Image::from_jpeg_reencoded(data(), picture_pixels::jpeg).ok()
         } else if bytes.starts_with(b"GIF8") {
-            Image::from_gif(data(), false).ok()
+            // Word's GIF rules: /Indexed (>265 px) with >=4 palette entries and
+            // 1-bit soft mask + white transparent entry for tRNS; tiny GIFs expand to RGB.
+            picture_pixels::gif_lossless_info(bytes)
+                .map(|(sz, alpha)| {
+                    Image::from_word_lossless(
+                        data(),
+                        sz,
+                        krilla::image::ImageColorspace::Rgb,
+                        alpha,
+                        picture_pixels::gif_lossless,
+                    )
+                })
+                .or_else(|| Image::from_gif(data(), false).ok())
         } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
             Image::from_webp(data(), false).ok()
         } else if quire_formats::metafile::is_metafile(bytes) {

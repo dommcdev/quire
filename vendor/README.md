@@ -9,7 +9,7 @@
 - `Font::new_with_widths` replaces the widths in `/Widths`. Ordinary runs in that font take them into account and stay where they were.
 - `Image::from_jpeg_reencoded` runs Quire's JPEG codec on the same deferred workers as other image processing.
 - `Image::from_jpeg_resized` and `Image::from_png_resized` run Quire's Word-exact downsampling codecs on those same deferred workers.
-- `Image::from_png_with_black_matte` writes floor-premultiplied RGB and a black-matte soft mask for 8-bit PNG alpha.
+- `Image::from_word_lossless` encodes lossless PNGs and GIFs on those deferred workers with Word's colour spaces, `/Indexed` palettes, 1-bit greyscale, and 1-bit/8-bit soft masks.
 
 Whatever uses none of these is written as before.
 

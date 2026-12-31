@@ -16,6 +16,7 @@ skrifa.workspace = true
 krilla = { version = "0.8", default-features = false, features = ["raster-images", "rayon"] }
 libjpeg-turbo-rs = "0.10.3"
 png = "0.18.1"
+gif = "0.14.2"
 
 [[test]]
 name = "all"

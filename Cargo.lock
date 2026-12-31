@@ -4098,6 +4098,7 @@ dependencies = [
 name = "quire-pdf"
 version = "0.9.0"
 dependencies = [
+ "gif",
  "krilla",
  "libjpeg-turbo-rs",
  "parley",

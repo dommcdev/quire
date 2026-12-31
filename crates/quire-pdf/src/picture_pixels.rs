@@ -2,9 +2,13 @@
 
 use std::io::Cursor;
 
-use krilla::image::ImageColorspace;
+use krilla::image::{ImageColorspace, WordLossless};
 use libjpeg_turbo_rs::{compress, probe, ColorSpace, Decoder, PixelFormat, Subsampling};
 use png::{BitDepth, ColorType, Transformations};
+
+/// Word expands palette PNGs and GIFs to `/DeviceRGB` when `width * height <= 265`
+/// and keeps `/Indexed /DeviceRGB` from `266` pixels upward (`r3_p6a`..`r3_p6k`).
+const TINY_INDEXED_MAX_PIXELS: u64 = 265;
 
 /// Word switches from 2-tap point bilinear (`<= 419`) to separable Fant area
 /// averaging (`>= 420`) on the source picture's largest dimension
@@ -341,6 +345,276 @@ pub(super) fn png_resized(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Op
             Ok((q, Some(smask)))
         }
         other => Err(format!("unsupported png color type: {other:?}")),
+    }
+}
+
+/// Header check for Word's lossless PNG colour-space, palette, and 1-bit rules.
+/// Rejects 16-bit and animated PNGs so they stay on krilla's fallback decoder.
+pub(super) fn png_lossless_info(source: &[u8]) -> Option<((u32, u32), ImageColorspace, bool)> {
+    let mut decoder = png::Decoder::new(Cursor::new(source));
+    decoder.set_transformations(Transformations::IDENTITY);
+    let reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if info.width == 0
+        || info.height == 0
+        || info.animation_control.is_some()
+        || info.bit_depth == BitDepth::Sixteen
+    {
+        return None;
+    }
+    let has_trns = info.trns.is_some();
+    if info.color_type == ColorType::Grayscale && info.bit_depth == BitDepth::One && !has_trns {
+        return Some(((info.width, info.height), ImageColorspace::Luma, false));
+    }
+    let has_alpha = matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) || has_trns;
+    Some(((info.width, info.height), ImageColorspace::Rgb, has_alpha))
+}
+
+/// Decode a non-resampled PNG following Word's confirmed P3/P6 rules:
+/// - 1-bit opaque greyscale stays `/DeviceGray` 1 bpc MSB-first packed bits.
+/// - Palette PNGs without `tRNS` (`w * h > 265`, bit depth 1/4/8) stay `/Indexed /DeviceRGB`.
+/// - 2-bit palettes, tiny palettes (`<= 265 px`), and 8-bit `L` expand to `/DeviceRGB` 8 bpc.
+/// - RGBA, LA, and `tRNS` PNGs floor-premultiply RGB with an 8-bit `/Matte [0 0 0]` `/SMask`
+///   (omitted if all alpha == 255). ICC/gAMA/sRGB profiles are ignored.
+pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
+    let mut probe_dec = png::Decoder::new(Cursor::new(source));
+    probe_dec.set_transformations(Transformations::IDENTITY);
+    let mut reader = probe_dec.read_info().map_err(|e| e.to_string())?;
+    let info = reader.info();
+    let (w, h) = (info.width, info.height);
+    let raw_ct = info.color_type;
+    let raw_bd = info.bit_depth;
+    let has_trns = info.trns.is_some();
+    let pixels = u64::from(w) * u64::from(h);
+
+    if raw_ct == ColorType::Grayscale && raw_bd == BitDepth::One && !has_trns {
+        let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+        let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        return Ok(WordLossless {
+            color: buf[..frame.buffer_size()].to_vec(),
+            bpc: 1,
+            palette: None,
+            alpha: None,
+            alpha_bpc: 8,
+            black_matte: false,
+        });
+    }
+
+    if raw_ct == ColorType::Indexed
+        && !has_trns
+        && pixels > TINY_INDEXED_MAX_PIXELS
+        && matches!(raw_bd, BitDepth::One | BitDepth::Four | BitDepth::Eight)
+        && let Some(plte) = info.palette.as_deref()
+        && plte.len() >= 3
+        && plte.len() % 3 == 0
+        && plte.len() <= 768
+    {
+        let palette = plte.to_vec();
+        let bpc = raw_bd as u8;
+        let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+        let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        return Ok(WordLossless {
+            color: buf[..frame.buffer_size()].to_vec(),
+            bpc,
+            palette: Some(palette),
+            alpha: None,
+            alpha_bpc: 8,
+            black_matte: false,
+        });
+    }
+
+    let mut exp_dec = png::Decoder::new(Cursor::new(source));
+    exp_dec.set_transformations(Transformations::EXPAND);
+    let mut reader = exp_dec.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+    let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let data = &buf[..frame.buffer_size()];
+
+    match frame.color_type {
+        ColorType::Rgb => Ok(WordLossless {
+            color: data.to_vec(),
+            bpc: 8,
+            palette: None,
+            alpha: None,
+            alpha_bpc: 8,
+            black_matte: false,
+        }),
+        ColorType::Grayscale => {
+            let mut rgb = Vec::with_capacity(data.len() * 3);
+            for &g in data {
+                rgb.extend_from_slice(&[g, g, g]);
+            }
+            Ok(WordLossless {
+                color: rgb,
+                bpc: 8,
+                palette: None,
+                alpha: None,
+                alpha_bpc: 8,
+                black_matte: false,
+            })
+        }
+        ColorType::Rgba | ColorType::GrayscaleAlpha => {
+            let comps = if frame.color_type == ColorType::Rgba { 4 } else { 2 };
+            let px_count = data.len() / comps;
+            let mut rgb = Vec::with_capacity(px_count * 3);
+            let mut alpha = Vec::with_capacity(px_count);
+            for p in data.chunks_exact(comps) {
+                let a = p[comps - 1];
+                let c = if comps == 2 { [p[0]; 3] } else { [p[0], p[1], p[2]] };
+                rgb.extend(c.map(|v| (u16::from(v) * u16::from(a) / 255) as u8));
+                alpha.push(a);
+            }
+            let alpha = alpha.iter().any(|&a| a != 255).then_some(alpha);
+            let black_matte = alpha.is_some();
+            Ok(WordLossless {
+                color: rgb,
+                bpc: 8,
+                palette: None,
+                alpha,
+                alpha_bpc: 8,
+                black_matte,
+            })
+        }
+        other => Err(format!("unsupported png color type: {other:?}")),
+    }
+}
+
+/// Header check for Word's single-frame GIF rules.
+pub(super) fn gif_lossless_info(source: &[u8]) -> Option<((u32, u32), bool)> {
+    let decoder = gif::DecodeOptions::new().read_info(source).ok()?;
+    let (w, h) = (u32::from(decoder.width()), u32::from(decoder.height()));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some(((w, h), true))
+}
+
+/// Decode a single-frame GIF following Word's confirmed P3/P6 rules:
+/// - `w * h > 265`: `/Indexed /DeviceRGB` 8 bpc, palette padded to `>= 4` entries;
+///   when `tRNS` is present, transparent entry becomes `FFFFFF` and a 1-bit `/DeviceGray`
+///   `/SMask` (MSB-first packed rows, no `/Matte`) is emitted even if unused.
+/// - `w * h <= 265`: expanded `/DeviceRGB` 8 bpc with 8-bit `/Matte [0 0 0]` `/SMask`
+///   when any pixel is transparent.
+pub(super) fn gif_lossless(source: &[u8]) -> Result<WordLossless, String> {
+    let mut opts = gif::DecodeOptions::new();
+    opts.set_color_output(gif::ColorOutput::Indexed);
+    let mut decoder = opts.read_info(source).map_err(|e| e.to_string())?;
+    let screen_w = usize::from(decoder.width());
+    let screen_h = usize::from(decoder.height());
+    let bg = decoder.bg_color().map(|b| b as u8);
+    let global_pal = decoder.global_palette().map(|p| p.to_vec());
+    let frame = decoder
+        .read_next_frame()
+        .map_err(|e| e.to_string())?
+        .ok_or("GIF image has no frames")?;
+    let pal_src = frame
+        .palette
+        .as_deref()
+        .or(global_pal.as_deref())
+        .ok_or("GIF image has no palette")?;
+    if pal_src.len() < 3 || pal_src.len() % 3 != 0 {
+        return Err("GIF palette is invalid".to_string());
+    }
+    let indices: Vec<u8> = if frame.left == 0
+        && frame.top == 0
+        && usize::from(frame.width) == screen_w
+        && usize::from(frame.height) == screen_h
+        && frame.buffer.len() == screen_w * screen_h
+    {
+        frame.buffer.as_ref().to_vec()
+    } else {
+        let fill = frame.transparent.or(bg).unwrap_or(0);
+        let mut out = vec![fill; screen_w * screen_h];
+        let (fl, ft, fw, fh) = (
+            usize::from(frame.left),
+            usize::from(frame.top),
+            usize::from(frame.width),
+            usize::from(frame.height),
+        );
+        for y in 0..fh {
+            let dy = ft + y;
+            if dy >= screen_h {
+                break;
+            }
+            for x in 0..fw {
+                let dx = fl + x;
+                if dx >= screen_w {
+                    break;
+                }
+                if let Some(&idx) = frame.buffer.get(y * fw + x) {
+                    out[dy * screen_w + dx] = idx;
+                }
+            }
+        }
+        out
+    };
+
+    let pixels = (screen_w as u64) * (screen_h as u64);
+    if pixels > TINY_INDEXED_MAX_PIXELS {
+        let max_idx = indices.iter().copied().max().unwrap_or(0) as usize;
+        let need_entries = (max_idx + 1)
+            .max(frame.transparent.map_or(0, |t| usize::from(t) + 1))
+            .max(4)
+            .min(256);
+        let mut pal = pal_src[..pal_src.len().min(768)].to_vec();
+        if pal.len() < need_entries * 3 {
+            pal.resize(need_entries * 3, 0);
+        }
+        let alpha = if let Some(t_idx) = frame.transparent {
+            let off = usize::from(t_idx) * 3;
+            if off + 3 <= pal.len() {
+                pal[off..off + 3].copy_from_slice(&[0xFF, 0xFF, 0xFF]);
+            }
+            let row_bytes = screen_w.div_ceil(8);
+            let mut mask = vec![0u8; screen_h * row_bytes];
+            for y in 0..screen_h {
+                let srow = &indices[y * screen_w..(y + 1) * screen_w];
+                let mrow = &mut mask[y * row_bytes..(y + 1) * row_bytes];
+                for (x, &idx) in srow.iter().enumerate() {
+                    if idx != t_idx {
+                        mrow[x >> 3] |= 0x80 >> (x & 7);
+                    }
+                }
+            }
+            Some(mask)
+        } else {
+            None
+        };
+        Ok(WordLossless {
+            color: indices,
+            bpc: 8,
+            palette: Some(pal),
+            alpha,
+            alpha_bpc: 1,
+            black_matte: false,
+        })
+    } else {
+        let mut rgb = Vec::with_capacity(indices.len() * 3);
+        let mut alpha = Vec::with_capacity(indices.len());
+        for &idx in &indices {
+            if frame.transparent == Some(idx) {
+                rgb.extend_from_slice(&[0, 0, 0]);
+                alpha.push(0);
+            } else {
+                let off = usize::from(idx) * 3;
+                if off + 3 <= pal_src.len() {
+                    rgb.extend_from_slice(&pal_src[off..off + 3]);
+                } else {
+                    rgb.extend_from_slice(&[0, 0, 0]);
+                }
+                alpha.push(255);
+            }
+        }
+        let alpha = alpha.iter().any(|&a| a != 255).then_some(alpha);
+        let black_matte = alpha.is_some();
+        Ok(WordLossless {
+            color: rgb,
+            bpc: 8,
+            palette: None,
+            alpha,
+            alpha_bpc: 8,
+            black_matte,
+        })
     }
 }
 
