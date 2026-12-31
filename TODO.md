@@ -12,6 +12,10 @@ As of 31 December 2026 (v0.9.0), 542 of 2,235 real documents match Word's PDF ex
 4. Run `../quire-corpus/sweep/check.sh BRANCH` before merging a branch. It must report `worse 0`. Read the code too. Afterwards move `swarm/main` to `main`, push both and run `python3 tools/gate.py baseline`.
 5. Word runs in a Windows VM: see [the reference environment](docs/reference-environment.md). Its updates stay off.
 
+## Now: remove unmeasured workarounds
+
+PLAN.md decision 18. Four branches, `clean-flow-a`, `clean-flow-b`, `clean-table` and `clean-text`, follow `../quire-corpus/sweep/cleanup/BRIEF.md`. The list below waits until they are merged, and its counts will change.
+
 ## Next, by number of documents
 
 Documents where only this is wrong, so fixing it makes them exact:
@@ -23,8 +27,6 @@ Documents where only this is wrong, so fixing it makes them exact:
 - [ ] **Line heights and spacing** (16, and more together with others).
 
 Then the measured rules that aren't built: the document grid, vertical alignment, how notes split, and rows split across pages (after cells that span columns).
-
-- [ ] **Clean up old rules.** Turn off each layout rule from before 28 December 2026 in turn and see which documents change. Delete it if none do. Otherwise measure it properly or label it as a workaround. Suggested to Dominic, not approved yet.
 
 ## Keep for later
 

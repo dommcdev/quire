@@ -21,6 +21,7 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 15. **A part of a file that wasn't edited is written back as it was**, and edits keep the source's run cuts, because Word places text a little differently depending on them.
 16. **Tests compare using exactly the font files Word had** (`quire-corpus/fonts/reference.conf`). Outside tests, Quire uses the fonts people have installed.
 17. **PDF pictures are encoded as Word does it**, including its JPEG recompression, so that pixels match.
+18. **Unmeasured workarounds go** (31 December 2026). Layout keeps the published standards and what was thoroughly measured in Word. Everything else is removed, even where exact documents get worse. The old code is at the tag `before-cleanup`, and `docs/removed/` lists what went, as leads for later measurements. Building new rules waits until this is done.
 
 ## Why we restarted · 28 December 2026
 
