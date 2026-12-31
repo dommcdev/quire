@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 549 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 556 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -19,7 +19,7 @@ Documents where only this is wrong, so fixing it makes them exact:
 - [ ] **Letters** (122): the space between letters. Then line starts (25, and 33 with both).
 - [ ] **Table lines** (67): paragraph borders, cell shading, joins, theme colours.
 - [ ] **Pixels only** (56): same layout, different pixels. Not sorted by cause yet.
-- [ ] **Pictures** (about 60, for content or position): pictures printed smaller than their pixels, wrapping, text boxes. Rules are in [word-images.md](docs/research/word-images.md).
+- [ ] **Pictures** (about 60, for content or position): cropped and small pictures that Word shrinks, wrapping, text boxes. Rules are in [word-images.md](docs/research/word-images.md).
 - [ ] **Line heights and spacing** (16, and more together with others).
 
 Then the measured rules that aren't built: the document grid, vertical alignment, how notes split, and rows split across pages (after cells that span columns).
