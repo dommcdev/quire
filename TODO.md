@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 542 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 549 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -26,6 +26,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 
 ## Keep for later
 
+- `lo/ooxmlexport__fdo82123.docx` was exact until in-line pictures were cut at their line's printed box (31 December 2026): Quire cuts its picture 0.04 pt too high, and Word doesn't cut it. Three more documents aren't cut in Word either. The cause is unknown.
 - Saving a DOCX still takes links and references apart that go on past a paragraph. `docx/stretch.rs` stops counting there.
 - The result of a field Quire works out (`PAGE`, `SEQ`, `PAGEREF`, plain `REF`) is still one object, so nothing can be typed inside it, and formatting applies to all of it.
 - Rare losses once a header or footer is edited (the body has them on every save): `w:displacedByCustomXml`, bookmarks that end between a table and a paragraph, `w:cr` (saved as `w:br`), the row and cell properties of a few tables and fractions in line spacing. A tracked change on a tracked paragraph mark (`tdf123460`) changes on every save.
