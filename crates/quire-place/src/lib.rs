@@ -250,11 +250,13 @@ fn advances_with_pictures(glyphs: &[Glyph], picture: &[bool], sync_at: &[bool], 
 
 /// Text after a tab, up to the next one (rule 9): a piece of its own, whose correction starts afresh.
 /// Writes its advances to `out` and returns its start relative to the text area's printed edge.
-/// `stop` is the tab stop's exact distance from that edge, in dots; `align` is the stop's own.
+/// `stop` is the tab stop's exact distance from that edge, in dots; `align` is the stop's own. Spaces
+/// that end the text don't count at a centred or right stop.
 pub fn place_after_tab(glyphs: &[Glyph], stop: f64, align: Align, out: &mut Vec<i32>) -> i32 {
     out.clear();
     advances(glyphs.len(), out, |i| (glyphs[i].exact, glyphs[i].native));
-    let width: i32 = out.iter().sum();
+    let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
+    let width: i32 = out[..shown].iter().sum();
     match align {
         Align::Right => dots(stop) - width,
         Align::Center => dots(stop) - width.div_euclid(2),
@@ -287,12 +289,6 @@ fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32))
         out[i - 1] -= printed - round(x * SCALE);
         start = i;
     }
-}
-
-/// The corrected width of a piece that fits in one printer correction window.
-pub fn single_window_width(exact: f64) -> Option<i32> {
-    let width = round(exact * SCALE);
-    (width <= CAP).then_some(width)
 }
 
 /// What widening a space by `more` dots adds to its starting advance (rule 7).

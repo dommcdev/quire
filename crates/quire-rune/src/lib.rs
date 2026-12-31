@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use quire_layout::print::{Bar, PrintedGlyph, dots_to_points};
+use quire_layout::print::{Advances, Bar, PrintedGlyph, dots_to_points};
 use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaLayout, ParaPlace};
 use quire_model::*;
 use rune::text::{ExternalFont, ExternalGlyph, Icon};
@@ -182,7 +182,7 @@ struct Letters {
 }
 
 /// How text by itself stands.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Placing {
     /// As laid out.
     Exact,
@@ -190,6 +190,8 @@ enum Placing {
     Dots,
     /// The same, this many for each letter.
     Step(i32),
+    /// The same, as many as its line gave each.
+    Each(Vec<i32>),
 }
 
 /// Glyphs of one font, in points from the start of their text's baseline.
@@ -214,8 +216,12 @@ impl Letters {
             return runs.clone();
         }
         let shaped = shaper.glyph_runs(s, st);
-        let step = if let Placing::Step(dots) = placing { Some(dots) } else { None };
-        let dots = if placing == Placing::Exact || !st.prints(s) { None } else { st.alone(s, &shaped, step) };
+        let dots = match &placing {
+            Placing::Exact => None,
+            Placing::Dots => st.alone(s, &shaped, Advances::Own),
+            Placing::Step(dots) => st.alone(s, &shaped, Advances::Step(*dots)),
+            Placing::Each(dots) => st.alone(s, &shaped, Advances::Each(dots)),
+        };
         let mut runs: Vec<Run> = Vec::new();
         for r in shaped {
             let (data, id) = r.font.data.clone().into_raw_parts();
@@ -306,10 +312,10 @@ fn letters(s: &str, st: &DrawStyle, placing: Placing, x: f32, baseline: f32, k: 
         }
         return;
     }
-    let runs = LETTERS.with_borrow_mut(|l| l.shape(s, st, placing));
     let base = baseline - st.shift;
     // (Of text on whole dots, the start is on one too.)
     let x = if placing == Placing::Exact || !st.prints(s) { x } else { whole_dots(x) };
+    let runs = LETTERS.with_borrow_mut(|l| l.shape(s, st, placing));
     let make = |dx: f32, dy: f32, col: Color| {
         runs.iter().map(move |r| {
             let scale = st.scale_x * r.squeeze;
@@ -531,7 +537,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
         let line = &pl.lines[li];
         let exact = pp.line_top(li) + line.baseline;
         let baseline = if turned { exact } else { pp.baseline(li) };
-        let alone = if turned { Placing::Exact } else { Placing::Dots };
+        let alone = || if turned { Placing::Exact } else { Placing::Dots };
         if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
@@ -544,7 +550,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
             if let Some((media, h)) = &label.picture {
                 images.push(image_el(host, media, None, pp.x + lx, baseline - h, label.width, *h, k));
             }
-            letters(&label.text, &label.style, alone, pp.marker_x(*lx, turned) + label.dx, baseline, k, out);
+            letters(&label.text, &label.style, alone(), pp.marker_x(*lx, turned) + label.dx, baseline, k, out);
             underline(&label.style, &[(*lx, label.width)], pp.x, baseline, k, out);
             if let Some((x, w)) = quire_layout::label_strike(pl) {
                 strike(&label.style, pp.x + x, w, baseline, k, out);
@@ -562,7 +568,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
                 continue;
             }
             let st = DrawStyle { letter_spacing: st.letter_spacing + extra / st.scale_x, ..st.clone() };
-            letters(&text, &st, alone, pp.x + x, baseline, k, out);
+            letters(&text, &st, alone(), pp.x + x, baseline, k, out);
         }
         for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
             for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
@@ -631,7 +637,8 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
                     let x = pp.text_object_x(printed, o.index, o.x);
-                    letters(o.field_words.as_deref().unwrap_or(t), st, alone, x, baseline, k, out);
+                    let placing = if turned { Placing::Exact } else { Placing::Each(ParaPlace::field_advances(printed, o)) };
+                    letters(o.field_words.as_ref().map_or(t, |w| &w.text), st, placing, x, baseline, k, out);
                 }
                 Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                     let x0 = pp.x + o.x;

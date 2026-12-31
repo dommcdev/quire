@@ -312,13 +312,21 @@ impl Frag {
     }
 }
 
+/// Words of a field, which are laid out one by one and drawn together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldWords {
+    pub text: String,
+    /// How many objects they are.
+    pub parts: usize,
+}
+
 /// An object placed on a line.
 #[derive(Clone, Debug)]
 pub struct ObjPlace {
     pub line: u32,
     pub index: u16,
-    /// The words of this field that share a line, put back together for drawing.
-    pub field_words: Option<String>,
+    /// Its field's words from here on this line, if there are more than one.
+    pub field_words: Option<FieldWords>,
     pub x: f32,
     pub w: f32,
     /// How much higher than its line's baseline it stands.
@@ -1076,7 +1084,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         // A hyphenation point: usable only if the hyphen itself still fits, which on
                         // a justified line may take the same space compression as a whole word.
                         let overflow = x + hyph_w(j) - right_edge;
-                        overflow <= FIT || geom.align == Align::Justify && geom.compress_justify && !has_more_segs && squeezable(cl, overflow, seg_start..j, last_break, &xs, &advs, right_edge)
+                        overflow <= FIT || geom.align == Align::Justify && geom.compress_justify && !has_more_segs && squeezable(&shaped, overflow, seg_start..j, last_break, &xs, &advs, right_edge)
                     } {
                         last_break = Some(j);
                     }
@@ -1234,7 +1242,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 reach += extra(j);
-                if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + FIT && !is_floating(&shaped, c) {
+                if forced.is_none() && x + reach + adv + room(j) - units_of(shaped.field_space(c)) > eff_right - kept_free + FIT && !is_floating(&shaped, c) {
                     if (geom.align == Align::Justify || geom.legacy && geom.east_asian)
                         && !has_more_segs
                         && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
@@ -1272,13 +1280,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             rem_w += advs[wend] + if wend > j { extra(wend) + room_before(wend, seg_start) } else { 0 };
                             wend += 1;
                         }
-                        let overflow = (x + reach + rem_w + room(wend - 1)) - right_edge;
+                        let overflow = (x + reach + rem_w + room(wend - 1)) - units_of(shaped.field_space(&cl[wend - 1])) - right_edge;
                         let mut end = wend;
                         while end < n && cl[end].kind == Kind::Space {
                             end += 1;
                         }
                         let ends_with_break = end < n && matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
-                        if wend > j && overflow > 0 && squeezable(cl, overflow, seg_start..j, last_break, &xs, &advs, right_edge) {
+                        if wend > j && overflow > 0 && squeezable(&shaped, overflow, seg_start..j, last_break, &xs, &advs, right_edge) {
                             for k in j..wend {
                                 if k > j {
                                     x += room_before(k, seg_start);
@@ -1391,6 +1399,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             if hyph && idx + 1 == seg_ranges.len() {
                 seg_right += hyph_w(range.end);
             }
+            if trim && content_end > s_start {
+                seg_right -= units_of(shaped.field_space(&cl[content_end - 1]));
+            }
             seg_right -= hung.unwrap_or(0);
             // (A line that runs on past the edge has no room to share out.)
             let free = if s_right_edge < FAR { s_right_edge - seg_right } else { 0 };
@@ -1446,10 +1457,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let mut total = 0;
                 let mut first_width = 0;
                 let mut unequal = false;
-                for k in (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space) {
-                    if spaces == 0 { first_width = advs[k]; }
-                    unequal |= advs[k] != first_width;
-                    total += advs[k].max(0);
+                // (Those a field's word ends with too, but not the line.)
+                let space_width = |k: usize, adv: i32| space_width(&shaped, k, adv).filter(|_| cl[k].kind == Kind::Space || k + 1 < content_end);
+                for width in (after_tab..content_end).filter_map(|k| space_width(k, advs[k])) {
+                    if spaces == 0 { first_width = width; }
+                    unequal |= width != first_width;
+                    total += width.max(0);
                     spaces += 1;
                 }
                 // The room between scripts stretches as spaces do (measured in Word).
@@ -1505,8 +1518,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             add += per;
                         }
                         xs[k] += whole_units(add);
-                        if cl[k].kind == Kind::Space && k < content_end {
-                            let own = f64::from(advs[k]);
+                        if k < content_end && let Some(own) = space_width(k, advs[k]) {
+                            let own = f64::from(own);
                             let more = (own * ratio + per).max(-own);
                             advs[k] += whole_units(add + more) - whole_units(add);
                             add += more;
@@ -2242,18 +2255,28 @@ fn out_of_stops(geom: &ParaGeom, x: f32, right_edge: f32) -> bool {
     d > 0.0 && ((x + EPS) / d).floor() * d + d > right_edge + EPS && !geom.tabs.iter().any(own)
 }
 
-/// Whether `c` is a horizontal rule.
+/// The width of space `k`, `adv` wide, or of the spaces a field's word ends with.
+fn space_width(shaped: &Shaped, k: usize, adv: i32) -> Option<i32> {
+    let c = &shaped.clusters[k];
+    if c.kind == Kind::Space { Some(adv) } else { Some(units_of(shaped.field_space(c))).filter(|&w| w > 0) }
+}
+
 /// Whether the spaces of a justified line can shrink by `over` for more text after `line`: by at most a
 /// quarter, and half of what they'd be stretched by if it ended at `last_break` (measured in Word). Only
 /// those after the last tab do.
-fn squeezable(cl: &[crate::shape::Cluster], over: i32, line: Range<usize>, last_break: Option<usize>, xs: &[i32], advs: &[i32], right: i32) -> bool {
+fn squeezable(shaped: &Shaped, over: i32, line: Range<usize>, last_break: Option<usize>, xs: &[i32], advs: &[i32], right: i32) -> bool {
+    let cl = &shaped.clusters;
     let from = line.clone().rev().find(|&k| cl[k].kind == Kind::Tab).map_or(line.start, |k| k + 1);
-    let spaces = |to: usize| (from..to).filter(|&k| cl[k].kind == Kind::Space);
+    let spaces = |to: usize| (from..to).filter_map(|k| space_width(shaped, k, advs[k]));
     let kept = (from..last_break.unwrap_or(line.end).min(line.end)).rev().find(|&k| cl[k].kind != Kind::Space).map_or(from, |k| k + 1);
-    let stretched = f64::from(right - xs[kept.min(line.end - 1)]) / spaces(kept).count() as f64;
-    over * 4 <= spaces(line.end).map(|k| advs[k]).sum() && f64::from(over) / spaces(line.end).count() as f64 <= stretched / 2.0
+    // (The spaces a field's word ends with aren't kept.)
+    let left = if kept > from { units_of(shaped.field_space(&cl[kept - 1])) } else { 0 };
+    let end = if left > 0 { xs[kept - 1] + advs[kept - 1] - left } else { xs[kept.min(line.end - 1)] };
+    let stretched = f64::from(right - end) / (spaces(kept).count() - usize::from(left > 0)) as f64;
+    over * 4 <= spaces(line.end).sum() && f64::from(over) / spaces(line.end).count() as f64 <= stretched / 2.0
 }
 
+/// Whether `c` is a horizontal rule.
 fn is_rule(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Shape { rule: true, .. })))
 }
@@ -2344,7 +2367,11 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
             number |= ch.is_ascii_digit();
         }
         w += adv;
-        trailing = if c.kind == Kind::Space && align != TabAlign::Decimal { trailing + adv } else { 0 };
+        trailing = match c.kind {
+            _ if align == TabAlign::Decimal => 0,
+            Kind::Space => trailing + adv,
+            _ => units_of(shaped.field_space(c)),
+        };
     }
     // In a bidi paragraph the distance to the stop is measured from the right.
     // A preceding RTL label stays on that side, then Word counts the decimal
@@ -2522,18 +2549,16 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     && cl[k - 1].start == c.start
                     && !c.is_rtl()
                     && (xs[k - 1] + advs[k - 1] - xs[k]).abs() < EPS
-                    && shaped.field_text.contains(&o)
+                    && shaped.field_letters(o).is_some()
                     && let Some(last) = objs.last_mut()
                     && let Some(ObjBox::Text { text: first, style: own, .. }) = shaped.objects.get(last.index as usize)
                     && let Some(ObjBox::Text { text, style, .. }) = shaped.objects.get(o as usize)
                     && own == style
-                    && let st = &shaped.styles[*style as usize]
-                    // The starting advances of made-up faces have not been measured here.
-                    && !st.metrics.is_some_and(|family| crate::word_fonts::made_from(family, st.bold, st.italic).is_some())
-                    && st.prints(first)
-                    && st.prints(text)
+                    && shaped.field_letters(last.index).is_some()
                 {
-                    last.field_words.get_or_insert_with(|| first.to_string()).push_str(text);
+                    let words = last.field_words.get_or_insert_with(|| FieldWords { text: first.to_string(), parts: 1 });
+                    words.text.push_str(text);
+                    words.parts += 1;
                     last.w = xs[k] + advs[k] - last.x;
                 } else {
                     objs.push(ObjPlace { line: li as u32, index: o, field_words: None, x: xs[k], w: advs[k], rise });

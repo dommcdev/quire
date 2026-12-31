@@ -582,8 +582,8 @@ pub struct Shaped {
     pub(crate) wrap_kerns: Vec<(u32, f32)>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
-    /// Objects that are field results, whose text joins a line's printer correction window.
-    pub(crate) field_text: Vec<u16>,
+    /// The letters of field results printed by the measured rules, by object.
+    pub(crate) field_letters: Vec<(u16, Vec<quire_place::Glyph>)>,
     /// Objects that are note marks or references.
     pub(crate) note_refs: Vec<u16>,
     /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
@@ -609,6 +609,18 @@ pub struct Shaped {
 }
 
 impl Shaped {
+    /// The letters of a field's word, if it's printed by the measured rules.
+    pub(crate) fn field_letters(&self, object: u16) -> Option<&[quire_place::Glyph]> {
+        self.field_letters.binary_search_by_key(&object, |f| f.0).ok().map(|i| &self.field_letters[i].1[..])
+    }
+
+    /// The width in points of the spaces a field's word ends with, which act as the text's do.
+    pub(crate) fn field_space(&self, c: &Cluster) -> f32 {
+        let Kind::Object(object) = c.kind else { return 0.0 };
+        let spaces = self.field_letters(object).unwrap_or_default().iter().rev().take_while(|g| g.space);
+        (spaces.map(|g| g.exact).sum::<f64>() * quire_place::DOT) as f32
+    }
+
     /// The text of each text object (a field result, note mark…) in paragraph order, a field
     /// broken into words for line breaking joined back together.
     pub fn object_texts(&self) -> Vec<String> {
@@ -1990,6 +2002,33 @@ impl Shaper {
             }
             clusters = out;
         }
+        // Fields' letters, shaped with all of the result, whose words wrap one by one.
+        let mut field_letters: Vec<(u16, Vec<quire_place::Glyph>)> = Vec::new();
+        let field = |c: &Cluster| match c.kind {
+            Kind::Object(k) if field_text.contains(&k) => match objects.get(k as usize) {
+                Some(ObjBox::Text { text, style, .. }) => Some((c.start, k, text, *style)),
+                _ => None,
+            },
+            _ => None,
+        };
+        for part in clusters.chunk_by(|a, b| field(a).zip(field(b)).is_some_and(|(a, b)| a.0 == b.0 && a.3 == b.3)) {
+            let Some((.., style)) = field(&part[0]) else { continue };
+            let words: Vec<_> = part.iter().filter_map(field).collect();
+            let whole: String = words.iter().map(|w| &**w.2).collect();
+            let st = styles[style as usize].clone();
+            if !st.prints(&whole) {
+                continue;
+            }
+            let runs = self.glyph_runs(&whole, &st);
+            let Some(letters) = st.letters_of(&whole, &runs) else { continue };
+            let mut end = 0;
+            for (_, k, text, _) in words {
+                let start = end;
+                end += text.len();
+                field_letters.push((k, letters.iter().filter(|l| (start..end).contains(&l.0)).map(|l| l.1).collect()));
+            }
+        }
+        field_letters.sort_unstable_by_key(|f| f.0);
         // Fields' spaces, which size a line as little as those of the text do.
         let mut blank_fields = Vec::new();
         for c in &clusters {
@@ -2057,7 +2096,7 @@ impl Shaper {
             fonts,
             styles,
             objects,
-            field_text,
+            field_letters,
             note_refs: note_marks,
             blank_fields,
             form_blanks,

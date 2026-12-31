@@ -8,7 +8,7 @@ use quire_model::*;
 use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, snap};
 use rustc_hash::FxHashMap;
 
-use crate::para::{Frag, ParaLayout};
+use crate::para::{Frag, ObjPlace, ParaLayout};
 use crate::shape::{DrawStyle, Kind, ObjBox, Relief};
 use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
@@ -98,35 +98,33 @@ impl DrawStyle {
         Some(width)
     }
 
-    /// The printed advances of `text` standing by itself, whose letters have these widths in layout.
-    fn printed_advances(&self, text: &str, letters: &[(Range<usize>, f32)]) -> Option<Vec<i32>> {
-        if !self.prints(text) {
-            return None;
-        }
-        let glyphs: Vec<Glyph> = letters.iter().map(|(r, adv)| Some(self.glyph(text[r.clone()].chars().next()?, *adv, self.own_width(text, r.clone())))).collect::<Option<_>>()?;
-        let mut out = Vec::new();
-        quire_place::place_after_tab(&glyphs, 0.0, Side::Left, &mut out);
-        Some(out)
-    }
-
     /// Whether its underline is drawn at the measured place: a plain one of letters on the line.
     pub fn bar_lined(&self) -> bool {
         matches!(self.underline, Underline::Single | Underline::Double | Underline::Words) && self.shift == 0.0
     }
 
-    /// The printed advances of `text` standing by itself, shaped as `runs`; each is `step` dots if given.
-    pub fn alone(&self, text: &str, runs: &[GlyphRunOut], step: Option<i32>) -> Option<Vec<i32>> {
+    /// The letters of `text`, shaped as `runs`, and the bytes they start at.
+    pub(crate) fn letters_of(&self, text: &str, runs: &[GlyphRunOut]) -> Option<Vec<(usize, Glyph)>> {
         let [run] = runs else { return None };
         let plain = run.skew == 0.0 && run.squeeze == 1.0 && run.glyphs.iter().all(|g| g.2 == 0.0 && g.3 > 0.0);
-        if !plain || run.glyphs.len() != text.chars().count() && !self.ligatures {
+        if !plain || run.glyphs.len() != text.chars().count() && !self.ligatures || !self.prints(text) {
             return None;
         }
-        let widths: Vec<_> = run.glyphs.iter().map(|g| (g.4.clone(), g.3)).collect();
-        let mut advances = self.printed_advances(text, &widths)?;
-        if let Some(step) = step {
-            advances.fill(step);
-        }
-        Some(advances)
+        run.glyphs.iter().map(|g| Some((g.4.start, self.glyph(text[g.4.clone()].chars().next()?, g.3, self.own_width(text, g.4.clone()))))).collect()
+    }
+
+    /// The printed advances of `text` standing by itself, shaped as `runs`.
+    pub fn alone(&self, text: &str, runs: &[GlyphRunOut], advances: Advances) -> Option<Vec<i32>> {
+        let glyphs: Vec<Glyph> = self.letters_of(text, runs)?.into_iter().map(|g| g.1).collect();
+        Some(match advances {
+            Advances::Each(each) if each.len() == glyphs.len() => each.to_vec(),
+            Advances::Step(step) => vec![step; glyphs.len()],
+            _ => {
+                let mut out = Vec::new();
+                quire_place::place_after_tab(&glyphs, 0.0, Side::Left, &mut out);
+                out
+            }
+        })
     }
 
     /// Whether `text` standing by itself is printed by the measured rules.
@@ -221,8 +219,28 @@ pub struct PrintedLine {
     /// Whether each cluster is printed by them. The others are drawn as laid out.
     pub placed: Vec<bool>,
     pub glyphs: Vec<PrintedGlyph>,
-    /// Field text placed with the line's text: object index -> its x in dots from the text edge.
-    pub field_x: Vec<(u16, i32)>,
+    /// Its words of fields, and its note marks.
+    pub fields: Vec<PrintedField>,
+}
+
+/// Text of a field, placed as letters of its line, or a note mark.
+#[derive(Clone, Debug)]
+pub struct PrintedField {
+    pub object: u16,
+    /// In dots from the text's left edge.
+    pub x: i32,
+    /// Its glyphs' advances. Note marks have none.
+    pub advances: Vec<i32>,
+}
+
+/// How wide the letters of text by itself are printed.
+#[derive(Clone, Copy)]
+pub enum Advances<'a> {
+    Own,
+    /// All this many dots.
+    Step(i32),
+    /// Those its line gave them.
+    Each(&'a [i32]),
 }
 
 impl PrintedLine {
@@ -482,10 +500,16 @@ impl ParaPlace {
         dots(from_points(self.x))
     }
 
+    /// The advances its line gave the letters of a field's words.
+    pub fn field_advances(line: Option<&PrintedLine>, o: &ObjPlace) -> Vec<i32> {
+        let Some(line) = line else { return Vec::new() };
+        let first = line.fields.iter().position(|f| f.object == o.index).unwrap_or(line.fields.len());
+        line.fields[first..].iter().take(o.field_words.as_ref().map_or(1, |w| w.parts)).flat_map(|f| f.advances.iter().copied()).collect()
+    }
+
     /// A text object's printed origin, or its layout origin if it was not placed.
     pub fn text_object_x(&self, line: Option<&PrintedLine>, object: u16, x: f32) -> f32 {
-        line.and_then(|p| p.field_x.iter().find(|&&(index, _)| index == object))
-            .map_or(self.x + x, |&(_, x)| dots_to_points(self.edge() + x))
+        line.and_then(|p| p.fields.iter().find(|f| f.object == object)).map_or(self.x + x, |f| dots_to_points(self.edge() + f.x))
     }
 
     /// Where cluster `k` of line `li` starts and ends on the page, in points: where it's printed, or was
@@ -641,9 +665,9 @@ pub struct Printer<'a> {
 /// Letters that go one after another from one place.
 #[derive(Default)]
 struct Piece {
+    /// Of each glyph. Those of a field's word have the same.
     clusters: Vec<usize>,
     glyphs: Vec<Glyph>,
-    field: Option<u16>,
     /// A note mark or reference, with its native printed width in dots.
     note: Option<(u16, i32)>,
 }
@@ -672,26 +696,11 @@ impl<'a> Printer<'a> {
             edges: range.clone().map(|k| [at(pl.xs[k]), at(pl.xs[k] + pl.advs[k])]).collect(),
             placed: vec![false; range.len()],
             glyphs: Vec::new(),
-            field_x: Vec::new(),
+            fields: Vec::new(),
         };
         if geom.bidi || cl[range.clone()].iter().any(|c| c.level != 0) {
             return out;
         }
-        // Lines of left-aligned text and fields only are placed together: Word's correction
-        // window runs across field results as across letters (measured in Word).
-        let unified = geom.align == Align::Left
-            && geom.fill == 1.0
-            && pl.tabs.is_empty()
-            && !line.hyphen
-            && !(li == pl.lead && pl.label.is_some())
-            && line.beside.is_empty()
-            && cl[range.clone()].iter().all(|c| match c.kind {
-                Kind::Text | Kind::Space => true,
-                Kind::Object(idx) => sh.field_text.contains(&idx)
-                    && matches!(sh.objects.get(idx as usize), Some(ObjBox::Text { text, style, .. }) if !sh.styles[*style as usize].hidden && sh.styles[*style as usize].prints(text)),
-                _ => false,
-            });
-
         // Its letters, in pieces between tabs, objects and what isn't printed by the rules.
         let mut found = sh.glyphs.partition_point(|g| g.start < line.bytes.start);
         let mut pieces: Vec<Piece> = Vec::new();
@@ -712,15 +721,6 @@ impl<'a> Printer<'a> {
                 found += 1;
             }
             let ch = sh.text[c.start as usize..].chars().next().unwrap_or(' ');
-            if !unified && let Kind::Object(idx) = c.kind
-                && sh.field_text.contains(&idx)
-                && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
-                && !text.ends_with(' ')
-                && sh.styles[*style as usize].prints(text)
-                && let Some(x) = self.aligned_field(li, k, &range)
-            {
-                out.field_x.push((idx, x));
-            }
             let is_picture = match c.kind {
                 Kind::Object(idx) if !st.hidden => match sh.objects.get(idx as usize) {
                     Some(ObjBox::Image { floating, .. }) => {
@@ -746,34 +746,31 @@ impl<'a> Printer<'a> {
                 && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
                 && let Some(width) = sh.styles[*style as usize].native_advance(text)
             {
-                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), field: None, note: Some((idx, width)) });
+                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), note: Some((idx, width)) });
                 open = false;
                 whole = false;
                 pictures_ok = false;
                 end = pl.xs[k] + pl.advs[k];
                 continue;
             }
-            if unified
-                && let Kind::Object(idx) = c.kind
-                && sh.field_text.contains(&idx)
-                && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
+            // A field's letters are letters of the line: Word aligns and corrects them with the others,
+            // and they equal those of the same text without a field (measured, `twins.py`).
+            if let Kind::Object(idx) = c.kind
+                && !st.hidden
+                && let Some(letters) = sh.field_letters(idx)
             {
-                let st = &sh.styles[*style as usize];
-                let mut glyphs = Vec::new();
-                for (i, ch) in text.char_indices() {
-                    let own = st.own_width(text, i..i + ch.len_utf8());
-                    let adv = own.map_or(0, |o| o) as f32 / 2048.0 * st.size + st.letter_spacing;
-                    let mut g = st.glyph(ch, adv, own);
-                    g.space = ch == ' ';
-                    glyphs.push(g);
+                if !open || (pl.xs[k] - end).abs() > 0.0002 {
+                    whole &= pieces.is_empty();
+                    pieces.push(Piece::default());
                 }
-                if !glyphs.is_empty() {
-                    pieces.push(Piece { clusters: vec![k], glyphs, field: Some(idx), note: None });
-                }
-                open = false;
-                whole = false;
-                pictures_ok = false;
+                open = true;
                 end = pl.xs[k] + pl.advs[k];
+                stretched |= (pl.advs[k] - c.adv).abs() > 0.0002;
+                if let Some(piece) = pieces.last_mut() {
+                    piece.clusters.extend(std::iter::repeat_n(k, letters.len()));
+                    piece.glyphs.extend_from_slice(letters);
+                }
+                pictures_ok = false;
                 continue;
             }
             let glyphs = &sh.glyphs[from..found];
@@ -912,36 +909,6 @@ impl<'a> Printer<'a> {
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
-        if unified && pieces.iter().any(|p| p.field.is_some()) && !pieces.iter().any(|p| p.note.is_some()) {
-            let first = pieces[0].clusters[0];
-            let mut flat = Vec::new();
-            for p in &pieces {
-                flat.extend_from_slice(&p.glyphs);
-            }
-            let mut x = quire_place::place_after_tab(&flat, from_points(pl.xs[first]), Side::Left, &mut printed);
-            let mut at = 0;
-            let mut text_done = 0;
-            for p in &pieces {
-                let n = p.glyphs.len();
-                let advs = &printed[at..at + n];
-                at += n;
-                if let Some(obj) = p.field {
-                    let width: i32 = advs.iter().sum();
-                    out.field_x.push((obj, x));
-                    out.edges[p.clusters[0] - range.start] = [x, x + width];
-                    x += width;
-                } else {
-                    for (m, &advance) in advs.iter().enumerate() {
-                        let g = &mut out.glyphs[text_done + m];
-                        (g.x, g.advance) = (x, advance);
-                        out.edges[p.clusters[m] - range.start] = [x, x + advance];
-                        x += advance;
-                    }
-                    text_done += n;
-                }
-            }
-            return out;
-        }
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
         let mut last_end: Option<i32> = None;
@@ -953,7 +920,7 @@ impl<'a> Printer<'a> {
                     cl[k].kind == Kind::Space || sh.text[cl[k].start as usize..].chars().next().is_some_and(|c| c == ' ')
                 });
                 let x = if matches!(geom.align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
-                out.field_x.push((obj, x));
+                out.fields.push(PrintedField { object: obj, x, advances: Vec::new() });
                 out.edges[start - range.start] = [x, x + width];
                 note_pending = Some((x + width, start));
                 last_end = Some(x + width);
@@ -1004,8 +971,21 @@ impl<'a> Printer<'a> {
             };
             let mut x = x;
             for (n, &advance) in printed.iter().enumerate() {
-                let g = &mut out.glyphs[done + n];
+                let k = piece.clusters[n];
+                if let Some(Kind::Object(object)) = cl.get(k).map(|c| c.kind) {
+                    if n > 0 && piece.clusters[n - 1] == k && let Some(field) = out.fields.last_mut() {
+                        field.advances.push(advance);
+                        out.edges[k - range.start][1] = x + advance;
+                    } else {
+                        out.fields.push(PrintedField { object, x, advances: vec![advance] });
+                        out.edges[k - range.start] = [x, x + advance];
+                    }
+                    x += advance;
+                    continue;
+                }
+                let g = &mut out.glyphs[done];
                 (g.x, g.advance) = (x, advance);
+                done += 1;
                 if hyphen != Some(n + 1) || i + 1 != count {
                     out.edges[piece.clusters[n] - range.start] = [x, x + advance];
                     // (Those a ligature stands for end with it.)
@@ -1018,7 +998,6 @@ impl<'a> Printer<'a> {
                 }
                 x += advance;
             }
-            done += printed.len();
             if matches!(geom.align, Align::Left) {
                 last_end = Some(x);
             }
@@ -1026,39 +1005,6 @@ impl<'a> Printer<'a> {
         out
     }
 
-    /// A field alone in its paragraph or tab piece aligns as ordinary printed text.
-    fn aligned_field(&self, li: usize, k: usize, range: &Range<usize>) -> Option<i32> {
-        let pl = self.layout;
-        let geom = &pl.geom;
-        let line = &pl.lines[li];
-        if geom.fill != 1.0 || !line.beside.is_empty() || li == pl.lead && pl.label.is_some()
-            || (k + 1 < range.end
-                && !matches!(pl.shaped.clusters[k + 1].kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak))
-        {
-            return None;
-        }
-        let width = quire_place::single_window_width(from_points(pl.shaped.clusters[k].adv))?;
-        if k == range.start && k + 1 == range.end {
-            let indent = pl.indent(li);
-            let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
-            let right = dots(snap(from_points(pl.width)) - snap(from_points(geom.right)));
-            return match geom.align {
-                Align::Center => Some(left + (right - left - width).div_euclid(2)),
-                Align::Right => Some(right - width),
-                _ => None,
-            };
-        }
-        if !matches!(geom.align, Align::Left | Align::Justify) || k == range.start {
-            return None;
-        }
-        let tab = pl.tabs.iter().find(|tab| tab.cluster as usize == k - 1)?;
-        let stop = dots(from_points(tab.stop));
-        match tab.side {
-            Side::Center => Some(stop - width.div_euclid(2)),
-            Side::Right => Some(stop - width),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
