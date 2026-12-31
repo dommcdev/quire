@@ -412,7 +412,9 @@ impl Ctx<'_> {
         // Only JPEGs are smoothed when enlarged (measured in Word).
         let raster = |r: Option<(u32, u32, Vec<u8>)>| r.map(|(w, h, px)| Image::from_rgba8(px, w, h));
         let img = if bytes.starts_with(b"\x89PNG") {
-            Image::from_png(data(), false).ok()
+            // Word's lossless 8-bit PNGs floor-premultiply their samples and
+            // put the black matte in the soft mask (e34–e37 PDF probes).
+            Image::from_png_with_black_matte(data()).ok()
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
             Image::from_jpeg_reencoded(data(), picture_pixels::jpeg).ok()
         } else if bytes.starts_with(b"GIF8") {

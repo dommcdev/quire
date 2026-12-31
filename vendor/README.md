@@ -8,6 +8,7 @@
 - `PageSettings::with_rgb_group` makes the page a transparency group, as in every PDF from Word. Renderers mix the edges of letters slightly differently inside one.
 - `Font::new_with_widths` replaces the widths in `/Widths`. Ordinary runs in that font take them into account and stay where they were.
 - `Image::from_jpeg_reencoded` runs Quire's JPEG codec on the same deferred workers as other image processing.
+- `Image::from_png_with_black_matte` writes floor-premultiplied RGB and a black-matte soft mask for 8-bit PNG alpha.
 
 Whatever uses none of these is written as before.
 

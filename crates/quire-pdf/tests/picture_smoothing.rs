@@ -65,6 +65,22 @@ fn jpeg_is_reencoded_with_words_samples() {
 }
 
 #[test]
+fn png_uses_words_premultiplied_samples_and_black_matte() {
+    // e37, s4_t1: Word XObjects 11 (RGB) and 12 (alpha), both uncompressed.
+    let rgb = b"\x9c\x30\x91\x1e\x51\x3d\x60\x37\x7f\x10\x3a\x34\x08\x02\x01\x42\
+        \x2c\x44\x55\x8b\x4e\x4d\x90\x4f\x0b\x07\x07\x3f\x02\x3e\x53\xaf\
+        \x17\x9c\x9e\x25\x35\x5f\x1c\x27\x30\x0c\x4b\x2f\x37\x8a\x17\x2d";
+    let alpha = b"\xa6\x58\x85\xb0\x0d\x93\xa6\xab\x0e\x55\xbd\xad\x74\x9a\x55\xf2";
+    let pdf = picture_pdf(include_bytes!("fixtures/word-alpha.png"));
+    for samples in [rgb.as_slice(), alpha.as_slice()] {
+        let stream = [b"stream\n", samples, b"\nendstream"].concat();
+        assert!(pdf.windows(stream.len()).any(|bytes| bytes == stream));
+    }
+    let matte = b"/Matte[0 0 0]";
+    assert!(pdf.windows(matte.len()).any(|bytes| bytes == matte));
+}
+
+#[test]
 fn stroke_only_shape_does_not_show_a_rectangular_picture() {
     let embeds_image = |fill| {
         let part = ShapePart {
