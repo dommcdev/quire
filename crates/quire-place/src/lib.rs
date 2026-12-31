@@ -158,6 +158,89 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
     }
 }
 
+
+/// Places a line containing inline pictures beside its letters (uniformly measured in Word):
+/// picture advances are `floor(layout width / 2.4)` dots, text correction windows run across
+/// pictures without counting them, and alignment uses the combined printed width. `out` has one
+/// advance per glyph (pictures included); returns the shift from the line's left edge in dots.
+pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], line: &Line, out: &mut Vec<i32>) -> i32 {
+    let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
+    let count = (0..shown).filter(|&i| !picture[i] && glyphs[i].space).count();
+    let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
+    let fitted = !line.last || line.mode15 && free < 0.0;
+    if line.align == Align::Justify && fitted && count > 0 {
+        let mut gs = glyphs.to_vec();
+        let total = (0..shown).filter(|&i| !picture[i] && gs[i].space).fold(0.0, |t, i| t + gs[i].exact);
+        let part = if line.mode15 { (free / total).min(0.5) } else { 0.0 };
+        let share = (free - part * total) / count as f64;
+        for i in 0..shown {
+            if picture[i] || !gs[i].space {
+                continue;
+            }
+            let more = gs[i].exact * part + share;
+            gs[i].exact += more;
+            gs[i].native += stretch(more);
+        }
+        advances_with_pictures(&gs, picture, out);
+        return 0;
+    }
+    advances_with_pictures(glyphs, picture, out);
+    let free = line.end - out[..shown].iter().sum::<i32>();
+    match line.align {
+        Align::Right => free,
+        Align::Center => free.div_euclid(2),
+        Align::Left | Align::Justify => 0,
+    }
+}
+
+/// Pulls text advances back towards their exact widths window by window, ignoring pictures: at
+/// each picture the preceding text is finished to its exact width, and the picture keeps its
+/// whole-dot advance.
+fn advances_with_pictures(glyphs: &[Glyph], picture: &[bool], out: &mut Vec<i32>) {
+    out.clear();
+    out.resize(glyphs.len(), 0);
+    let mut window: Vec<usize> = Vec::new();
+    let (mut xs, mut ptext) = (0.0f64, 0i32);
+    let sync = |window: &[usize], out: &mut Vec<i32>, xs: f64, ptext: &mut i32| {
+        if let Some(&last) = window.last() {
+            let target = round(xs * SCALE);
+            let diff = target - *ptext;
+            if diff != 0 {
+                out[last] += diff;
+                *ptext = target;
+            }
+        }
+    };
+    for i in 0..glyphs.len() {
+        if picture[i] {
+            sync(&window, out, xs, &mut ptext);
+            out[i] = glyphs[i].native;
+            continue;
+        }
+        let g = glyphs[i];
+        if !window.is_empty() && round((xs + g.exact) * SCALE) > CAP {
+            sync(&window, out, xs, &mut ptext);
+            window.clear();
+            xs = 0.0;
+            ptext = 0;
+        }
+        window.push(i);
+        out[i] = g.native;
+        xs += g.exact;
+        ptext += g.native;
+        if window.len() > 1 {
+            let e = ptext - round(xs * SCALE);
+            if e.abs() >= 2 {
+                let c = e.signum();
+                let prev = window[window.len() - 2];
+                out[prev] -= c;
+                ptext -= c;
+            }
+        }
+    }
+    sync(&window, out, xs, &mut ptext);
+}
+
 /// Text after a tab, up to the next one (rule 9): a piece of its own, whose correction starts afresh.
 /// Writes its advances to `out` and returns its start relative to the text area's printed edge.
 /// `stop` is the tab stop's exact distance from that edge, in dots; `align` is the stop's own.

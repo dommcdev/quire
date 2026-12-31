@@ -9,7 +9,7 @@ use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, 
 use rustc_hash::FxHashMap;
 
 use crate::para::{Frag, ParaLayout};
-use crate::shape::{DrawStyle, Kind, Relief};
+use crate::shape::{DrawStyle, Kind, ObjBox, Relief};
 use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
 /// Whether `c` is a letter or sign of the scripts whose places have been measured.
@@ -515,6 +515,10 @@ impl<'a> Printer<'a> {
         let mut whole = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty();
         let mut stretched = false;
         let mut end = 0.0;
+        let mut pics: Vec<usize> = Vec::new();
+        let mut pictures_ok = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty()
+            && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify)
+            && geom.fill == 1.0 && !line.hyphen;
         for k in range.clone() {
             let c = &cl[k];
             let st = &sh.styles[c.style as usize];
@@ -523,8 +527,24 @@ impl<'a> Printer<'a> {
                 found += 1;
             }
             let ch = sh.text[c.start as usize..].chars().next().unwrap_or(' ');
+            let is_picture = match c.kind {
+                Kind::Object(idx) if !st.hidden => match sh.objects.get(idx as usize) {
+                    Some(ObjBox::Image { floating: false, .. }) => {
+                        pics.push(k);
+                        true
+                    }
+                    _ => {
+                        pictures_ok = false;
+                        false
+                    }
+                },
+                _ => false,
+            };
             let nothing = st.hidden || ch == '\u{AD}' || matches!(c.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
             if nothing && c.adv == 0.0 {
+                if !is_picture {
+                    pictures_ok = false;
+                }
                 continue;
             }
             let glyphs = &sh.glyphs[from..found];
@@ -539,6 +559,9 @@ impl<'a> Printer<'a> {
                     _ => false,
                 };
             if !own {
+                if !is_picture {
+                    pictures_ok = false;
+                }
                 open = false;
                 whole = false;
                 continue;
@@ -600,6 +623,53 @@ impl<'a> Printer<'a> {
         let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
         let right = dots(snap(from_points(pl.width)) - snap(from_points(geom.right)));
         let width = from_points(pl.width) - from_points(geom.right) - indent;
+        // Lines with inline pictures place their letters in correction windows that run across
+        // the pictures, whose own printed advance is whole dots (measured in Word).
+        if pictures_ok && !pics.is_empty()
+            && pieces.iter().all(|p| p.clusters.len() == p.glyphs.len())
+            && pieces.iter().map(|p| p.glyphs.len()).sum::<usize>() + pics.len() == range.len()
+        {
+            let mut seq: Vec<(usize, Glyph, bool)> = Vec::new();
+            for piece in &pieces {
+                for (&k, &g) in piece.clusters.iter().zip(&piece.glyphs) {
+                    seq.push((k, g, false));
+                }
+            }
+            for &k in &pics {
+                let twips = (f64::from(pl.advs[k]) * 20.0).round() as i64;
+                let exact = twips as f64 / 2.4;
+                let native = (exact + 1e-9).floor() as i32;
+                seq.push((k, Glyph { exact, native, space: false }, true));
+            }
+            seq.sort_by_key(|e| e.0);
+            if seq.len() == range.len() && seq.iter().map(|e| e.0).collect::<std::collections::BTreeSet<_>>().len() == range.len() {
+                let align = match geom.align {
+                    Align::Center => Side::Center,
+                    Align::Right => Side::Right,
+                    Align::Justify if stretched => Side::Justify,
+                    _ => Side::Left,
+                };
+                let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
+                let glyphs: Vec<Glyph> = seq.iter().map(|e| e.1).collect();
+                let picture: Vec<bool> = seq.iter().map(|e| e.2).collect();
+                let mut printed = Vec::new();
+                let shift = quire_place::place_with_pictures(&glyphs, &picture, &line, &mut printed);
+                let mut x = left + shift;
+                let mut ti = 0;
+                for (i, &(k, _, is_picture)) in seq.iter().enumerate() {
+                    let adv = printed[i];
+                    if !is_picture {
+                        let g = &mut out.glyphs[ti];
+                        (g.x, g.advance) = (x, adv);
+                        let rel = k - range.start;
+                        out.edges[rel] = [x, x + adv];
+                        ti += 1;
+                    }
+                    x += adv;
+                }
+                return out;
+            }
+        }
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
