@@ -13,6 +13,7 @@ mod page_ends;
 mod paragraph_decor;
 mod tab_leaders;
 mod table_ink;
+mod text_alignment;
 
 #[test]
 fn every_file_is_listed() {

@@ -87,6 +87,18 @@ Every document ends with an empty paragraph, which the first two predictions lef
     - Something below (`below > 0`): `t + a`, where `a = dots(before + added space) + dots(ascent + gap)`. The whole dots of the parts may miss the height's: with `off = dots(H) − below − d − a`, the line moves down a dot if `off ≥ 1` and up a dot if `off ≤ −2`, never more.
     - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If the parts make more dots than `H`, space before and added space both round to 0, and the descent has the smaller fraction or an equal one, `d` is one less.
 
+    **Vertical text alignment** (`w:textAlignment`: `top`, `center`, `bottom`) · *confirmed, modes 11, 12, 14 and 15* (59 synthetic documents across 9 fonts in `sweep/build-pages/ta_in` and `ta3_in`; blind set of 18 random documents + 3 font sweeps + 6 single-font docs: 268 of 287 spans exact — 93/94 on `center`, 87/94 on `top`, 88/99 on `bottom` — all remaining misses are 1-dot ties, mostly on `line < 1×` mixed-font lines):
+    - `auto` and `baseline` align runs on the ordinary baseline.
+    - For `top`, `center` and `bottom`, Word places the line's **alignment anchor line** using rule 12 and rule 14 directly, with each run contributing bare ascent `a`, external leading `g` (kept above the aligned ink box) and descent `d`:
+      - `top`: above `= g`, below `= a + d`
+      - `center`: above `= g + (a + d) / 2`, below `= (a + d) / 2`
+      - `bottom`: above `= g + a + d / 2`, below `= d / 2`
+      Line height takes `max(above) + max(below)` across the line's runs; multiple spacing above `1×` still scales the tallest single run (`a + g + d`). For `exact` spacing, rule 12's `4/5` baseline becomes the anchor line directly. On an active document grid (`word-pages.md` Part 3), the anchor line centers in the grid slot in the same way.
+    - Each run's printed baseline is offset from that whole-dot anchor line `y_anchor` using its GDI vertical metrics `(A, D)` at the printed `em` (`VDMX` `(yMax, −yMin)` skipping charset 0 when `USE_TYPO_METRICS` is off and `em` is listed, else `round(ascent × em / upem)` and `round(descent × em / upem)` using typographic metrics when `USE_TYPO_METRICS` is on and Windows metrics otherwise):
+      - `top`: `y_anchor + A − 1`
+      - `center`: `y_anchor + ⌊(A − D + 1) / 2⌋`
+      - `bottom`: `y_anchor − ⌊D / 2⌋`
+
 ## Pages
 
 `quire_place::pages::paginate` does all of this. `quire-layout`'s `flow.rs` has the same rules, and `tests/page_ends.rs` compares the two on random documents.

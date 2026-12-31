@@ -101,16 +101,6 @@ pub struct ParaGeom {
     pub char_grid: f32,
 }
 
-/// Where the baseline of something reaching `up` above it and `down` below is when lined up by its
-/// top, middle or bottom, above where those are. The bottom is halfway down (measured in Word).
-fn aligned_base(align: TextAlignment, up: f32, down: f32) -> f32 {
-    match align {
-        TextAlignment::Top => -up,
-        TextAlignment::Center => (down - up) / 2.0,
-        _ => down / 2.0,
-    }
-}
-
 impl ParaGeom {
     /// The room between scripts before `c`, when it isn't its line's first.
     fn script_gap(&self, c: &crate::shape::Cluster) -> f32 {
@@ -924,7 +914,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut label_place = None;
     // Where the baseline of each line is, above where its letters are lined up.
     let text_alignment = geom.text_alignment.filter(|_| !shaped.upright);
-    let mut bases: Vec<f32> = Vec::new();
 
     let mut i = 0usize;
     let mut first = lead == 0;
@@ -1586,22 +1575,22 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut marks = [false; 2];
         // What sizes the text of a line with nothing but objects and whitespace.
         let mut obj_text = 0.0f32;
-        // How far what's lined up reaches above and below, and the largest letters or picture.
-        let mut stood = [[0.0f32; 3]; 2];
-        let mut spare = f32::INFINITY;
+        // How far what's lined up reaches above and below the alignment anchor line (`word-text.md`).
+        let mut stood = [[0.0f32; 2]; 2];
         let mut stand = |object: bool, up: f32, down: f32, style: u16| {
             let Some(align) = text_alignment else { return };
             let st = &shaped.styles[style as usize];
             let raise = if object { 0.0 } else { st.raise };
-            // Lowering a whole top-aligned line first uses up its external leading.
-            spare = spare.min((-raise).min(st.leading).max(0.0));
-            // Word aligns the unshifted font, then moves the ink by w:position.
-            // The shifted extents still determine the space around the alignment point.
-            let (base, s) = (aligned_base(align, up - raise, down + raise), &mut stood[object as usize]);
-            if up + down > s[0] + s[1] || s[0] + s[1] == 0.0 {
-                s[2] = base;
-            }
-            (s[0], s[1]) = (s[0].max(base + up), s[1].max(down - base));
+            let gap = if object { 0.0 } else { st.leading };
+            let a = (up - raise - gap).max(0.0);
+            let d = (down + raise).max(0.0);
+            let (above, below) = match align {
+                TextAlignment::Top => ((gap + raise).max(0.0), (a + d - raise).max(0.0)),
+                TextAlignment::Center => (gap + (a + d) * 0.5 + raise, (a + d) * 0.5 - raise),
+                _ => (gap + a + d * 0.5 + raise, d * 0.5 - raise),
+            };
+            let s = &mut stood[object as usize];
+            (s[0], s[1]) = (s[0].max(above), s[1].max(below));
         };
         let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
@@ -1724,22 +1713,29 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_desc = desc;
         }
         let [text, object] = stood;
-        let base = if text[0] + text[1] > 0.0 { text[2] } else { object[2] };
         if let Some(align) = text_alignment
             && (text[0] + text[1] + object[0] + object[1]) > 0.0
         {
             // What a label reaches below never counts.
-            let (lbl_up, lbl_down) = label.as_ref().filter(|_| lbl_asc > 0.0).map_or((0.0, 0.0), |l| (lbl_asc, if l.picture.is_some() { 0.0 } else { l.bounds.1 }));
-            let up = text[0].max(aligned_base(align, lbl_up, lbl_down) + lbl_up);
-            (text_asc, text_desc) = (up - base, text[1] + base);
-            (asc, desc) = (up.max(object[0]) - base, text[1].max(object[1]) + base);
-            if align == TextAlignment::Top && lbl_asc == 0.0 {
-                asc -= spare;
-                text_asc -= spare;
-            }
+            let lbl_up = if lbl_asc > 0.0
+                && let Some(l) = &label
+            {
+                let d = if l.picture.is_some() { 0.0 } else { l.bounds.1 };
+                let gap = if l.picture.is_some() { 0.0 } else { l.style.leading };
+                let a = (lbl_asc - gap).max(0.0);
+                match align {
+                    TextAlignment::Top => gap,
+                    TextAlignment::Center => gap + (a + d) * 0.5,
+                    _ => gap + a + d * 0.5,
+                }
+            } else {
+                0.0
+            };
+            (text_asc, text_desc) = (text[0].max(lbl_up), text[1]);
+            (asc, desc) = (text_asc.max(object[0]), text_desc.max(object[1]));
         }
         let mut text_nat = text_asc + text_desc;
-        if text_alignment.is_none() && plain_height > 0.0 && lbl_asc == 0.0 && math_asc == 0.0 && obj_h == 0.0 {
+        if plain_height > 0.0 && lbl_asc == 0.0 && math_asc == 0.0 && obj_h == 0.0 {
             text_nat = plain_height;
         }
         if obj_h > 0.0 && geom.grid == crate::LineGrid::None && matches!(geom.line, LineSpacing::Multiple(_)) {
@@ -1764,7 +1760,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let hidden = |style: u16| shaped.styles[style as usize].hidden;
         let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
         let lead_h = if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat };
-        let mut asc_pic = text_asc.max(obj_h_pic);
+        let mut asc_pic = if text_alignment.is_some() { asc } else { text_asc.max(obj_h_pic) };
         if obj_h > 0.0 && geom.grid == crate::LineGrid::None && matches!(geom.line, LineSpacing::Multiple(_)) {
             asc_pic = asc_pic.max(text_nat - desc);
         }
@@ -1847,8 +1843,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             bytes_start
         };
-        bases.resize(lines.len(), 0.0);
-        bases.push(base);
         lines.push(LineBox {
             clusters: range.start as u32..range.end as u32,
             bytes: bytes_start..bytes_end,
@@ -1973,27 +1967,53 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let (mut frags, mut objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space);
     if let Some(align) = text_alignment {
         let exact = matches!(geom.line, LineSpacing::Exact(_));
-        // Exact lines have their baseline where others line things up.
-        let rise = |line: usize, up: f32, down: f32| {
-            let base = aligned_base(align, up, down);
-            if exact { base } else { base - bases.get(line).copied().unwrap_or(base) }
+        let kind = match align {
+            TextAlignment::Top => quire_place::marks::TextAlign::Top,
+            TextAlignment::Center => quire_place::marks::TextAlign::Center,
+            _ => quire_place::marks::TextAlign::Bottom,
         };
         for f in &mut frags {
             let k = shaped.clusters.partition_point(|c| c.start < f.bytes.start);
             if let Some(c) = shaped.clusters.get(k) {
-                let raise = shaped.styles[c.style as usize].raise;
-                f.rise = rise(f.line as usize, c.ascent - raise, c.descent + raise);
+                let st = &shaped.styles[f.style as usize];
+                let gi = shaped.glyphs.partition_point(|g| g.start < f.bytes.start);
+                let font = shaped.glyphs.get(gi).filter(|g| g.start < f.bytes.end).map(|g| &shaped.fonts[g.font as usize]);
+                let bare_a = (c.ascent - st.raise - st.leading).max(0.0);
+                let d = (c.descent + st.raise).max(0.0);
+                let (a_dots, d_dots) = st.gdi_vertical(font, bare_a, d);
+                f.rise = -crate::print::dots_to_points(quire_place::marks::text_alignment_offset(kind, a_dots, d_dots));
             }
         }
         for o in objs.iter_mut() {
             o.rise = match shaped.objects.get(o.index as usize) {
                 Some(ObjBox::Image { .. } | ObjBox::Shape { .. }) if exact => 0.0,
-                Some(ObjBox::Image { h, .. } | ObjBox::Shape { h, .. }) => rise(o.line as usize, *h, 0.0),
-                _ => shaped.clusters.iter().find(|c| c.kind == Kind::Object(o.index)).map_or(0.0, |c| rise(o.line as usize, c.ascent, c.descent)),
+                Some(ObjBox::Image { h, .. } | ObjBox::Shape { h, .. }) => match align {
+                    TextAlignment::Top => -*h,
+                    TextAlignment::Center => -*h * 0.5,
+                    _ => 0.0,
+                },
+                _ => shaped.clusters.iter().find(|c| c.kind == Kind::Object(o.index)).map_or(0.0, |c| {
+                    let st = &shaped.styles[c.style as usize];
+                    let (a_dots, d_dots) = st.gdi_vertical(None, (c.ascent - st.leading).max(0.0), c.descent);
+                    -crate::print::dots_to_points(quire_place::marks::text_alignment_offset(kind, a_dots, d_dots))
+                }),
             };
         }
         if let Some((l, _)) = &mut label_place {
-            l.rise = rise(lead, l.ascent, if l.picture.is_some() { 0.0 } else { l.bounds.1 });
+            l.rise = if let Some((_, h)) = &l.picture {
+                if exact {
+                    0.0
+                } else {
+                    match align {
+                        TextAlignment::Top => -*h,
+                        TextAlignment::Center => -*h * 0.5,
+                        _ => 0.0,
+                    }
+                }
+            } else {
+                let (a_dots, d_dots) = l.style.gdi_vertical(None, (l.ascent - l.style.leading).max(0.0), l.bounds.1);
+                -crate::print::dots_to_points(quire_place::marks::text_alignment_offset(kind, a_dots, d_dots))
+            };
         }
     }
     if shaped.upright {

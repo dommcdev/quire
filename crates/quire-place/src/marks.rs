@@ -88,14 +88,52 @@ pub fn double_strikethrough(position: f64, size: f64, em: i32) -> [Bar; 2] {
     [top - height, top + height].map(|top| Bar { top, height })
 }
 
+/// Vertical text alignment mode (`w:textAlignment`), for [`text_alignment_offset`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextAlign {
+    Top,
+    Center,
+    Bottom,
+}
+
+/// Windows' GDI vertical metrics `(tmAscent, tmDescent)` in whole dots at a printed size `em`:
+/// when `USE_TYPO_METRICS` is set (e.g. Aptos), scaled typographic metrics; otherwise from the
+/// font's `VDMX` table if it lists `em` (skipping charset 0), or scaled `OS/2.usWinAscent`/`usWinDescent`
+/// (in 1/2048 em).
+pub fn windows_vertical_metrics(
+    vdmx: Option<&[u8]>,
+    use_typo: bool,
+    ascent_2048: f64,
+    descent_2048: f64,
+    em: i32,
+) -> (i32, i32) {
+    if !use_typo
+        && let Some((a, d)) = vdmx.and_then(|table| listed_metrics(table, em))
+    {
+        return (a, d);
+    }
+    (scaled(ascent_2048, em), scaled(descent_2048, em))
+}
+
+/// Downward baseline offset, in whole dots, from a line's vertical alignment anchor line
+/// (`w:textAlignment`: `top`, `center`, `bottom`) for a run with GDI `(ascent, descent)` from
+/// [`windows_vertical_metrics`] (measured in Word, modes 11-15).
+pub fn text_alignment_offset(align: TextAlign, ascent: i32, descent: i32) -> i32 {
+    match align {
+        TextAlign::Top => ascent - 1,
+        TextAlign::Center => (ascent - descent + 1).div_euclid(2),
+        TextAlign::Bottom => -(descent.div_euclid(2)),
+    }
+}
+
 /// Windows' descent of a font at a printed size, which underlines don't pass: from the font's
 /// `VDMX` table if it lists that size, or `OS/2.usWinDescent` (in 1/2048 em).
 pub fn windows_descent(vdmx: Option<&[u8]>, win_descent: f64, em: i32) -> i32 {
-    vdmx.and_then(|table| listed_descent(table, em))
+    vdmx.and_then(|table| listed_metrics(table, em).map(|(_, d)| d))
         .unwrap_or_else(|| scaled(win_descent, em))
 }
 
-fn listed_descent(table: &[u8], em: i32) -> Option<i32> {
+fn listed_metrics(table: &[u8], em: i32) -> Option<(i32, i32)> {
     let word = |at: usize| Some(u16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]));
     let count = word(4)? as usize;
     let ratio = (0..count).find(|i| {
@@ -109,7 +147,7 @@ fn listed_descent(table: &[u8], em: i32) -> Option<i32> {
     (0..word(group)? as usize)
         .map(|i| group + 4 + i * 6)
         .find(|&at| word(at).map(i32::from) == Some(em))
-        .and_then(|at| Some(-i32::from(word(at + 4)? as i16)))
+        .and_then(|at| Some((i32::from(word(at + 2)? as i16), -i32::from(word(at + 4)? as i16))))
 }
 
 impl LineBox {

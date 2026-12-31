@@ -168,6 +168,34 @@ impl DrawStyle {
         let descent = own.or_else(|| Some(marks::windows_descent(None, f64::from(crate::word_fonts::face(self.metrics?, self.bold, self.italic)?.descent), em)))?;
         Some(marks::Underlined { position: -at, thickness, em, descent, width })
     }
+
+    /// GDI vertical metrics `(tmAscent, tmDescent)` in whole dots at the printed em, used by
+    /// `w:textAlignment` (`top`, `center`, `bottom`).
+    pub(crate) fn gdi_vertical(&self, font: Option<&GlyphFont>, fallback_ascent: f32, fallback_descent: f32) -> (i32, i32) {
+        let em = self.em();
+        if let Some(f) = font.filter(|_| self.family.eq_ignore_ascii_case(self.font_name()))
+            && let Ok(file) = skrifa::FontRef::from_index(f.data.data.data(), f.data.index)
+        {
+            use skrifa::raw::{TableProvider, types::Tag};
+            if let (Ok(head), Ok(os2)) = (file.head(), file.os2()) {
+                let upem = f64::from(head.units_per_em());
+                let use_typo = os2.fs_selection().bits() & (1 << 7) != 0;
+                let (a, d) = if use_typo {
+                    (f64::from(os2.s_typo_ascender()), f64::from(-os2.s_typo_descender()))
+                } else {
+                    (f64::from(os2.us_win_ascent()), f64::from(os2.us_win_descent()))
+                };
+                let table = file.table_data(Tag::new(b"VDMX"));
+                return marks::windows_vertical_metrics(table.as_ref().map(|t| t.as_bytes()), use_typo, a * 2048.0 / upem, d * 2048.0 / upem, em);
+            }
+        }
+        if let Some(face) = self.metrics.and_then(|m| crate::word_fonts::face(m, self.bold, self.italic)) {
+            let bare_a = f64::from(face.ascent.saturating_sub(face.leading));
+            return marks::windows_vertical_metrics(None, false, bare_a, f64::from(face.descent), em);
+        }
+        let scale = if self.size > 0.0 { 2048.0 / f64::from(self.size) } else { 0.0 };
+        marks::windows_vertical_metrics(None, false, f64::from(fallback_ascent) * scale, f64::from(fallback_descent) * scale, em)
+    }
 }
 
 /// A glyph on a line, `x` dots from the text's left edge.
@@ -465,7 +493,7 @@ impl ParaPlace {
     pub fn marked(&self, li: usize, line: &PrintedLine) -> Vec<bool> {
         let (pl, sh) = (&self.layout, &self.layout.shaped);
         let mut marked = vec![false; line.placed.len()];
-        for f in pl.frags.iter().filter(|f| f.line as usize == li && f.rise == 0.0) {
+        for f in pl.frags.iter().filter(|f| f.line as usize == li && (f.rise == 0.0 || pl.geom.text_alignment.is_some())) {
             let st = &sh.styles[f.style as usize];
             if st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike {
                 continue;
@@ -534,18 +562,29 @@ impl ParaPlace {
     pub fn rules(&self, li: usize, line: &PrintedLine, marked: &[bool]) -> Vec<Bar> {
         let (pl, sh) = (&self.layout, &self.layout.shaped);
         let baseline = dots(from_points(self.baseline(li)));
+        let rise_of = |k: usize| -> i32 {
+            if pl.geom.text_alignment.is_none() {
+                return 0;
+            }
+            let b = sh.clusters[k].start;
+            pl.frags
+                .iter()
+                .find(|f| f.line as usize == li && f.bytes.start <= b && b < f.bytes.end)
+                .map_or(0, |f| dots(from_points(f.rise)))
+        };
         let style = |k: usize| &sh.styles[sh.clusters[k].style as usize];
         let (shown, all) = (pl.visible_end(li), pl.lines[li].clusters.end as usize);
         let mut out = Vec::new();
         let lined = |k: usize| {
             let st = style(k);
             let words = st.underline == Underline::Words && sh.clusters[k].kind == Kind::Space;
-            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && st.bar_lined() && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
+            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && st.bar_lined() && !words)
+                .then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color), rise_of(k)))
         };
-        for (r, (double, c)) in alike(line.first, if pl.geom.ul_trail_space { all } else { shown }, lined) {
+        for (r, (double, c, rise)) in alike(line.first, if pl.geom.ul_trail_space { all } else { shown }, lined) {
             // Trailing spaces count in the average.
             let mut end = r.end;
-            while end < all && lined(end) == Some((double, c)) {
+            while end < all && lined(end) == Some((double, c, rise)) {
                 end += 1;
             }
             let runs: Vec<_> = alike(r.start, end, |k| Some(sh.clusters[k].style))
@@ -557,12 +596,12 @@ impl ParaPlace {
                 })
                 .collect();
             let bars = if double { marks::double_underline(&runs).to_vec() } else { vec![marks::underline(&runs)] };
-            out.extend(bars.iter().map(|b| self.bar(line, &r, baseline + b.top, baseline + b.top + b.height, c)));
+            out.extend(bars.iter().map(|b| self.bar(line, &r, baseline - rise + b.top, baseline - rise + b.top + b.height, c)));
         }
         let struck = |k: usize| {
             let st = style(k);
             let bars = (marked[k - line.first] && (st.strike || st.dstrike)).then(|| st.strike_bars())??;
-            Some((bars, dots(from_points(st.shift)), st.color))
+            Some((bars, dots(from_points(st.shift)) + rise_of(k), st.color))
         };
         for (r, (bars, shift, c)) in alike(line.first, shown, struck) {
             out.extend(bars.iter().map(|b| self.bar(line, &r, baseline - shift + b.top, baseline - shift + b.top + b.height, c)));
