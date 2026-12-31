@@ -38,3 +38,23 @@ fn a_shapes_size_and_offset_are_cut_to_whole_twips() {
         assert!(quire.iter().zip(word).all(|(a, b)| (a - b).abs() < 0.001), "{quire:?} instead of {word:?}");
     }
 }
+
+#[test]
+fn text_frames_are_a_twip_short_of_their_place_but_not_below_text() {
+    // Word 16.0.20729: the picture in the frame of testHeaderImageAlignment is at 57.25, 36.0pt.
+    // One placed below the text keeps its whole offset (fdo76934's `w:y="1"`).
+    let place = |attrs: &str| {
+        let mut p = Paragraph::new("A", Default::default());
+        p.props.space_before = Some(0);
+        p.props.extra = Some(format!("<w:framePr w:w=\"2000\" w:wrap=\"around\" w:hAnchor=\"page\" {attrs}/>").into());
+        let mut doc = Document::default();
+        doc.body = vec![Block::para(p), Block::para(Paragraph::new("B", Default::default()))];
+        let section = Arc::make_mut(&mut doc.final_section);
+        (section.margin_left, section.margin_top) = (1440, 1440);
+        let layout = Engine::new().layout(&doc);
+        layout.pages[0].items.iter().find_map(|it| if let Item::Para(p) = it { (p.path[0] == 0).then_some([p.x, p.oy]) } else { None }).unwrap()
+    };
+    let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 0.006 && (a[1] - b[1]).abs() < 0.006, "{a:?} instead of {b:?}");
+    near(place("w:vAnchor=\"page\" w:x=\"1146\" w:y=\"721\""), [57.25, 36.0]);
+    near(place("w:vAnchor=\"text\" w:x=\"1146\" w:y=\"1\""), [57.25, 72.05]);
+}

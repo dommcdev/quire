@@ -284,10 +284,10 @@ impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
         let origin = x - self.offset;
         if let Some(shift) = self.page_float {
-            // A floating table at an explicit page x truncates that anchor to
-            // printer dots, then rounds each column relative to the anchor.
-            // Word strip-grid-000–011, -024–035 and -048–065.
-            (twips(origin) * 5.0 / 12.0).floor() as i32 + grid(self.offset + delta + shift)
+            // Each column of a floating table at an explicit page x is rounded relative to that
+            // place, itself on the nearest dot, the lower one from halfway. Word
+            // strip-grid-000–011, -024–035 and -048–065.
+            (twips(origin) * 5.0 / 12.0 - 0.5).ceil() as i32 + grid(self.offset + delta + shift)
         } else {
             dot(origin) + grid(self.offset + delta)
         }
