@@ -31,30 +31,9 @@ fn header_edges(props: ParaProps) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     for item in &layout.pages[0].hf_items {
         let (x, y, w, h) = match item {
-            Item::Rect {
-                x,
-                y,
-                w,
-                h,
-                grid: true,
-                ..
-            }
-            | Item::Pattern {
-                x,
-                y,
-                w,
-                h,
-                grid: true,
-                ..
-            }
-            | Item::Line {
-                x,
-                y,
-                w,
-                h,
-                grid: true,
-                ..
-            } => (*x, *y, *w, *h),
+            Item::Rect { x, y, w, h, grid: true, .. }
+            | Item::Pattern { x, y, w, h, grid: true, .. }
+            | Item::Line { x, y, w, h, grid: true, .. } => (*x, *y, *w, *h),
             _ => continue,
         };
         let (x0, y0) = (dot(x), dot(y));
@@ -74,7 +53,10 @@ fn paragraph_shading_edges() {
         shading: Some(Some(Rgb(0xDDDDDD))),
         ..Default::default()
     };
-    assert_eq!(header_edges(props), [[70.584, 741.0, 470.95, 15.0]]);
+    assert_eq!(
+        header_edges(props),
+        [[70.584, 741.0, 470.95, 15.0]]
+    );
 }
 
 #[test]
@@ -82,9 +64,6 @@ fn paragraph_box_edges_round_from_the_column() {
     // Word para-box-x-032/-033: with 1417 twips on both sides, the
     // column starts at dot 590 and spans 3919 dots before box padding.
     let mut doc = Document::default();
-    let section = Arc::make_mut(&mut doc.final_section);
-    section.margin_left = 1417;
-    section.margin_right = 1417;
     let style = Arc::new(CharProps {
         fonts: Fonts::all("Arial"),
         ..Default::default()
@@ -99,8 +78,22 @@ fn paragraph_box_edges_round_from_the_column() {
         right: side,
         ..Default::default()
     };
-    for (borders, expected) in [(None, [578, 4521]), (Some(borders), [545, 4554])] {
+    for (margins, indents, borders, expected) in [
+        ([1417, 1417], [0, 0], None, [578, 4521]),
+        ([1417, 1417], [0, 0], Some(borders), [545, 4554]),
+        // Word para-confirm-006: the origin and left indent both
+        // land just below a half dot after subpoint rounding.
+        ([1134, 1379], [18, 11], None, [467, 4532]),
+        // Word para-box-x-054: width and right indent snap separately.
+        ([1418, 1379], [103, 101], None, [622, 4495]),
+        // Word para-signed-000: a negative half dot rounds outwards.
+        ([1134, 1379], [-270, 101], None, [347, 4495]),
+    ] {
+        let section = Arc::make_mut(&mut doc.final_section);
+        [section.margin_left, section.margin_right] = margins;
         let mut para = Paragraph::new("Shaded", style.clone());
+        para.props.indent_left = Some(indents[0]);
+        para.props.indent_right = Some(indents[1]);
         para.props.shading = Some(Some(color));
         para.props.borders = borders;
         doc.body = vec![Block::para(para)];
@@ -139,7 +132,10 @@ fn paragraph_bottom_border() {
         }),
         ..Default::default()
     };
-    assert_eq!(header_edges(props), [[70.584, 739.08, 470.95, 0.96]]);
+    assert_eq!(
+        header_edges(props),
+        [[70.584, 739.08, 470.95, 0.96]]
+    );
 }
 
 #[test]
@@ -164,6 +160,9 @@ fn paragraph_side_borders() {
     };
     assert_eq!(
         header_edges(props),
-        [[65.664, 741.0, 0.96, 15.0], [545.5, 741.0, 0.96, 15.0]]
+        [
+            [65.664, 741.0, 0.96, 15.0],
+            [545.5, 741.0, 0.96, 15.0]
+        ]
     );
 }

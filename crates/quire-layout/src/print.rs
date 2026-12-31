@@ -20,7 +20,7 @@ fn measured(c: char) -> bool {
 
 /// Points in twips. Nearly always whole, but layout has them in 1/4096 pt: 18 twips are 7.5 dots, and a bit
 /// less would round down.
-pub(crate) fn twips(points: f32) -> f64 {
+fn twips(points: f32) -> f64 {
     let twips = f64::from(points) * 20.0;
     if (twips - twips.round()).abs() < 0.003 { twips.round() } else { twips }
 }
