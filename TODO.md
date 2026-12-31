@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 666 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 685 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -26,6 +26,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 
 ## Keep for later
 
+- Got worse on 31 December 2026, none of them exact before: `lo/ooxmlexport__picture-wrap-polygon.docx` (41 → 55 pt, its tight wrapping edges were already wrong), `web/b1ed4a6b0228.docx` (17 → 24 pt, three centred lines beside an old-format shape a dot too far left) and `web/390fb5b8d631.docx` (102 → 136 pt, right-aligned text in a header's table, whose cell edge isn't measured).
 - Lost when shapes, frames and positioned tables moved to whole twips (31 December 2026): `tdf133070_testRelativeAnchorHeightFromBottomMarginNoFooter` (one pixel row). `tdf133701` and `tdf80635_pageLeft.doc` got worse. Reasons are in `../quire-corpus/sweep/build-objects/HANDOFF.md`.
 - `lo/ooxmlexport__fdo82123.docx` was exact until in-line pictures were cut at their line's printed box (31 December 2026): Quire cuts its picture 0.04 pt too high, and Word doesn't cut it. Three more documents aren't cut in Word either. The cause is unknown.
 - Saving a DOCX still takes links and references apart that go on past a paragraph. `docx/stretch.rs` stops counting there.
