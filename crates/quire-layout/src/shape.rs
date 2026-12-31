@@ -650,7 +650,8 @@ impl Shaped {
         }
         let r = a.start as usize..a.end as usize;
         let old = if same_font(st, &self.styles[b.style as usize]) { kern_after(st, &self.text, r.clone()) } else { 0.0 };
-        let new = self.text[r].chars().next().map_or(0.0, |c| st.kern_pair(c, '-'));
+        let sign = st.ligature(&self.text, r.start).map(|l| l.0);
+        let new = sign.or_else(|| self.text[r].chars().next()).map_or(0.0, |c| st.kern_pair(c, '-'));
         let condensed = st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family));
         (new / condensed - old) * st.size
     }
@@ -694,7 +695,7 @@ pub struct Shaper {
     seen: [Option<(u64, Cluster)>; 128],
     runs: u64,
     metric_cache:
-        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, (bool, bool), u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
 }
 
 impl Default for Shaper {
@@ -896,7 +897,12 @@ impl Shaper {
         };
         let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
         let cyrillic_name = fonts::CYRILLIC_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) && !self.fonts.is_installed(&name);
+        let asked = name.clone();
         let name = if theme_gap { name } else { self.word_name(doc, name) };
+        let lower = asked.to_ascii_lowercase();
+        // (Windows itself maps these two, so for Word they are installed.)
+        let replaced = !matches!(lower.as_str(), "helvetica" | "times") && (asked != name || NOT_WORDS.iter().any(|f| lower.starts_with(f)));
+        let ligatures = c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100);
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
@@ -968,10 +974,11 @@ impl Shaper {
             cedillas: false,
             plain_marks: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
-            legacy_kerning: doc.settings.no_ligatures,
+            // A font Word has to replace has no OpenType kerning either, unless ligatures are on (measured).
+            legacy_kerning: doc.settings.no_ligatures || replaced && !ligatures,
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
-            ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
+            ligatures,
             fx: text_effects(&c, size),
             link: c.link.clone(),
             clear: c.clear,
@@ -2792,7 +2799,7 @@ impl Shaper {
     }
 
     fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4], f32) {
-        let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.kern, st.letter_spacing.to_bits(), st.metrics);
+        let key = (st.family, st.size.to_bits(), st.bold, st.italic, (st.kern, st.legacy_kerning), st.letter_spacing.to_bits(), st.metrics);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
@@ -2881,25 +2888,38 @@ fn uses_ligatures(st: &DrawStyle) -> bool {
 
 /// Whether text in `a` and `b` is set in the same letters, however they're colored or lined.
 fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
-    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
+    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.legacy_kerning, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
     of(a) == of(b)
 }
 
 /// The kerning between the letter at `r` in `text` and the one after it (em) in `st`'s font.
 fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
-    match (text[r.clone()].chars().next(), text[r.end..].chars().next()) {
-        _ if st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) => 0.0,
-        // (Not inside a ligature.)
-        _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
-        // (Before what a stand-in is condensed by.)
-        (Some(a), Some(b)) if st.kern => st.kern_pair(a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
-        _ => 0.0,
+    if !st.kern || st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) {
+        return 0.0;
     }
+    let (Some(mut a), Some(mut b)) = (text[r.clone()].chars().next(), text[r.end..].chars().next()) else { return 0.0 };
+    // A ligature has pairs of its own: Aptos kerns `e` after `ff` differently than after `f` (measured in Word).
+    if let Some((sign, own)) = st.ligature(text, r.start) {
+        if own.end > r.end {
+            return 0.0;
+        }
+        a = sign;
+    }
+    if let Some((sign, _)) = st.ligature(text, r.end) {
+        b = sign;
+    }
+    // (Before what a stand-in is condensed by.)
+    st.kern_pair(a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family))
 }
 
 impl DrawStyle {
     pub(crate) fn uses_legacy_pairs(&self) -> bool {
         self.legacy_kerning && self.metrics.is_some_and(crate::font_kerns::has_legacy)
+    }
+
+    /// The ligature that the letter at `at` in `text` is in: its sign in the pairs, and its bytes.
+    fn ligature(&self, text: &str, at: usize) -> Option<(char, std::ops::Range<usize>)> {
+        self.metrics.filter(|_| self.ligatures).and_then(|key| crate::ligatures::sign(key, self.bold, self.italic, text, at))
     }
 
     fn kern_pair(&self, a: char, b: char) -> f32 {

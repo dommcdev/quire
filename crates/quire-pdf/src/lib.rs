@@ -96,7 +96,7 @@ fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
     let file = skrifa::FontRef::from_index(f.data.data(), f.index).ok()?;
     let upem = i32::from(file.head().ok()?.units_per_em()).max(1);
     let own = file.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
-    let width = |g: u16| quire_place::pdf::width("", false, false, ' ', own.advance_width(u32::from(g).into()).unwrap_or_default() as i32, upem) as u16;
+    let width = |g: u16| quire_place::pdf::width(st.font_name(), st.bold, st.italic, ' ', own.advance_width(u32::from(g).into()).unwrap_or_default() as i32, upem) as u16;
     let mut widths: Vec<u16> = (0..file.maxp().ok()?.num_glyphs()).map(width).collect();
     let map = file.charmap();
     for c in ('\u{20}'..'\u{530}').chain('\u{1E00}'..'\u{2150}').rev() {

@@ -79,8 +79,9 @@ def spans(chars):
     return " ".join(f"{a:X}" if a == b else f"{a:X}-{b:X}" for a, b in out)
 
 
-def pairs(path, index, em, chars):
-    """The kerning of every two letters, in 2048ths."""
+def pairs(path, index, em, chars, joined):
+    """The kerning of every two letters or ligatures, in 2048ths. Ligature `i` of `joined` goes by the
+    character U+10F000 + i."""
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path)), index))
     off = {"liga": False, "clig": False, "calt": False, "ccmp": False}
 
@@ -102,6 +103,19 @@ def pairs(path, index, em, chars):
             # (An old kern table's pairs move both letters by half.)
             if d := sum(kerned[3 * i : 3 * i + 2]) - sum(plain[3 * i : 3 * i + 2]):
                 got[a, b] = round(d * 2048 / em)
+    signs = {c: c for c in chars} | {chr(0x10F000 + i): letters for i, letters in enumerate(joined)}
+    off["liga"] = True
+
+    def width(text, kern):
+        w = advances(text, kern)
+        return sum(w), len(w)
+
+    alone = {c: width(signs[c], True)[0] - width(signs[c], False)[0] for c in signs if c not in chars}
+    for a, b in [(a, b) for j in alone for a, b in [*((j, c) for c in signs), *((c, j) for c in chars)]]:
+        (kerned, n), (plain, _) = width(signs[a] + signs[b], True), width(signs[a] + signs[b], False)
+        # (Letters may also join across the two.)
+        if n == 2 and (d := kerned - plain - alone.get(a, 0) - alone.get(b, 0)):
+            got[a, b] = round(d * 2048 / em)
     return got
 
 
@@ -210,7 +224,7 @@ def main(folders):
             letters = [chr(c) for c in range(0x600, 0x700) if c in f.getBestCmap() and unicodedata.category(chr(c)) in ("Lo", "Lm", "Nd", "Po", "So")] if f.getBestCmap() else []
             if "ب" in letters:
                 forms.append(f"{name}|{k}|" + "|".join(arabic(path, i, em, letters)))
-            got = {} if name in UNKERNED or k >= 2 and name in UNKERNED_ITALICS else pairs(path, i, em, [chr(c) for c in KERNED if c in w])
+            got = {} if name in UNKERNED or k >= 2 and name in UNKERNED_ITALICS else pairs(path, i, em, [chr(c) for c in KERNED if c in w], [a for a, _ in found])
             print(f"{name} {FACES[k]}: {len(w)} letters, {len(got)} pairs", file=sys.stderr)
             if got:
                 kerns[f"{name}|{k}"] = grouped(got)

@@ -183,37 +183,9 @@ pub fn number(v: f64, digits: i32) -> String {
     }
 }
 
-/// Where hinting moves a width of `/Widths` to the other side of a half, or further: family, bold,
-/// italic, characters and width. Measured on Windows for 56 faces; all others are plainly rounded.
-#[rustfmt::skip]
-static WIDTHS: &[(&str, bool, bool, &str, i32)] = &[
-    ("Calibri", false, false, "ilìíîïĩīĭįıĺļії", 230),
-    ("Calibri", false, false, "Σ", 459),
-    ("Calibri", true, false, "ŧгѓ", 355),
-    ("Calibri", false, true, "ilìíîïĩīĭįıĺļії", 230),
-    ("Calibri", false, true, "Σ", 459),
-    ("Calibri", true, true, "ŧ", 355),
-    ("Verdana", false, false, "ilìíîïĩīĭįıĺļΐίιϊії", 272),
-    ("Verdana", false, false, "ŀ", 459),
-    ("Verdana", true, false, "wŵ", 980),
-    ("Verdana", false, true, "ŀ", 459),
-    ("Verdana", true, true, "wŵ", 980),
-    ("Tahoma", true, false, "xх", 605),
-    ("Tahoma", true, false, "Ά", 730),
-    ("Tahoma", true, false, "ψ", 855),
-    ("Candara", false, false, "¸", 230),
-    ("Candara", false, false, "rŕŗř", 355),
-    ("Candara", false, false, "Ж", 855),
-    ("Candara", true, false, "¸", 230),
-    ("Candara", true, false, "2", 480),
-    ("Constantia", false, false, "Ψ", 834),
-    ("Constantia", true, false, "Θ", 834),
-    ("Corbel", false, false, "yýÿŷуў", 480),
-    ("Corbel", false, false, "Ĳ", 584),
-    ("Corbel", true, false, "άα", 584),
-    ("Corbel", true, false, "Ж", 959),
-    ("Calibri Light", false, false, "Ϯ", 480),
-];
+/// Families whose widths Windows rounds to 1/64 before it rounds them to whole numbers: Calibri's `i`,
+/// 229.492, is 229.5 and then 230. In others, such as Aptos, Arial, Cambria and Georgia, it's 229.
+const IN_64THS: [&str; 8] = ["Calibri", "Calibri Light", "Aptos Narrow", "Candara", "Constantia", "Corbel", "Tahoma", "Verdana"];
 
 /// A glyph's entry in `/Widths`: what Windows' GDI gives at an em of 1000. `advance` is its design
 /// width in Word's font.
@@ -225,13 +197,13 @@ pub fn width(
     advance: i32,
     units_per_em: i32,
 ) -> i32 {
-    let measured = |w: &&(&str, bool, bool, &str, i32)| {
-        (w.1, w.2) == (bold, italic) && w.0.eq_ignore_ascii_case(family) && w.3.contains(c)
-    };
-    WIDTHS.iter().find(measured).map_or_else(
-        || (advance * 2000 + units_per_em).div_euclid(2 * units_per_em),
-        |w| w.4,
-    )
+    if family.eq_ignore_ascii_case("Verdana") && !bold && !italic && "ilìíîïĩīĭįıĺļΐίιϊії".contains(c) {
+        return 272; // (274.4: the only width its hinting moves.)
+    }
+    let (advance, units) = (i64::from(advance), i64::from(units_per_em));
+    let rounded = |per_em: i64| (2 * advance * per_em + units).div_euclid(2 * units);
+    let in_64ths = IN_64THS.iter().any(|f| family.eq_ignore_ascii_case(f));
+    (if in_64ths { (rounded(64_000) + 32).div_euclid(64) } else { rounded(1000) }) as i32
 }
 
 /// A printed advance or font size in points, as Word calculates with it.

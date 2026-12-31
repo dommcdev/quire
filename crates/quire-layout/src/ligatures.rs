@@ -21,22 +21,36 @@ static FACES: LazyLock<HashMap<(&'static str, u8), Joined>> = LazyLock::new(|| {
     TABLE.lines().filter_map(face).collect()
 });
 
-/// What the letter at `at` in `text` is wider by (em) as the last of a ligature of the font of this
-/// key, or `None` if it's another letter of one.
-pub(crate) fn wider(key: &str, bold: bool, italic: bool, text: &str, at: usize) -> Option<f32> {
-    let face = crate::word_fonts::made_from(key, bold, italic).and_then(|i| FACES.get(&(key, i)));
-    let Some(all) = face else { return Some(0.0) };
+/// The ligature of a font that the letter at `at` in `text` is in: which one, and its bytes.
+fn around(all: &Joined, text: &str, at: usize) -> Option<(usize, std::ops::Range<usize>)> {
     // From the first letter that could be in one with this: a letter is only in one ligature.
     let member = |c: char| all.iter().any(|(l, _)| l.contains(c));
     let mut from = text[..at].char_indices().rev().take_while(|(_, c)| member(*c)).last().map_or(at, |(i, _)| i);
     while from <= at {
-        let longest = all.iter().filter(|(l, _)| text[from..].starts_with(l)).max_by_key(|(l, _)| l.len());
-        let next = from + longest.map_or(text[from..].chars().next().map_or(1, char::len_utf8), |(l, _)| l.len());
-        let last = text[at..].chars().next().map_or(1, char::len_utf8) + at;
-        if next == last {
-            return Some(longest.map_or(0.0, |(_, w)| *w));
+        let longest = all.iter().enumerate().filter(|(_, (l, _))| text[from..].starts_with(l)).max_by_key(|(_, (l, _))| l.len());
+        let next = from + longest.map_or(text[from..].chars().next().map_or(1, char::len_utf8), |(_, (l, _))| l.len());
+        if next > at {
+            return longest.map(|(i, _)| (i, from..next));
         }
         from = next;
     }
     None
+}
+
+fn face(key: &str, bold: bool, italic: bool) -> Option<&Joined> {
+    FACES.get(&(key, crate::word_fonts::made_from(key, bold, italic)?))
+}
+
+/// What the letter at `at` in `text` is wider by (em) as the last of a ligature of the font of this
+/// key, or `None` if it's another letter of one.
+pub(crate) fn wider(key: &str, bold: bool, italic: bool, text: &str, at: usize) -> Option<f32> {
+    let Some(all) = face(key, bold, italic) else { return Some(0.0) };
+    let Some((i, r)) = around(all, text, at) else { return Some(0.0) };
+    (r.end == at + text[at..].chars().next().map_or(1, char::len_utf8)).then(|| all[i].1)
+}
+
+/// The sign that `font_kerns` has for the ligature that the letter at `at` in `text` is in, and its bytes.
+pub(crate) fn sign(key: &str, bold: bool, italic: bool, text: &str, at: usize) -> Option<(char, std::ops::Range<usize>)> {
+    let (i, r) = around(face(key, bold, italic)?, text, at)?;
+    Some((char::from_u32(0x10F000 + i as u32)?, r))
 }
