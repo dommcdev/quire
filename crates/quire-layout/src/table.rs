@@ -1360,6 +1360,14 @@ fn layout_table_inner(
     }
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
+    // Modes 11 and 14 also paint the cell and its line backgrounds separately
+    // (cell-fill-modes). Their merged grids and cells containing tables need
+    // separate measurements before using the same paint geometry.
+    let solid_cell_shades = !old || t.rows.iter().all(|r| {
+        r.props.grid_before == 0 && r.props.grid_after == 0 && r.cells.len() == ncols
+            && r.cells.iter().all(|c| c.span() == 1 && c.props.v_merge == VMerge::None
+                && c.blocks.iter().all(|b| matches!(b, Block::Para(_))))
+    });
     let page_float = float.as_ref()
         .filter(|f| f.h_anchor == AnchorRel::Page && f.x_align.is_none() && !nested && !rtl)
         .map(|_| {
@@ -1517,7 +1525,7 @@ fn layout_table_inner(
                     };
                     if let Some(at) = fill_at
                         && let Item::Rect { cell, .. } = &mut items[at]
-                        && !old && !rtl && !nested && float.is_none() && cell_sp.is_none()
+                        && solid_cell_shades && !rtl && !nested && float.is_none() && cell_sp.is_none()
                         && k == ri + 1 && c.inner.is_empty()
                         && [left, right].into_iter().chain(cell_tops().map(|(_, b)| *b)).flatten()
                             .all(|b| matches!(b.style, BorderStyle::None | BorderStyle::Single | BorderStyle::Thick))

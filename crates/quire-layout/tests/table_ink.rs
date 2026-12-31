@@ -195,10 +195,9 @@ fn unequal_single_strokes_use_horizontal_ink_at_top_corners() {
 
 #[test]
 fn solid_cell_fill_and_line_background() {
-    // Word 16.0.20729, mode 15, g-3. Word paints the cell and the area
-    // behind the line separately, with the cell borders excluded.
+    // Word 16.0.20729, g-3 and cell-fill-g3. Word paints the cell and the area
+    // behind the line separately in all three modes, excluding the borders.
     let mut doc = Document::default();
-    Arc::make_mut(&mut doc.settings).compat_mode = 15;
     let mut table = Table::new(3, 2, 4800, Arc::default());
     table.props.fixed_layout = true;
     table.props.width = TblWidth {
@@ -237,36 +236,40 @@ fn solid_cell_fill_and_line_background() {
         }
     }
     doc.body = vec![Block::Table(Arc::new(table))];
-    let layout = Engine::new().layout(&doc);
     let page = Page::new(12240.0, 15840.0);
-    let mut rects = Vec::new();
-    let cell = layout.pages[0]
-        .items
-        .iter()
-        .find_map(|item| match item {
-            Item::Rect {
-                x,
-                y,
-                w,
-                h,
-                color,
-                cell: Some(cell),
-                ..
-            } => Some((x, y, w, h, color, cell)),
-            _ => None,
-        })
-        .unwrap();
-    let (x, y, w, h, color, shade) = cell;
-    shade.bars(*x, *y, *w, *h, *color, |bar| {
-        rects.push(page.bar_f32(bar.edges))
-    });
-    assert_eq!(
-        rects,
-        [
-            [72.504, 704.5, 119.54, 15.024],
-            [77.664, 704.5, 109.2, 15.024]
-        ]
-    );
+    let legacy = [
+        [66.864, 704.5, 119.52, 15.024],
+        [72.024, 704.5, 109.2, 15.024],
+    ];
+    let modern = [
+        [72.504, 704.5, 119.54, 15.024],
+        [77.664, 704.5, 109.2, 15.024],
+    ];
+    for (mode, expected) in [(11, legacy), (14, legacy), (15, modern)] {
+        Arc::make_mut(&mut doc.settings).compat_mode = mode;
+        let layout = Engine::new().layout(&doc);
+        let mut rects = Vec::new();
+        let (x, y, w, h, color, shade) = layout.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Rect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    color,
+                    cell: Some(cell),
+                    ..
+                } => Some((x, y, w, h, color, cell)),
+                _ => None,
+            })
+            .unwrap();
+        shade.bars(*x, *y, *w, *h, *color, |bar| {
+            rects.push(page.bar_f32(bar.edges))
+        });
+        assert_eq!(rects, expected, "mode {mode}");
+    }
 }
 
 #[test]
