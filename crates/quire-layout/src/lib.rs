@@ -929,10 +929,10 @@ fn normal_chars(doc: &Document) -> CharProps {
 
 /// The properties of `para` with its indents in twips; the document's grid makes each character
 /// `char_space` points wider, for those in characters too.
-pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line_pitch: f32) -> ParaProps {
+pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line_pitch: units::Twips) -> ParaProps {
     let mut props = doc.styles.resolve_para(&para.props, &doc.numbering);
-    if line_pitch > 0.0 {
-        props.space_from_lines(line_pitch * 20.0);
+    if line_pitch > 0 {
+        props.space_from_lines(line_pitch);
     }
     if props.has_char_indents() {
         let first = para.runs.first().map_or(&para.mark, |r| &r.props);
@@ -945,13 +945,24 @@ pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line
     props
 }
 
-/// Section document grid settings resolved to points (`w:docGrid`).
+/// Active vertical line grid (`w:docGrid`, `word-pages.md` Part 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineGrid {
+    #[default]
+    None,
+    /// Active vertical grid with missing/0 `w:linePitch`: snaps each line to its natural dot height.
+    Natural,
+    /// Active vertical grid with positive `w:linePitch` in twips.
+    Pitch(units::Twips),
+}
+
+/// Section document grid settings (`w:docGrid`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DocGrid {
-    /// Line pitch (`w:linePitch`); 0 = no line grid.
-    pub line: f32,
-    /// The line pitch also where lines don't snap to it, for space in lines (`w:beforeLines`).
-    pub pitch: f32,
+    /// Active vertical line grid.
+    pub line: LineGrid,
+    /// Active `w:linePitch` in twips for `beforeLines`/`afterLines` (0 = use 240-twip default).
+    pub pitch: units::Twips,
     /// Extra horizontal character spacing (`w:charSpace / 4096`) for `linesAndChars`.
     pub char_space: f32,
     /// Horizontal character grid pitch (`Normal` font size + `char_space`) for `linesAndChars`; 0 = none.
@@ -960,14 +971,18 @@ pub(crate) struct DocGrid {
 
 impl DocGrid {
     pub(crate) fn for_section(doc: &Document, sect: &Section) -> Self {
-        let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
+        let (line, pitch) = match sect.line_grid() {
+            Some(Some(tw)) => (LineGrid::Pitch(tw), tw),
+            Some(None) => (LineGrid::Natural, 0),
+            None => (LineGrid::None, 0),
+        };
         let (char_space, char_pitch) = match sect.char_grid_space() {
             Some(cs) => {
                 (cs, (normal_chars(doc).size.unwrap_or(20) as f32 / 2.0 + cs).max(0.0))
             }
             None => (0.0, 0.0),
         };
-        Self { line, pitch: line, char_space, char_pitch }
+        Self { line, pitch, char_space, char_pitch }
     }
 }
 
@@ -978,7 +993,8 @@ struct BreakKey {
     decimal_room: u32,
     label: u64,
     bands: u64,
-    grid: [u32; 4],
+    grid_line: LineGrid,
+    grid: [u32; 3],
     div_edges: Option<divs::Edges>,
 }
 
@@ -1231,7 +1247,8 @@ impl Engine {
             decimal_room: self.decimal_room.to_bits(),
             label: label_hash,
             bands: bands_hash,
-            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch.to_bits()],
+            grid_line: grid.line,
+            grid: [grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch as u32],
             div_edges,
         };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {

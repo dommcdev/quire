@@ -1871,7 +1871,11 @@ impl Section {
         Some(&tag[i..i + tag[i..].find('"')?]).filter(|v| *v != "top")
     }
 
-    pub fn line_grid_pitch(&self) -> Option<Twips> {
+    /// Active vertical line grid (`w:docGrid` with `w:type` of `lines`, `linesAndChars`, or
+    /// `snapToChars`): `None` when no vertical grid is active (`default`, omitted, or no element);
+    /// `Some(Some(pitch))` when active with positive `w:linePitch`; `Some(None)` when active with
+    /// missing or non-positive `w:linePitch` (measured in Word, `word-pages.md` Part 3).
+    pub fn line_grid(&self) -> Option<Option<Twips>> {
         let x = self.extra.as_deref()?;
         let at = x.find("<w:docGrid")?;
         let tag = &x[at..at + x[at..].find('>')?];
@@ -1882,7 +1886,11 @@ impl Section {
         if !matches!(attr("w:type")?, "lines" | "linesAndChars" | "snapToChars") {
             return None;
         }
-        attr("w:linePitch")?.parse::<Twips>().ok().filter(|&p| p > 0)
+        Some(attr("w:linePitch").and_then(|s| s.parse::<Twips>().ok()).filter(|&p| p > 0))
+    }
+
+    pub fn line_grid_pitch(&self) -> Option<Twips> {
+        self.line_grid().flatten()
     }
 
     /// Extra horizontal character spacing (pt) from `w:docGrid w:type="linesAndChars"`

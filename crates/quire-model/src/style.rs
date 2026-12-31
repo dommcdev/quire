@@ -302,7 +302,7 @@ impl StyleSheet {
         out.merge_from(&d);
         out.style = self.para_style_id(direct).map(Into::into);
         // (Without a document grid.)
-        out.space_from_lines(240.0);
+        out.space_from_lines(240);
         out
     }
 
