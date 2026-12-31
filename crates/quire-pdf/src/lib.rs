@@ -493,14 +493,14 @@ impl Ctx<'_> {
 
     /// Text standing by itself, on whole dots if its letters' places are known.
     fn text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32) {
-        if self.turned || !self.placed_text(s, text, st, x, baseline, Advances::Own, None) {
+        if self.turned || !self.placed_text(s, text, st, x, baseline, Advances::Own, &[0]) {
             self.text_across(s, text, st, x, baseline, None);
         }
     }
 
-    /// `field`: it's a field's, cut into operations as in this mode (whether it's 15).
+    /// `starts`: the characters its text operations start at.
     #[allow(clippy::too_many_arguments)]
-    fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, advances: Advances, field: Option<bool>) -> bool {
+    fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, advances: Advances, starts: &[usize]) -> bool {
         if !st.prints(text) {
             return false;
         }
@@ -514,11 +514,7 @@ impl Ctx<'_> {
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - to_dots(st.shift));
         let run = placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
-        if let Some(mode15) = field {
-            placed::draw_field(s, &self.page.0, self.page.1, run, mode15);
-        } else {
-            placed::draw(s, &self.page.0, self.page.1, &run);
-        }
+        placed::draw_cut(s, &self.page.0, self.page.1, run, starts);
         true
     }
 
@@ -873,7 +869,9 @@ impl Ctx<'_> {
                 let mut st = sh.styles[ld.style as usize].clone();
                 let (x, t, extra) = ld.on_page(pp.x);
                 let step = ld.w / ld.text.chars().count().max(1) as f32;
-                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, Advances::Step(to_dots(step)), None) {
+                // Word prints leaders 32 characters at a time (`docs/research/word-text.md`).
+                let leader_starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
+                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, Advances::Step(to_dots(step)), &leader_starts) {
                     continue;
                 }
                 st.letter_spacing += extra / st.scale_x;
@@ -982,7 +980,10 @@ impl Ctx<'_> {
                         let x = pp.text_object_x(printed.as_ref(), o.index, o.x);
                         let advances = ParaPlace::field_advances(printed.as_ref(), o);
                         let words = o.field_words.as_ref().map_or(&**text, |w| &w.text);
-                        if self.turned || !self.placed_text(s, words, &st, x, baseline, Advances::Each(&advances), Some(!pl.geom.legacy)) {
+                        // (Word cuts a field's result as it does ordinary text.)
+                        let chars: Vec<char> = words.chars().collect();
+                        let starts = quire_place::pdf::operations(&chars, 0..chars.len(), &[0], !pl.geom.legacy);
+                        if self.turned || !self.placed_text(s, words, &st, x, baseline, Advances::Each(&advances), &starts) {
                             self.text_across(s, words, &st, x, baseline, None);
                         }
                     }
