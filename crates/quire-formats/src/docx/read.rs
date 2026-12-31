@@ -1631,9 +1631,8 @@ impl Reader<'_> {
         })
     }
 
-    /// A theme colour by the document's own names for them (`w:clrSchemeMapping`), with that much
-    /// (of 255, in hex) of its lightness left, up to white for a tint or down to black for a shade.
-    /// A tint wins over a shade (measured in Word).
+    /// A theme colour by the document's own names for them (`w:clrSchemeMapping`), lightened or
+    /// darkened. A tint wins over a shade (measured in Word).
     fn theme_color(&self, name: &str, tint: Option<&str>, shade: Option<&str>) -> Option<Rgb> {
         let own = match name {
             "text1" => "w:t1",
@@ -1644,15 +1643,12 @@ impl Reader<'_> {
         };
         let mapped = self.color_names.as_ref().and_then(|m| self.theme.color(m.attr(own)?));
         let rgb = mapped.or_else(|| self.theme.color(name))?;
-        let share = |v: Option<&str>| u8::from_str_radix(v?, 16).ok().map(|v| v as f32 / 255.0);
-        let (h, s, l) = rgb_to_hsl((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
-        let l = match (share(tint), share(shade)) {
-            (Some(k), _) => l * k + 1.0 - k,
-            (None, Some(k)) => l * k,
-            _ => return Some(rgb),
-        };
-        let (r, g, b) = hsl_to_rgb(h, s, l);
-        Some(Rgb(r << 16 | g << 8 | b))
+        let share = |v: Option<&str>| u8::from_str_radix(v?, 16).ok();
+        Some(match (share(tint), share(shade)) {
+            (Some(k), _) => lightened(rgb, k, true),
+            (None, Some(k)) => lightened(rgb, k, false),
+            _ => rgb,
+        })
     }
 
     /// A `w:shd` with the theme's colours filled in, and those it gave in [`FILE_COLORS`].
@@ -6150,6 +6146,44 @@ fn rel_extent(a: &Anchor, s: &Section, margins: PageMargins, cx: i64, cy: i64) -
         rel.map_or(own, |(from, pct)| (from.length(size as f32, start as f32, end as f32, down, false) as i64 * pct as i64 + 50_000) / 100_000 * 635)
     };
     (share(a.rel_size[0], cx, s.page_w, left, right, false), share(a.rel_size[1], cy, s.page_h, top, bottom, true))
+}
+
+/// `rgb` with `share` (of 255) of its lightness left, up to white for a tint or down to black for a
+/// shade. Word reckons in whole steps, 1530 (six times 255) to a turn of hue, full saturation and
+/// white, and cuts off every remainder: right for all 2400 colours measured, in text, fills and rules.
+fn lightened(rgb: Rgb, share: u8, tint: bool) -> Rgb {
+    const FULL: i32 = 1530;
+    let [r, g, b] = [16, 8, 0].map(|at| (rgb.0 >> at & 0xFF) as i32);
+    let (max, min, share) = (r.max(g).max(b), r.min(g).min(b), share as i32);
+    if share == 255 {
+        return rgb;
+    }
+    let (d, sum) = (max - min, max + min);
+    let (hue, sat) = if d == 0 {
+        (0, 0)
+    } else {
+        let hue = if max == r {
+            (g - b) * 255 / d
+        } else if max == g {
+            510 + (b - r) * 255 / d
+        } else {
+            1020 + (r - g) * 255 / d
+        };
+        (hue, d * FULL / sum.min(510 - sum))
+    };
+    let light = 3 * sum * share / 255 + if tint { FULL - 6 * share } else { 0 };
+    let high = light + if 2 * light <= FULL { light * sat / FULL } else { sat - light * sat / FULL };
+    let low = 2 * light - high;
+    let channel = |hue: i32| {
+        let v = match hue.rem_euclid(FULL) {
+            h @ ..255 => low + (high - low) * h / 255,
+            255..765 => high,
+            h @ 765..1020 => low + (high - low) * (1020 - h) / 255,
+            _ => low,
+        };
+        (v / 6) as u32
+    };
+    Rgb(channel(hue + 510) << 16 | channel(hue) << 8 | channel(hue - 510))
 }
 
 /// Hue (0..1), saturation and lightness (0..1) of an RGB colour.

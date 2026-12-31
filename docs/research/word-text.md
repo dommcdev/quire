@@ -196,6 +196,15 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 
 **All of this together is exact:** a page each of plain Arial, Times New Roman, Calibri and Aptos, placed by `quire_place` and written by the patched krilla without Quire's layout, has no differing pixel from Word's at 150 and 600 dpi, at 8, 9.5, 10.5, 11, 12 and 13 pt. Outlines, subsets, colour and drawing order don't stand in the way. `crates/quire-pdf/examples/placed_pages.rs` draws them and `pages.sh` in the lab compares.
 
+## Colours
+
+- **Tints and shades of theme colours** · *built, exact* for 2400 random and usual colours as text, 936 of them also as fills and rules. Word reckons in whole steps, 1530 (6 × 255) to a turn of hue, full saturation and white, and cuts off every remainder. With `max`, `min` and `d` of the channels and `sum = max + min`:
+    - Hue: `(g − b) × 255 / d` if red is largest, `510 + (b − r) × 255 / d` for green, `1020 + (r − g) × 255 / d` for blue, cut towards zero. Saturation: `1530 d / min(sum, 510 − sum)`.
+    - Lightness: `L = 3 sum × k / 255`, plus `1530 − 6k` for a tint, with `k` of `themeTint` or `themeShade`. `FF` changes nothing.
+    - `high = L + L S / 1530`, or `L + S − L S / 1530` above half. `low = 2L − high`. Channels between them are `low + (high − low) × h / 255`. Each is divided by 6 at the end.
+- **Percent shadings** · *built, exact* for 24 patterns and 360 colour pairs: each channel of the fill moves towards the pattern's colour by its share, rounded with halves up. So a tenth of black on white is 229 and of white on black 26.
+- **Links in DOC files** · *built*, from 27 web documents. They look as their own runs say, mostly through the Hyperlink character style (built-in style 85, whatever its name). A link gets no colour of its own. In a table of contents that style isn't applied, as in DOCX.
+
 ## Compatibility modes
 
 One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and how often a long run is cut depend on the mode.
