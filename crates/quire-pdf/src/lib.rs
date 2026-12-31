@@ -84,7 +84,7 @@ fn grid_edges(x: f32, y: f32, w: f32, h: f32) -> [i32; 4] {
 /// What placed letters are filled with.
 fn ink(st: &DrawStyle) -> Fill {
     let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
-    Fill { paint: color(c).into(), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
+    Fill { paint: color(c), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
 }
 
 /// Every glyph's width in the PDF: Word's for the letters it's known for, else the font's own.
@@ -238,8 +238,17 @@ const RELIEF: f32 = 1.0;
 /// Outline of hollow (`w:outline`) letters, points.
 const HOLLOW_STROKE: f32 = 0.25;
 
-fn color(c: Rgb) -> rgb::Color {
-    rgb::Color::new(c.r(), c.g(), c.b())
+/// A colour as Word writes it: neutral colours in DeviceGray, others in DeviceRGB.
+fn paint_u8(r: u8, g: u8, b: u8) -> Paint {
+    if r == g && g == b {
+        krilla::color::luma::Color::new(r).into()
+    } else {
+        rgb::Color::new(r, g, b).into()
+    }
+}
+
+fn color(c: Rgb) -> Paint {
+    paint_u8(c.r(), c.g(), c.b())
 }
 
 fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
@@ -247,7 +256,7 @@ fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
     let mut pb = PathBuilder::new();
     pb.push_rect(r);
     if let Some(p) = pb.finish() {
-        s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
+        s.set_fill(Some(Fill { paint: color(c), ..Default::default() }));
         s.draw_path(&p);
     }
 }
@@ -302,9 +311,9 @@ fn fill_rect_rgba(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
     let mut pb = PathBuilder::new();
     pb.push_rect(r);
     if let Some(p) = pb.finish() {
-        let c = rgb::Color::new((rgba >> 24) as u8, (rgba >> 16) as u8, (rgba >> 8) as u8);
+        let c = paint_u8((rgba >> 24) as u8, (rgba >> 16) as u8, (rgba >> 8) as u8);
         let opacity = NormalizedF32::new(a.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE);
-        s.set_fill(Some(Fill { paint: c.into(), opacity, ..Default::default() }));
+        s.set_fill(Some(Fill { paint: c, opacity, ..Default::default() }));
         s.draw_path(&p);
     }
 }
@@ -513,7 +522,7 @@ impl Ctx<'_> {
         let Some(path) = pb.finish() else { return };
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
         s.set_stroke(None);
-        s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
+        s.set_fill(Some(Fill { paint: color(c), ..Default::default() }));
         s.draw_path(&path);
         s.pop();
     }
@@ -526,14 +535,15 @@ impl Ctx<'_> {
     }
 
     fn table_bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
-        // Word rounds each component to three significant digits. For example
-        // 0xBB becomes 0.733, which MuPDF renders as 186 rather than 187.
-        let rgb = [c.r(), c.g(), c.b()].map(|v| {
-            let scale = if v < 3 { 100_000.0 } else if v < 26 { 10_000.0 } else { 1000.0 };
-            (f32::from(v) * scale / 255.0).round() / scale
-        });
+        let [x, y, w, h] = self.page.0.bar_f32(edges);
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
+        let mut pb = PathBuilder::new();
+        pb.push_rect(rect);
+        let Some(path) = pb.finish() else { return };
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
-        s.fill_rgb_rect(self.page.0.bar_f32(edges), rgb);
+        s.set_stroke(None);
+        s.set_fill(Some(Fill { paint: color(c), ..Default::default() }));
+        s.draw_path(&path);
         s.pop();
     }
 
@@ -620,7 +630,7 @@ impl Ctx<'_> {
             s.set_stroke(None);
         };
         // A paint of colour `c` at `alpha` opacity.
-        let paint = |c: Rgb, alpha: f32| (color(c).into(), NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE));
+        let paint = |c: Rgb, alpha: f32| (color(c), NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE));
         let fill = |c: Rgb, alpha: f32| {
             let (paint, opacity) = paint(c, alpha);
             Some(Fill { paint, opacity, ..Default::default() })
@@ -648,7 +658,7 @@ impl Ctx<'_> {
         // The letters: hollow ones are white inside an outline in their colour; otherwise their
         // colour, with any text outline stroked over it (centred on the outline).
         if fx.hollow {
-            let stroke = Stroke { paint: color(st.color).into(), width: HOLLOW_STROKE, ..Default::default() };
+            let stroke = Stroke { paint: color(st.color), width: HOLLOW_STROKE, ..Default::default() };
             draw_pass(s, 0.0, 0.0, &|_| fill(Rgb::WHITE, 1.0), &|_| Some(stroke.clone()), false);
         } else {
             let blend = |g: &Option<Arc<TextGradient>>, t: Transform| Some((gradient(g.as_ref()?, across?, t)?, NormalizedF32::ONE));
@@ -736,7 +746,7 @@ impl Ctx<'_> {
                         }
                         if let Some(path) = pb.finish() {
                             s.set_fill(None);
-                            s.set_stroke(Some(Stroke { paint: color(ucol).into(), width: (thick * 0.85).max(0.45), ..Default::default() }));
+                            s.set_stroke(Some(Stroke { paint: color(ucol), width: (thick * 0.85).max(0.45), ..Default::default() }));
                             s.draw_path(&path);
                             s.set_stroke(None);
                         }
@@ -869,7 +879,7 @@ impl Ctx<'_> {
                     }
                     pb.close();
                     let Some(path) = pb.finish() else { continue };
-                    let paint = color(st.color).into();
+                    let paint = color(st.color);
                     match m.stroke {
                         Some(width) => {
                             s.set_fill(None);
@@ -941,7 +951,7 @@ impl Ctx<'_> {
                                     }
                                     if let Some(path) = pb.finish() {
                                         s.set_fill(None);
-                                        s.set_stroke(Some(Stroke { paint: color(ink).into(), width: w.max(0.3), ..Default::default() }));
+                                        s.set_stroke(Some(Stroke { paint: color(ink), width: w.max(0.3), ..Default::default() }));
                                         s.draw_path(&path);
                                         s.set_stroke(None);
                                     }
@@ -1174,7 +1184,7 @@ impl Ctx<'_> {
             s.pop();
         }
         if let Some((o, lines, closed)) = quire_layout::geom::picture_outline(adjust, x, y, w, h) {
-            let paint = rgb::Color::new((o.color >> 24) as u8, (o.color >> 16) as u8, (o.color >> 8) as u8).into();
+            let paint = paint_u8((o.color >> 24) as u8, (o.color >> 16) as u8, (o.color >> 8) as u8);
             let opacity = NormalizedF32::new((o.color & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE);
             s.set_fill(None);
             s.set_stroke(Some(Stroke { paint, opacity, width: o.width.max(0.25), line_join: krilla::paint::LineJoin::Round, ..Default::default() }));
@@ -1489,7 +1499,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
 
 /// A colour (`0xRRGGBBAA`) as paint and opacity.
 fn paint(c: u32) -> (krilla::paint::Paint, NormalizedF32) {
-    (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
+    (paint_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
 }
 
 /// Lines from `[px, py]`, filled and stroked.

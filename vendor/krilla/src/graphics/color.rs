@@ -191,7 +191,15 @@ pub mod luma {
         }
 
         pub(crate) fn to_pdf_color(self) -> f32 {
-            self.0 as f32 / 255.0
+            let v = self.0;
+            let scale = if v < 3 {
+                100_000.0
+            } else if v < 26 {
+                10_000.0
+            } else {
+                1000.0
+            };
+            (f64::from(v) * scale / 255.0).round() as f32 / scale as f32
         }
     }
 
@@ -340,11 +348,18 @@ pub mod rgb {
         }
 
         pub(crate) fn to_pdf_color(self) -> [f32; 3] {
-            [
-                self.0 as f32 / 255.0,
-                self.1 as f32 / 255.0,
-                self.2 as f32 / 255.0,
-            ]
+            // (Word writes colour components to three significant digits.)
+            let component = |v: u8| {
+                let scale = if v < 3 {
+                    100_000.0
+                } else if v < 26 {
+                    10_000.0
+                } else {
+                    1000.0
+                };
+                (f64::from(v) * scale / 255.0).round() as f32 / scale as f32
+            };
+            [component(self.0), component(self.1), component(self.2)]
         }
 
         pub(super) fn color_space(&self, no_device_cs: bool) -> RegularColorSpace {
