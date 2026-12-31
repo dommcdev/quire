@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use parley::fontique::{Blob, Collection, FamilyId, FontInfoOverride};
+use parley::fontique::{Blob, Collection, FamilyId, FontInfo, FontInfoOverride, FontWidth};
 use parley::{FontContext, FontData};
 use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::MetadataProvider;
@@ -107,6 +107,12 @@ impl Default for FontSystem {
     }
 }
 
+/// Whether a font file calls its own family `name`, the one Windows lists it under, whatever larger family it's in.
+fn carries_family(blob: &Blob<u8>, index: u32, name: &str) -> bool {
+    let Ok(font) = skrifa::FontRef::from_index(blob.data(), index) else { return false };
+    font.localized_strings(skrifa::string::StringId::FAMILY_NAME).any(|n| n.to_string().eq_ignore_ascii_case(name))
+}
+
 impl FontSystem {
     pub fn new() -> FontSystem {
         let mut fcx = FontContext::new();
@@ -191,6 +197,7 @@ impl FontSystem {
         if let Some(r) = self.resolved.get(name) {
             return r;
         }
+        self.settle_faces(name);
         let lower = name.to_ascii_lowercase();
         let r = if lower.is_empty() {
             self.default_sans
@@ -232,14 +239,9 @@ impl FontSystem {
         if family.name().eq_ignore_ascii_case(name) {
             return false;
         }
-        let named = |blob: &Blob<u8>, index| {
-            let font = skrifa::FontRef::from_index(blob.data(), index).ok()?;
-            let mut names = font.localized_strings(skrifa::string::StringId::FAMILY_NAME);
-            names.any(|n| n.to_string().eq_ignore_ascii_case(name)).then_some(())
-        };
         let faces: Vec<Blob<u8>> = family.fonts().iter().filter_map(|f| {
             let blob = f.load(Some(&mut self.fcx.source_cache))?;
-            named(&blob, f.index()).map(|()| blob)
+            carries_family(&blob, f.index(), name).then_some(blob)
         }).collect();
         // (A family of one name throughout, called by another of its names, is all of it.)
         if faces.len() == family.fonts().len() {
@@ -250,6 +252,36 @@ impl FontSystem {
             self.fcx.collection.register_fonts(blob.clone(), Some(own));
         }
         !faces.is_empty()
+    }
+
+    /// Leaves one face for each weight and slant of `name`, as Word has them, where the faces of another
+    /// family are listed under it too (Aptos Display's under Aptos) or its own are said to differ in
+    /// width (Goudy Old Style's italic).
+    fn settle_faces(&mut self, name: &str) {
+        let Some(family) = self.fcx.collection.family_by_name(name) else { return };
+        let fonts = family.fonts();
+        let alike = |a: &FontInfo, b: &FontInfo| a.style() == b.style() && a.weight() == b.weight();
+        let twice = fonts.iter().enumerate().any(|(i, a)| fonts[..i].iter().any(|b| alike(a, b)));
+        let widths = fonts.iter().any(|f| f.width() != fonts[0].width());
+        if !family.name().eq_ignore_ascii_case(name) || !twice && !widths || fonts.iter().any(|f| !f.axes().is_empty()) {
+            return;
+        }
+        let faces: Vec<_> = fonts.iter().filter_map(|f| {
+            let blob = f.load(Some(&mut self.fcx.source_cache))?;
+            Some((f, carries_family(&blob, f.index(), name), blob))
+        }).collect();
+        let own: Vec<&FontInfo> = faces.iter().filter(|f| f.1).map(|f| f.0).collect();
+        // (Several of its own that are alike can only be told apart by their width, and a file of
+        // several fonts registers them all.)
+        if own.is_empty() || faces.iter().any(|f| f.2.data().starts_with(b"ttcf")) || own.iter().enumerate().any(|(i, a)| own[..i].iter().any(|b| alike(a, b))) {
+            return;
+        }
+        for (f, ours, blob) in &faces {
+            if *ours || !own.iter().any(|o| alike(o, f)) {
+                let info = FontInfoOverride { family_name: Some(name), width: ours.then_some(FontWidth::NORMAL), ..Default::default() };
+                self.fcx.collection.register_fonts(blob.clone(), Some(info));
+            }
+        }
     }
 
     pub(crate) fn resolve_for_shaping(&mut self, name: &str) -> (&'static str, f32) {
