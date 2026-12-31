@@ -490,6 +490,25 @@ fn dashes_and_no_break_spaces_start_new_pdf_operations() {
 }
 
 #[test]
+fn leading_spaces_print_in_their_own_pdf_operation() {
+    // Word's leading-space probes, including the same blanks after a tab and inside a run.
+    for mode15 in [false, true] {
+        for (text, runs, starts) in [
+            (" start00 word text continued.", &[0][..], &[0, 1][..]),
+            ("     start01 word text continued.", &[0], &[0, 5]),
+            ("Before\t     tab07 word", &[0, 6], &[0, 6, 12]),
+            ("Before     inner13 word", &[0], &[0]),
+        ] {
+            let chars: Vec<_> = text.chars().collect();
+            assert_eq!(
+                pdf::operations(&chars, 0..chars.len(), runs, mode15),
+                starts
+            );
+        }
+    }
+}
+
+#[test]
 fn stored_lines_match_word() {
     let score = check_lines(include_str!("data/lines.tsv"));
     assert!(score.lines > 40);
