@@ -3448,7 +3448,7 @@ fn note_props_xml(tag: &str, np: &NoteProps) -> String {
 }
 
 /// Settings XML brought in line with the document: the page colour shown, odd and even headers.
-fn patch_settings(x: &str, doc: &Document) -> String {
+fn patch_settings(x: &str, doc: &Document, fresh: bool) -> String {
     let mut x = x.to_owned();
     if doc.settings.page_color().is_some() && !x.contains("<w:displayBackgroundShape") {
         let after_display_bg = [
@@ -3520,8 +3520,11 @@ fn patch_settings(x: &str, doc: &Document) -> String {
     let has_ftn_pr = doc.settings.footnote_fmt.is_some()
         || doc.settings.footnote_start > 1
         || doc.settings.footnote_restart != NoteRestart::Continuous;
-    if has_ftn_pr && !x.contains("<w:footnotePr") {
+    if (has_ftn_pr || fresh) && (fresh || !x.contains("<w:footnotePr")) {
         let mut s = String::from("<w:footnotePr>");
+        if fresh {
+            s.push_str("<w:footnote w:id=\"-1\"/><w:footnote w:id=\"0\"/>");
+        }
         if let Some(fmt) = &doc.settings.footnote_fmt {
             write!(s, "<w:numFmt w:val=\"{}\"/>", escape(fmt.as_ooxml())).ok();
         }
@@ -3541,8 +3544,11 @@ fn patch_settings(x: &str, doc: &Document) -> String {
         || doc.settings.endnote_fmt.is_some()
         || doc.settings.endnote_start > 1
         || doc.settings.endnote_restart != NoteRestart::Continuous;
-    if has_edn_pr && !x.contains("<w:endnotePr") {
+    if (has_edn_pr || fresh) && (fresh || !x.contains("<w:endnotePr")) {
         let mut s = String::from("<w:endnotePr>");
+        if fresh {
+            s.push_str("<w:endnote w:id=\"-1\"/><w:endnote w:id=\"0\"/>");
+        }
         if doc.settings.endnotes_at_section_end {
             s.push_str("<w:pos w:val=\"sectEnd\"/>");
         }
@@ -3925,14 +3931,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let path = src.as_ref().map(|p| p.resolve(&main, &r.target)).unwrap_or_default();
         if let Some(raw) = src.as_ref().and_then(|p| p.raw(&path)) {
             let x = String::from_utf8_lossy(raw).into_owned();
-            let patched = patch_settings(&x, doc);
+            let patched = patch_settings(&x, doc, false);
             if patched != x {
                 files.insert(path, patched.into_bytes());
             }
         }
     } else {
         let p = format!("{word_dir}/settings.xml");
-        let x = patch_settings(&default_settings(doc), doc);
+        let x = patch_settings(&default_settings(doc), doc, true);
         files.insert(p.clone(), x.into_bytes());
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
