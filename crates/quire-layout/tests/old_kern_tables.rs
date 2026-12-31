@@ -38,3 +38,18 @@ fn disabling_opentype_selects_the_legacy_pairs_and_advances() {
         }
     }
 }
+
+#[test]
+fn a_replaced_font_is_shaped_only_with_ligatures() {
+    // The I of "Item" at 12 points, Word's numbers. Helvetica and Times count as installed.
+    for (font, plain, joined) in [("Times New Roman", 33, 33), ("Times", 33, 33), ("Liberation Serif", 32, 33), ("Thorndale", 32, 33)] {
+        for (ligatures, expected) in [(false, plain), (true, joined)] {
+            let props = CharProps { fonts: Fonts::all(font), size: Some(24), kern: Some(2), ligatures: Some(ligatures), ..Default::default() };
+            let mut doc = Document::default();
+            doc.body = vec![Block::para(Paragraph::new("Item", Arc::new(props)))];
+            let layout = Engine::new().layout(&doc);
+            let para = layout.pages[0].items.iter().find_map(|item| if let Item::Para(p) = item { Some(p) } else { None }).unwrap();
+            assert_eq!(para.layout.printed(0).glyphs[0].advance, expected, "{font}, ligatures: {ligatures}");
+        }
+    }
+}

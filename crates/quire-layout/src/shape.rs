@@ -694,7 +694,7 @@ pub struct Shaper {
     seen: [Option<(u64, Cluster)>; 128],
     runs: u64,
     metric_cache:
-        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, (bool, bool), u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
 }
 
 impl Default for Shaper {
@@ -896,7 +896,12 @@ impl Shaper {
         };
         let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
         let cyrillic_name = fonts::CYRILLIC_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) && !self.fonts.is_installed(&name);
+        let asked = name.clone();
         let name = if theme_gap { name } else { self.word_name(doc, name) };
+        let lower = asked.to_ascii_lowercase();
+        // (Windows itself maps these two, so for Word they are installed.)
+        let replaced = !matches!(lower.as_str(), "helvetica" | "times") && (asked != name || NOT_WORDS.iter().any(|f| lower.starts_with(f)));
+        let ligatures = c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100);
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
@@ -968,10 +973,11 @@ impl Shaper {
             cedillas: false,
             plain_marks: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
-            legacy_kerning: doc.settings.no_ligatures,
+            // A font Word has to replace has no OpenType kerning either, unless ligatures are on (measured).
+            legacy_kerning: doc.settings.no_ligatures || replaced && !ligatures,
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
-            ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
+            ligatures,
             fx: text_effects(&c, size),
             link: c.link.clone(),
             clear: c.clear,
@@ -2792,7 +2798,7 @@ impl Shaper {
     }
 
     fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4], f32) {
-        let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.kern, st.letter_spacing.to_bits(), st.metrics);
+        let key = (st.family, st.size.to_bits(), st.bold, st.italic, (st.kern, st.legacy_kerning), st.letter_spacing.to_bits(), st.metrics);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
@@ -2881,7 +2887,7 @@ fn uses_ligatures(st: &DrawStyle) -> bool {
 
 /// Whether text in `a` and `b` is set in the same letters, however they're colored or lined.
 fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
-    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
+    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.legacy_kerning, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
     of(a) == of(b)
 }
 
