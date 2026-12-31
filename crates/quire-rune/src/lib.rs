@@ -607,7 +607,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
         }
         proof_marks(&marks, pp, li, turned, baseline, k, out);
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-            let (baseline, exact) = (baseline - o.rise, exact - o.rise);
+            let baseline = baseline - o.rise;
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { h, dx, dy, dw, dh, media, crop, adjust, floating: false, .. }) => {
                     let pic_exact = pp.line_top(li) + line.pic_baseline.unwrap_or(line.baseline) - o.rise;
@@ -710,7 +710,12 @@ fn draw_items(host: &dyn Host, items: &[Item], turned: bool, k: f32, out: &mut V
                 }
             }
             Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |bar| {
-                let [l, r, t, b] = bar.edges.map(quire_layout::print::dots_to_points);
+                let [l, r, mut t, b] = bar.edges.map(quire_layout::print::dots_to_points);
+                // (The screen rounds a line's place and thickness apart, which can leave a pixel between a
+                // side and the line it hangs from.)
+                if b - t > 4.0 * (r - l) {
+                    t -= 0.5 / k;
+                }
                 out.push(rect(l, t, r - l, b - t, rgb(bar.color), k));
             }),
             Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
