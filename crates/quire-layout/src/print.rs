@@ -437,6 +437,42 @@ impl ParaPlace {
         alike(line.first, self.layout.visible_end(li), look).into_iter().map(|(r, c)| self.bar(line, &r, top, bottom, c)).collect()
     }
 
+    /// Solid character shading without a character border uses the printed text span.
+    pub fn printed_shading(&self, line: &PrintedLine, frag: &Frag) -> Option<(Range<usize>, Rgb)> {
+        let style = &self.layout.shaped.styles[frag.style as usize];
+        let color = style.highlight?;
+        if !style.shaded || style.shade_pattern.is_some() || style.border_room() != 0.0 {
+            return None;
+        }
+        let clusters = self.layout.clusters_of(frag);
+        line.is_placed(clusters.clone()).then_some((clusters, color))
+    }
+
+    /// Word gives solid character shading the same span and line height as a highlight,
+    /// also across run changes and raised letters (paired Word exports, modes 11 and 15).
+    pub fn shadings(&self, li: usize, line: &PrintedLine) -> Vec<Bar> {
+        if !self.layout.shaped.styles.iter().any(|style| style.shaded) {
+            return Vec::new();
+        }
+        let mut bars: Vec<Bar> = Vec::new();
+        let visible = self.layout.visible_end(li);
+        let (top, bottom) = self.highlight(li);
+        for frag in self.layout.frags.iter().filter(|f| f.line as usize == li) {
+            let Some((mut clusters, color)) = self.printed_shading(line, frag) else { continue };
+            clusters.end = clusters.end.min(visible);
+            if clusters.is_empty() {
+                continue;
+            }
+            let bar = self.bar(line, &clusters, top, bottom, color);
+            if let Some(last) = bars.last_mut().filter(|last| last.color == color && last.edges[1] == bar.edges[0]) {
+                last.edges[1] = bar.edges[1];
+            } else {
+                bars.push(bar);
+            }
+        }
+        bars
+    }
+
     /// Their underlines and strikethrough, which go over it.
     pub fn rules(&self, li: usize, line: &PrintedLine, marked: &[bool]) -> Vec<Bar> {
         let (pl, sh) = (&self.layout, &self.layout.shaped);

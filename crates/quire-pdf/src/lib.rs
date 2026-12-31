@@ -801,6 +801,7 @@ impl Ctx<'_> {
             let marked = printed.as_ref().map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
             if let Some(p) = &printed {
                 pp.highlights(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
+                pp.shadings(li, p).into_iter().for_each(|b| self.table_bar(s, b));
             }
             let mut drawn = 0;
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
@@ -816,6 +817,7 @@ impl Ctx<'_> {
                 let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
                 if let Some(c) = st.highlight
                     && (!marked || st.shaded)
+                    && !printed.as_ref().is_some_and(|p| pp.printed_shading(p, f).is_some())
                     && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
                 {
                     shade_rect(s, pp.x + x, baseline + y, w, h, c, st.shade_pattern);

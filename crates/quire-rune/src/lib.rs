@@ -567,6 +567,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
         let marked = printed.map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
         if let Some(p) = printed {
             out.extend(pp.highlights(li, p, &marked).into_iter().map(|b| bar(b, fill_rgb(b.color), k)));
+            out.extend(pp.shadings(li, p).into_iter().map(|b| bar(b, fill_rgb(b.color), k)));
         }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let baseline = baseline - f.rise;
@@ -576,6 +577,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
             let x = pp.x + f.x;
             if let Some(c) = st.highlight
                 && (!marked || st.shaded)
+                && !printed.is_some_and(|p| pp.printed_shading(p, f).is_some())
                 && let Some((x, y, w, h)) = quire_layout::highlight_box(pl, f)
             {
                 out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
