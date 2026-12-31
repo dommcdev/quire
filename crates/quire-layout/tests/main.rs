@@ -1,6 +1,7 @@
 //! All of this crate's tests, in one program: linking each file by itself wrote gigabytes on every run.
 //! Add a `mod` line for a new file. Run one file with `cargo test -p quire-layout NAME::`.
 
+mod field_advance;
 mod inline_pictures;
 mod kerning_across_runs;
 mod numbering_tabs;

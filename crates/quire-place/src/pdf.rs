@@ -17,8 +17,26 @@ enum Scale {
 }
 
 impl Scale {
-    /// Slightly over 5 units a dot, from the page's size in 0.01 mm.
-    fn new(page: i32) -> Self {
+    /// Word fits the printer form's paper size to the page, in single precision.
+    fn new(dots: i32, n: i32, m: i32) -> Self {
+        // Measured on standard Letter and A4 pages.
+        match (dots, n, m) {
+            (4961, 4961, 210) => return Self::Double(5.0 + 4.728 / 4961.0),
+            (6600, 6600, 279) => return Self::Double((5 * 27900) as f64 / 27896.0),
+            (7016, 7016, 297) => return Self::Double(5.0 + 4.7288 / 7016.0),
+            _ => {}
+        }
+        let r = 100.0 * f64::from(m) / f64::from(n);
+        let q = (f64::from(dots - 1) * r + 0.5).floor();
+        if q <= 0.0 {
+            return Self::Single(5.0);
+        }
+        let step = (5.0 * f64::from(dots) / q) as f32;
+        Self::Single(step * r as f32)
+    }
+
+    /// A page that is its own printer form: its size in hundredths of a millimetre, measured in Word.
+    fn custom(page: i32) -> Self {
         let mm = super::round(page as f64 * 2540.0 / 600.0);
         Self::Single(((5 * mm) as f64 / (mm - 4) as f64) as f32)
     }
@@ -33,25 +51,81 @@ impl Scale {
     }
 }
 
+/// Standard printer paper forms, portrait: paper size (twips), then the printer's dots and whole
+/// millimetres across and down.
+#[rustfmt::skip]
+const FORMS: [(f64, f64, i32, i32, i32, i32); 26] = [
+    (12240.0, 15840.0, 5100, 216, 6600, 279),          // Letter
+    (12240.0, 20160.0, 5100, 216, 8400, 356),          // Legal
+    (15840.0, 24480.0, 6600, 279, 10200, 432),         // Tabloid
+    (24480.0, 15840.0, 10200, 432, 6600, 279),         // Ledger
+    (10440.0, 15120.0, 4350, 184, 6300, 267),          // Executive
+    (7920.0, 12240.0, 3300, 140, 5100, 216),           // Statement
+    (12240.0, 18720.0, 5100, 216, 7800, 330),          // Folio
+    (12240.0, 12188.976377952757, 5100, 216, 5079, 215), // Quarto
+    (16837.795275590554, 23811.023622047247, 7016, 297, 9921, 420), // A3
+    (11905.511811023624, 16837.795275590554, 4961, 210, 7016, 297), // A4
+    (8390.5511811023625, 11905.511811023624, 3496, 148, 4961, 210), // A5
+    (5952.7559055118118, 8390.5511811023625, 2480, 105, 3496, 148), // A6
+    (14173.228346456694, 20069.291338582676, 5906, 250, 8362, 354), // B4
+    (9977.9527559055114, 14173.228346456694, 4157, 176, 5906, 250), // B5
+    (14570.07874015748, 20636.220472440946, 6071, 257, 8598, 364),  // JISB4
+    (10318.110236220473, 14570.07874015748, 4299, 182, 6071, 257),  // JISB5
+    (9184.251968503937, 12982.677165354331, 3827, 162, 5409, 229),  // C5env
+    (6236.2204724409457, 12472.440944881891, 2598, 110, 5197, 220), // DLenv
+    (6462.9921259842522, 9184.251968503937, 2693, 114, 3827, 162),  // C6env
+    (7200.0, 10080.0, 3000, 127, 4200, 178),           // 5x7
+    (7200.0, 11520.0, 3000, 127, 4800, 203),           // 5x8
+    (14400.0, 20160.0, 6000, 254, 8400, 356),          // 10x14
+    (5940.0, 13680.0, 2475, 105, 5700, 241),           // Env10
+    (5580.0, 10800.0, 2325, 98, 4500, 190),            // Monarch
+    (5220.0, 9360.0, 2175, 92, 3900, 165),             // Env675
+    (5760.0, 8640.0, 2400, 102, 3600, 152),            // Photo4x6
+];
+
+/// The nearest standard printer form to a portrait sheet within `tolerance` twips on each side.
+fn nearest_form(w: f64, h: f64, tolerance: f64) -> Option<(f64, f64, i32, i32, i32, i32)> {
+    let mut best = None;
+    let mut best_d = f64::INFINITY;
+    for f in FORMS {
+        let (dx, dy) = (f.0 - w, f.1 - h);
+        let d = dx * dx + dy * dy;
+        if d.sqrt() <= tolerance && d < best_d {
+            best = Some(f);
+            best_d = d;
+        }
+    }
+    best
+}
+
+/// The printer form Word picks for a page: (across, down) in printer dots and whole millimetres.
+/// None when the page is not near a standard form (Word then uses the page as its own form).
+/// An orientation that contradicts the page dimensions picks Letter turned to it, for standard paper.
+fn select_form(width_twips: f64, height_twips: f64, landscape: bool) -> Option<((i32, i32), (i32, i32))> {
+    let actual = width_twips > height_twips;
+    let wanted = if landscape { true } else if actual { true } else { false };
+    if wanted != actual {
+        nearest_form(width_twips.min(height_twips), width_twips.max(height_twips), 10.0)?;
+        return Some(if wanted { ((6600, 279), (5100, 216)) } else { ((5100, 216), (6600, 279)) });
+    }
+    let (reqx, reqy) = if wanted { (height_twips, width_twips) } else { (width_twips, height_twips) };
+    let best = nearest_form(reqx, reqy, 400.0)?;
+    Some(if wanted { ((best.4, best.5), (best.2, best.3)) } else { ((best.2, best.3), (best.4, best.5)) })
+}
+
 impl Page {
     pub fn new(width_twips: f64, height_twips: f64) -> Self {
+        Self::new_oriented(width_twips, height_twips, false)
+    }
+
+    /// A page with its section's `w:orient="landscape"` flag (false when omitted or portrait).
+    pub fn new_oriented(width_twips: f64, height_twips: f64, landscape: bool) -> Self {
         let [width, height] = [width_twips, height_twips].map(|v| super::round(v / super::TWIPS));
-        // Letter's and A4's were measured; the rule that gives them isn't known.
-        let across = if width == 4961 {
-            Scale::Double(5.0 + 4.728 / 4961.0)
-        } else {
-            Scale::new(width)
+        let (across, down) = match select_form(width_twips, height_twips, landscape) {
+            Some(((nx, mx), (ny, my))) => (Scale::new(width, nx, mx), Scale::new(height, ny, my)),
+            None => (Scale::custom(width), Scale::custom(height)),
         };
-        let down = match height {
-            6600 => Scale::Double((5 * 27900) as f64 / 27896.0),
-            7016 => Scale::Double(5.0 + 4.7288 / 7016.0),
-            _ => Scale::new(height),
-        };
-        Self {
-            height,
-            across,
-            down,
-        }
+        Self { height, across, down }
     }
 
     pub fn x(&self, dot: i32) -> String {

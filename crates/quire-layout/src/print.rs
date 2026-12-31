@@ -176,6 +176,8 @@ pub struct PrintedLine {
     /// Whether each cluster is printed by them. The others are drawn as laid out.
     pub placed: Vec<bool>,
     pub glyphs: Vec<PrintedGlyph>,
+    /// Field text placed with the line's text: object index -> its x in dots from the text edge.
+    pub field_x: Vec<(u16, i32)>,
 }
 
 impl PrintedLine {
@@ -527,6 +529,7 @@ pub struct Printer<'a> {
 struct Piece {
     clusters: Vec<usize>,
     glyphs: Vec<Glyph>,
+    field: Option<u16>,
 }
 
 impl<'a> Printer<'a> {
@@ -553,10 +556,25 @@ impl<'a> Printer<'a> {
             edges: range.clone().map(|k| [at(pl.xs[k]), at(pl.xs[k] + pl.advs[k])]).collect(),
             placed: vec![false; range.len()],
             glyphs: Vec::new(),
+            field_x: Vec::new(),
         };
         if geom.bidi || cl[range.clone()].iter().any(|c| c.level != 0) {
             return out;
         }
+        // Lines of left-aligned text and fields only are placed together: Word's correction
+        // window runs across field results as across letters (measured in Word).
+        let unified = geom.align == Align::Left
+            && geom.fill == 1.0
+            && pl.tabs.is_empty()
+            && !line.hyphen
+            && !(li == pl.lead && pl.label.is_some())
+            && line.beside.is_empty()
+            && cl[range.clone()].iter().all(|c| match c.kind {
+                Kind::Text | Kind::Space => true,
+                Kind::Object(idx) => sh.field_text.contains(&idx)
+                    && matches!(sh.objects.get(idx as usize), Some(ObjBox::Text { text, style, .. }) if !sh.styles[*style as usize].hidden && sh.styles[*style as usize].prints(text)),
+                _ => false,
+            });
 
         // Its letters, in pieces between tabs, objects and what isn't printed by the rules.
         let mut found = sh.glyphs.partition_point(|g| g.start < line.bytes.start);
@@ -596,6 +614,29 @@ impl<'a> Printer<'a> {
                 if !is_picture {
                     pictures_ok = false;
                 }
+                continue;
+            }
+            if unified
+                && let Kind::Object(idx) = c.kind
+                && sh.field_text.contains(&idx)
+                && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
+            {
+                let st = &sh.styles[*style as usize];
+                let mut glyphs = Vec::new();
+                for (i, ch) in text.char_indices() {
+                    let own = st.own_width(text, i..i + ch.len_utf8());
+                    let adv = own.map_or(0, |o| o) as f32 / 2048.0 * st.size + st.letter_spacing;
+                    let mut g = st.glyph(ch, adv, own);
+                    g.space = ch == ' ';
+                    glyphs.push(g);
+                }
+                if !glyphs.is_empty() {
+                    pieces.push(Piece { clusters: vec![k], glyphs, field: Some(idx) });
+                }
+                open = false;
+                whole = false;
+                pictures_ok = false;
+                end = pl.xs[k] + pl.advs[k];
                 continue;
             }
             let glyphs = &sh.glyphs[from..found];
@@ -728,6 +769,36 @@ impl<'a> Printer<'a> {
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
+        if unified && pieces.iter().any(|p| p.field.is_some()) {
+            let first = pieces[0].clusters[0];
+            let mut flat = Vec::new();
+            for p in &pieces {
+                flat.extend_from_slice(&p.glyphs);
+            }
+            let mut x = quire_place::place_after_tab(&flat, from_points(pl.xs[first]), Side::Left, &mut printed);
+            let mut at = 0;
+            let mut text_done = 0;
+            for p in &pieces {
+                let n = p.glyphs.len();
+                let advs = &printed[at..at + n];
+                at += n;
+                if let Some(obj) = p.field {
+                    let width: i32 = advs.iter().sum();
+                    out.field_x.push((obj, x));
+                    out.edges[p.clusters[0] - range.start] = [x, x + width];
+                    x += width;
+                } else {
+                    for (m, &advance) in advs.iter().enumerate() {
+                        let g = &mut out.glyphs[text_done + m];
+                        (g.x, g.advance) = (x, advance);
+                        out.edges[p.clusters[m] - range.start] = [x, x + advance];
+                        x += advance;
+                    }
+                    text_done += n;
+                }
+            }
+            return out;
+        }
         for (i, piece) in pieces.iter().enumerate() {
             let start = piece.clusters[0];
             let x = if whole && geom.fill == 1.0 && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify) {

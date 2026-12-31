@@ -902,7 +902,8 @@ impl Ctx<'_> {
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
                         let t = text.to_string();
-                        self.text(s, &t, &st, pp.x + o.x, baseline);
+                        let x = printed.as_ref().and_then(|p| p.field_x.iter().find(|&&(obj, _)| obj == o.index).map(|&(_, x)| x as f32 * quire_place::DOT as f32)).unwrap_or(o.x);
+                        self.text(s, &t, &st, pp.x + x, baseline);
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;
@@ -1420,7 +1421,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let [width, height] = [page.w, page.h].map(|pt| quire_place::pdf::font_size(to_dots(pt)));
         let settings = PageSettings::from_wh(width, height).ok_or("bad page size")?.with_rgb_group(true);
         let twips = |pt: f32| f64::from((pt * 20.0).round());
-        ctx.page = (quire_place::pdf::Page::new(twips(page.w), twips(page.h)), height);
+        ctx.page = (quire_place::pdf::Page::new_oriented(twips(page.w), twips(page.h), page.landscape), height);
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
         if let Some(bg) = doc.settings.print_page_color() {
