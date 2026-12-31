@@ -174,6 +174,12 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(kn) = c.kern {
         k.push(("w:kern", format!("<w:kern w:val=\"{kn}\"/>")));
     }
+    if let Some(ligatures) = c.ligatures
+        && !c.extra.as_deref().is_some_and(|extra| extra.contains("<w14:ligatures"))
+    {
+        let val = if ligatures { "standard" } else { "none" };
+        k.push(("w14:ligatures", format!("<w14:ligatures w14:val=\"{val}\"/>")));
+    }
     if let Some(p) = c.position {
         k.push(("w:position", format!("<w:position w:val=\"{p}\"/>")));
     }

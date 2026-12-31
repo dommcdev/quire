@@ -1,7 +1,8 @@
 //! What Word uses where a package leaves out its document defaults (measured in Word): with no
 //! `w:rPrDefault` the text is the theme's minor font at 12pt (Aptos without a theme); with no
 //! `w:pPrDefault` paragraphs have 8pt after and line spacing of 278/240. An empty default that's
-//! present keeps the ECMA-376 defaults (10pt, no spacing).
+//! present keeps the ECMA-376 defaults (10pt, no spacing). With OpenType features enabled,
+//! standard ligatures are inherited only when `w:rPrDefault` is absent.
 
 use std::io::Write as _;
 
@@ -103,6 +104,8 @@ fn empty_rpr_default_keeps_ecma_defaults_for_text() {
     let d = quire_formats::open(&docx(Some(&s), None), "d.docx").unwrap();
     assert_eq!(d.styles.default_chars.fonts.ascii, None);
     assert_eq!(d.styles.default_chars.size, Some(20), "ECMA-376's 10pt");
+    assert_eq!(d.styles.default_chars.kern, None);
+    assert_eq!(d.styles.default_chars.ligatures, None);
     assert_eq!(d.styles.default_para.space_after, None);
     assert_eq!(d.styles.default_para.line, None);
 }
@@ -113,9 +116,22 @@ fn missing_rpr_default_is_aptos_12_even_with_a_paragraph_default() {
     let d = quire_formats::open(&docx(Some(&s), None), "d.docx").unwrap();
     assert_eq!(d.styles.default_chars.fonts.ascii, aptos());
     assert_eq!(d.styles.default_chars.size, Some(24));
+    assert_eq!(d.styles.default_chars.kern, Some(2));
+    assert_eq!(d.styles.default_chars.ligatures, Some(true));
     // An empty but present pPrDefault means no spacing.
     assert_eq!(d.styles.default_para.space_after, None);
     assert_eq!(d.styles.default_para.line, None);
+}
+
+#[test]
+fn regenerated_defaults_keep_the_implicit_opentype_properties() {
+    let doc = quire_formats::open(&docx(None, None), "d.docx").unwrap();
+    assert!(doc.settings.no_ligatures);
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let reopened = quire_formats::open(&saved, "d.docx").unwrap();
+    assert!(reopened.settings.no_ligatures);
+    assert_eq!(reopened.styles.default_chars.kern, Some(2));
+    assert_eq!(reopened.styles.default_chars.ligatures, Some(true));
 }
 
 #[test]

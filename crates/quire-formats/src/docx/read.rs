@@ -88,7 +88,7 @@ pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<
         doc.numbering = Arc::new(r.with_part(&t, |r| r.read_numbering(&x)));
     }
     levels_to_one_style(Arc::make_mut(&mut doc.styles), &doc.numbering);
-    let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
+    let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, no_ligatures: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
     let mut display_background = false;
     if let Some(x) = &settings_xml {
@@ -1167,7 +1167,8 @@ struct Reader<'a> {
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
-/// part): the theme's minor font at 12pt, kerned. Measured in Word.
+/// part): the theme's minor font at 12pt, kerned, with standard ligatures where
+/// the document enables OpenType features. Measured in Word.
 fn word_default_chars(theme: &Theme) -> CharProps {
     let font = FontRef::Name(theme.minor_latin.clone());
     CharProps {
@@ -1175,6 +1176,7 @@ fn word_default_chars(theme: &Theme) -> CharProps {
         size: Some(24),
         cs_size: Some(24),
         kern: Some(2),
+        ligatures: Some(true),
         ..Default::default()
     }
 }
