@@ -156,6 +156,30 @@ def grouped(got):
     return ["\t".join("".join(g) for g in rows.values()), "\t".join("".join(g) for g in cols.values()), cells]
 
 
+LEGACY_KERN_FONTS = {"aptos", "arial", "calibri", "times new roman", "verdana"}
+
+
+def legacy_pairs(font, chars):
+    """Pairs in the TrueType kern table, used when Word disables OpenType features."""
+    table = font.get("kern")
+    if table is None:
+        return {}
+    cmap = font.getBestCmap()
+    em = font["head"].unitsPerEm
+    by_glyph = defaultdict(list)
+    for c in chars:
+        by_glyph[cmap[ord(c)]].append(c)
+    return {
+        (a, b): round(value * 2048 / em)
+        for subtable in table.kernTables
+        if subtable.format == 0 and subtable.coverage == 1
+        for (left, right), value in subtable.kernTable.items()
+        if value
+        for a in by_glyph.get(left, ())
+        for b in by_glyph.get(right, ())
+    }
+
+
 def main(folders):
     fonts = {}
     for path in sorted(p for d in folders for p in Path(d).iterdir() if p.suffix.lower() in (".ttf", ".ttc")):
@@ -165,7 +189,7 @@ def main(folders):
             name = lambda k: str(f["name"].getName(k, 3, 1, 0x409) or f["name"].getName(k, 3, 0, 0x409))
             face = FACES.index(name(2))
             fonts.setdefault(name(1).lower(), {})[face] = (f, path, i)
-    out, kerns, joined, forms = [], {}, [], []
+    out, kerns, legacy, joined, forms = [], {}, {}, [], []
     for name, faces in sorted(fonts.items()):
         # What Word emboldens or slants itself: the bold face of a bold italic if there is one.
         order = {0: [0], 1: [1, 0], 2: [2, 0], 3: [3, 1, 2, 0]}
@@ -190,15 +214,20 @@ def main(folders):
             print(f"{name} {FACES[k]}: {len(w)} letters, {len(got)} pairs", file=sys.stderr)
             if got:
                 kerns[f"{name}|{k}"] = grouped(got)
+            if name in LEGACY_KERN_FONTS:
+                pairs_in_table = legacy_pairs(f, [chr(c) for c in KERNED if c in w])
+                if pairs_in_table:
+                    legacy[f"{name}|{k}"] = grouped(pairs_in_table)
     (SRC / "word_fonts.txt").write_text("\n".join(out) + "\n")
     (SRC / "ligatures.txt").write_text("\n".join(joined) + "\n")
     (SRC / "arabic_forms.txt").write_text("\n".join(forms) + "\n")
-    to = SRC / "font_kerns.txt"
-    lines = to.read_text().splitlines()
-    for i in range(0, len(lines), 4):
-        if lines[i].split("|")[0] not in fonts:
-            kerns[lines[i]] = lines[i + 1 : i + 4]
-    to.write_text("".join("\n".join([k, *v]) + "\n" for k, v in sorted(kerns.items())))
+    for name, font_pairs in [("font_kerns.txt", kerns), ("font_kerns_legacy.txt", legacy)]:
+        to = SRC / name
+        lines = to.read_text().splitlines() if to.exists() else []
+        for i in range(0, len(lines), 4):
+            if lines[i].split("|")[0] not in fonts:
+                font_pairs[lines[i]] = lines[i + 1 : i + 4]
+        to.write_text("".join("\n".join([k, *v]) + "\n" for k, v in sorted(font_pairs.items())))
 
 
 main(sys.argv[1:])

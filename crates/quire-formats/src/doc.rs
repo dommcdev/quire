@@ -3067,7 +3067,7 @@ fn msonfc(code: u8) -> NumFormat {
 /// Document-wide settings from the DOP: default tab, facing pages, mirror margins and the
 /// compatibility options the layout honours.
 fn read_dop(dop: &[u8]) -> Settings {
-    let mut st = Settings { default_tab: 720, compat_mode: 11, ..Default::default() };
+    let mut st = Settings { default_tab: 720, compat_mode: 11, no_ligatures: true, ..Default::default() };
     if dop.len() < 12 {
         return st;
     }

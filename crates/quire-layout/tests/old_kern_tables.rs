@@ -18,3 +18,23 @@ fn ligatures_turn_an_old_kern_table_off() {
         }
     }
 }
+
+#[test]
+fn disabling_opentype_selects_the_legacy_pairs_and_advances() {
+    // Word's compatibility switch leaves w:kern active. With the switch off, Aptos loses
+    // the GPOS-only ll pair, and Calibri rounds the legacy adjustment for rs separately.
+    for (font, text, size, glyph, legacy, modern) in [
+        ("Aptos", "Hello", 24, 2, 26, 25),
+        ("Calibri", "First line", 22, 2, 30, 31),
+    ] {
+        let props = Arc::new(CharProps { fonts: Fonts::all(font), size: Some(size), kern: Some(2), ..Default::default() });
+        for (disabled, expected) in [(true, legacy), (false, modern)] {
+            let mut doc = Document::default();
+            Arc::make_mut(&mut doc.settings).no_ligatures = disabled;
+            doc.body = vec![Block::para(Paragraph::new(text, props.clone()))];
+            let layout = Engine::new().layout(&doc);
+            let para = layout.pages[0].items.iter().find_map(|item| if let Item::Para(p) = item { Some(p) } else { None }).unwrap();
+            assert_eq!(para.layout.printed(0).glyphs[glyph].advance, expected, "{font}, OpenType disabled: {disabled}");
+        }
+    }
+}
