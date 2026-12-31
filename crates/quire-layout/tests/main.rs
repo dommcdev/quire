@@ -2,6 +2,7 @@
 //! Add a `mod` line for a new file. Run one file with `cargo test -p quire-layout NAME::`.
 
 mod field_advance;
+mod html_autospacing;
 mod inline_pictures;
 mod kerning_across_runs;
 mod note_separator;
@@ -13,6 +14,7 @@ mod paragraph_decor;
 mod placed_objects;
 mod tab_leaders;
 mod table_ink;
+mod text_alignment;
 
 #[test]
 fn every_file_is_listed() {

@@ -77,9 +77,27 @@ Every document ends with an empty paragraph, which the first two predictions lef
     | Exact | A fifth of the height in 1/4096 pt, rounded down, is below the baseline |
 
 13. **Between paragraphs** · *confirmed*. The larger of space after and the next paragraph's space before. Space before belongs to the first line, space after to the last.
+
+    **HTML automatic spacing** (`w:beforeAutospacing`, `w:afterAutospacing`) · *confirmed, modes 11, 12, 14 and 15* (132 synthetic documents in `sweep/build-pages/auto_in`, `auto2_in`, `auto3_in`):
+    - Each flag sets its side to **14 pt (280 twips)**, independent of font and font size, overriding any explicit `w:before`/`w:after` (even larger values) and `w:beforeLines`/`w:afterLines` (even on an active document grid). Setting `w:before` directly on a paragraph does not turn off an inherited `w:beforeAutospacing="1"`; explicit `w:beforeAutospacing="0"` does.
+    - **`w:doNotUseHTMLParagraphAutoSpacing`** disables HTML automatic spacing (falling back to explicit `w:before`/`w:after`, or 0 if omitted — not 5 pt), turns off all auto-spacing suppressions below, and makes **all** paragraph spacing cumulative (`prev_after + next_before`) rather than collapsed (`max`).
+    - **Boundaries:** `beforeAutospacing` is dropped (0 pt) on the document's first paragraph (even if a list item), the first paragraph of a table cell, header, footer, footnote or text box, and the paragraph immediately following a **floating table** (`w:tblpPr`, while preserving any preceding paragraph's space after; ordinary `w:before` after a floating table and `beforeAutospacing` after an inline table or floating text box are kept). `afterAutospacing` is dropped on the last paragraph of a table cell unless it is a list item; it is **kept** on the last paragraph of a header, footer or footnote (contributing to story height and body push) and before an inline or floating table. Page and section breaks follow rule 16 and `word-pages.md` Part 2.1 (`nextPage` collapses against the outgoing section's space after; `pageBreakBefore` and leading `<w:br w:type="page"/>` keep the collapsed remainder in modes 11–14 and drop in mode 15; automatic breaks and empty page-break paragraphs drop in all modes).
+    - **Neighbours, lists and `contextualSpacing`:** Collapses normally (`max`) against ordinary spacing on neighbours. Between consecutive items sharing the same `abstractNumId` (same or different `numId` or `ilvl`), `afterAutospacing` on the first and `beforeAutospacing` on the second both vanish to 0 while ordinary spacing on either neighbour still applies; different `abstractNumId` or list/non-list boundaries keep 14 pt. With `contextualSpacing` on the same style, both sides collapse to 0; one-sided `contextualSpacing` on the first still subtracts its 14 pt `afterAutospacing` from the next paragraph's `before`, except when both belong to the same list definition (where `afterAutospacing` has already vanished).
 14. **Baseline** · *confirmed*. With `t = dots(top)`, `d = dots(descent)`, `below = dots(extra + space after)` and `H` the height with space before and after:
     - Something below (`below > 0`): `t + a`, where `a = dots(before + added space) + dots(ascent + gap)`. The whole dots of the parts may miss the height's: with `off = dots(H) − below − d − a`, the line moves down a dot if `off ≥ 1` and up a dot if `off ≤ −2`, never more.
     - Nothing below: `min(t + dots(H), dots(top + H)) − d`. If the parts make more dots than `H`, space before and added space both round to 0, and the descent has the smaller fraction or an equal one, `d` is one less.
+
+    **Vertical text alignment** (`w:textAlignment`: `top`, `center`, `bottom`) · *confirmed, modes 11, 12, 14 and 15* (59 synthetic documents across 9 fonts in `sweep/build-pages/ta_in` and `ta3_in`; blind set of 18 random documents + 3 font sweeps + 6 single-font docs: 268 of 287 spans exact — 93/94 on `center`, 87/94 on `top`, 88/99 on `bottom` — all remaining misses are 1-dot ties, mostly on `line < 1×` mixed-font lines):
+    - `auto` and `baseline` align runs on the ordinary baseline.
+    - For `top`, `center` and `bottom`, Word places the line's **alignment anchor line** using rule 12 and rule 14 directly, with each run contributing bare ascent `a`, external leading `g` (kept above the aligned ink box) and descent `d`:
+      - `top`: above `= g`, below `= a + d`
+      - `center`: above `= g + (a + d) / 2`, below `= (a + d) / 2`
+      - `bottom`: above `= g + a + d / 2`, below `= d / 2`
+      Line height takes `max(above) + max(below)` across the line's runs; multiple spacing above `1×` still scales the tallest single run (`a + g + d`). For `exact` spacing, rule 12's `4/5` baseline becomes the anchor line directly. On an active document grid (`word-pages.md` Part 3), the anchor line centers in the grid slot in the same way.
+    - Each run's printed baseline is offset from that whole-dot anchor line `y_anchor` using its GDI vertical metrics `(A, D)` at the printed `em` (`VDMX` `(yMax, −yMin)` skipping charset 0 when `USE_TYPO_METRICS` is off and `em` is listed, else `round(ascent × em / upem)` and `round(descent × em / upem)` using typographic metrics when `USE_TYPO_METRICS` is on and Windows metrics otherwise):
+      - `top`: `y_anchor + A − 1`
+      - `center`: `y_anchor + ⌊(A − D + 1) / 2⌋`
+      - `bottom`: `y_anchor − ⌊D / 2⌋`
 
 ## Pages
 

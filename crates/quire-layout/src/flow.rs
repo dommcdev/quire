@@ -2978,10 +2978,15 @@ fn layout_unpaged_pass(
                     cut.lines.truncate(printed);
                     cut.height = height;
                 }
+                let after_float_table = i > 0 && matches!(&blocks[i - 1], Block::Table(t) if t.props.float.is_some());
                 let gap = if first == 0 {
                     // Word drops HTML auto spacing before the first paragraph of a table cell, text
-                    // box, header, footer or note.
+                    // box, header, footer or note (`word-text.md`, HTML automatic spacing).
                     if pl.geom.before_auto { 0.0 } else { gap_before(prev.as_ref(), &pl) }
+                } else if pl.geom.before_auto && after_float_table {
+                    // Word drops `beforeAutospacing` immediately after a floating table, while
+                    // keeping any preceding paragraph's space after (modes 11-15).
+                    gap_with(prev.as_ref(), &pl, 0.0)
                 } else {
                     gap_before(prev.as_ref(), &pl)
                 };
@@ -6118,9 +6123,15 @@ impl<'a> Paginator<'a> {
         }
         let n0 = pl.lines.len();
         let block = path[0] as usize;
+        // Word drops `beforeAutospacing` on the paragraph immediately following a floating table
+        // (modes 11-15, `word-text.md`), while preserving the preceding paragraph's space after.
+        let after_float_table = block > 0
+            && path.len() == 1
+            && matches!(&doc.body[block - 1], Block::Table(t) if t.props.float.is_some());
+        let auto_before = if pl.geom.before_auto && after_float_table { 0.0 } else { pl.geom.before };
         debug_assert!([self.y, self.bottom, self.footnote_h].into_iter().all(whole), "{} {} {}", self.y, self.bottom, self.footnote_h);
         // What's left of its space before under the paragraph above, if it doesn't start a page.
-        let kept_before = (!self.at_top).then(|| gap_before(self.prev.as_ref(), &pl) - gap_with(self.prev.as_ref(), &pl, 0.0));
+        let kept_before = (!self.at_top).then(|| gap_with(self.prev.as_ref(), &pl, auto_before) - gap_with(self.prev.as_ref(), &pl, 0.0));
         // Breaks opening the paragraph stand on bare lines: its space before, borders, label and
         // first-line indent go with the text after them (measured in Word).
         let lead = if self.pageless_w.is_none() { pl.lead } else { 0 };
@@ -6134,7 +6145,7 @@ impl<'a> Paginator<'a> {
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
                 if drop {
                     equation_gap
-                } else if pl.geom.before_auto && path.as_slice() == [0] {
+                } else if pl.geom.before_auto && (path.as_slice() == [0] || after_float_table) {
                     0.0
                 } else if let Some(c) = &s.carry {
                     // Consolidated with the space after left before the break, unless they add up.
@@ -6142,13 +6153,13 @@ impl<'a> Paginator<'a> {
                     if pl.geom.contextual && same {
                         0.0
                     } else {
-                        space_left(pl.geom.before, if pl.geom.cumulative_spacing { 0.0 } else { c.after })
+                        space_left(auto_before, if pl.geom.cumulative_spacing { 0.0 } else { c.after })
                     }
                 } else {
-                    pl.geom.before
+                    auto_before
                 }
             } else {
-                gap_before(s.prev.as_ref(), &pl)
+                gap_with(s.prev.as_ref(), &pl, auto_before)
             }
         };
         // Keep rules decide whether to start on the next page.
@@ -6229,7 +6240,7 @@ impl<'a> Paginator<'a> {
             b
         } else if !self.explicit_top || (self.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk) {
             // Rule 16 (`word-text.md`): space before dropped at a page break still rounds in rule 14.
-            if g.cumulative_spacing { g.before } else { space_left(g.before, self.above_after) }
+            if g.cumulative_spacing { auto_before } else { space_left(auto_before, self.above_after) }
         } else {
             before
         };

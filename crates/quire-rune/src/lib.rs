@@ -399,14 +399,19 @@ fn printed_letters(pl: &Arc<ParaLayout>, li: usize, k: f32) -> Rc<[(Glyphs, f32)
         own.lines.entry(li).or_insert_with(|| {
             let (sh, line) = (&pl.shaped, pl.printed(li));
             // (The hyphen at the end goes with the letter before it.)
-            let style = |g: &PrintedGlyph| sh.clusters[(g.cluster as usize).min(line.first + line.placed.len() - 1)].style;
-            let alike = line.glyphs.chunk_by(|a, b| (style(a), a.font) == (style(b), b.font));
+            let cluster = |g: &PrintedGlyph| (g.cluster as usize).min(line.first + line.placed.len() - 1);
+            let style = |g: &PrintedGlyph| sh.clusters[cluster(g)].style;
+            let rise = |g: &PrintedGlyph| {
+                let b = sh.clusters[cluster(g)].start;
+                pl.frags.iter().find(|f| f.line as usize == li && f.bytes.start <= b && b < f.bytes.end).map_or(0.0, |f| f.rise)
+            };
+            let alike = line.glyphs.chunk_by(|a, b| (style(a), a.font, rise(a).to_bits()) == (style(b), b.font, rise(b).to_bits()));
             alike.map(|same| {
                 let (st, font) = (&sh.styles[style(&same[0]) as usize], &sh.fonts[same[0].font as usize]);
                 let (data, id) = font.data.data.clone().into_raw_parts();
                 let glyphs = same.iter().map(|g| (g.id, dots_to_points(g.x), 0.0));
                 let glyphs = Glyphs::new(ExternalFont::from_raw_parts(data, id), font.data.index, dots_to_points(st.em()), font.embolden, 0.0, glyphs, k, fill_color(st));
-                (glyphs, whole_dots(st.shift))
+                (glyphs, whole_dots(st.shift) + rise(&same[0]))
             }).collect()
         }).clone()
     })
