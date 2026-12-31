@@ -1441,9 +1441,11 @@ fn floating_images(
         };
         let by_side = a.rel_x == AnchorRel::Page && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End));
         let page_inset = if a.rel_y == AnchorRel::Page && matches!(a.align_y, Some(PosAlign::Inside | PosAlign::Outside)) { INSIDE_PAGE } else { 0.0 };
+        let raw_align_x = a.align_x;
+        let rel_y = if legacy && a.rel_y == AnchorRel::OutsideMargin { AnchorRel::InsideMargin } else { a.rel_y };
         let a = &Anchor {
             rel_x: a.rel_x.on_page(fr.even),
-            rel_y: a.rel_y.on_page(fr.even),
+            rel_y: rel_y.on_page(fr.even),
             align_x: a.align_x.map(|al| al.on_page(fr.even)),
             align_y: a.align_y.map(|al| al.on_page(fr.even)),
             ..a.clone()
@@ -1709,7 +1711,7 @@ fn floating_images(
         };
         // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
         // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
-        if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End)) {
+        if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(raw_align_x, Some(PosAlign::Start | PosAlign::End)) {
             let ppr = crate::para_props(doc, para, 0.0, 0.0);
             rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
             rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
