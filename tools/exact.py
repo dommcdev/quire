@@ -1020,7 +1020,9 @@ def same_area(a, b):
 
 
 def pixels(im):
-    p = mupdf.fz_get_pixmap_from_image(im[2], mupdf.FzIrect(0, 0, im[0], im[1]), mupdf.FzMatrix())[0]
+    p = mupdf.fz_get_pixmap_from_image(
+        im[2], mupdf.FzIrect(0, 0, im[0], im[1]), mupdf.FzMatrix(im[0], 0, 0, im[1], 0, 0)
+    )[0]
     x = pymupdf.Pixmap("raw", p)
     if x.colorspace and x.colorspace.n != 3:
         x = pymupdf.Pixmap(pymupdf.csRGB, x)
@@ -1037,6 +1039,8 @@ def same_image(a, b):
         return "transparency"
     if not a["pix"] or not b["pix"]:
         return ""
+    if a["pix"][:2] != b["pix"][:2]:
+        return f"{a['pix'][0]}x{a['pix'][1]} > {b['pix'][0]}x{b['pix'][1]} pixels"
     try:
         p, q = pixels(a["pix"]), pixels(b["pix"])
     except Exception as e:
@@ -1044,8 +1048,11 @@ def same_image(a, b):
     if p.shape[:2] != q.shape[:2]:
         return f"{p.shape[1]}x{p.shape[0]} > {q.shape[1]}x{q.shape[0]} pixels"
     n = min(p.shape[2], q.shape[2], 3)
-    d = np.abs(p[..., :n].astype(int) - q[..., :n]).max(2)
-    return f"{(d > 0).mean():.1%} of its pixels, by up to {d.max()}" if d.any() else ""
+    p, q = p[..., :n], q[..., :n]
+    if np.array_equal(p, q):
+        return ""
+    d = (np.maximum(p, q) - np.minimum(p, q)).max(2)
+    return f"{(d > 0).mean():.1%} of its pixels, by up to {d.max()}"
 
 
 def compare_objects(n, pa, pb, pairs, causes, stats, marks, soft):
