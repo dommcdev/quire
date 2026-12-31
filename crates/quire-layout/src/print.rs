@@ -277,20 +277,31 @@ impl CellShade {
 #[derive(Clone, Copy, Debug)]
 pub struct RuleGrid {
     pub offset: f32,
-    pub page_float: Option<f32>,
+    pub float: Option<RuleFloat>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RuleFloat {
+    Page { inset: f32 },
+    Margin { inset: f32, relative: f32 },
 }
 
 impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
         let origin = x - self.offset;
-        if let Some(shift) = self.page_float {
-            // Each column of a floating table at an explicit page x is rounded relative to that
-            // place, itself on the nearest dot, the lower one from halfway. Word
-            // strip-grid-000–011, -024–035 and -048–065.
-            (twips(origin) * 5.0 / 12.0 - 0.5).ceil() as i32 + grid(self.offset + delta + shift)
-        } else {
-            dot(origin) + grid(self.offset + delta)
-        }
+        let (anchor, inset) = match self.float {
+            // Explicit page positions round to the nearest dot, the lower one
+            // from halfway (strip-grid).
+            Some(RuleFloat::Page { inset }) => (((twips(origin) * 5.0 / 12.0) - 0.5).ceil() as i32, inset),
+            // Margin and adjusted tblpX round to subpoints separately before
+            // their sum goes to dots (strip-grid, margin-strips, margin-confirm).
+            Some(RuleFloat::Margin { inset, relative }) => {
+                let fine = |pt| snap(twips(pt) / quire_place::TWIPS);
+                (dots(fine(origin - relative) + fine(relative)), inset)
+            }
+            None => (dot(origin), 0.0),
+        };
+        anchor + grid(self.offset + delta + inset)
     }
 }
 
