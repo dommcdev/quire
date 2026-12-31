@@ -231,6 +231,13 @@ Measured on 31 December 2026 in mode 15 with every combination (`build-objects/t
 - **Dashes** are PDF dashes in line widths. Round or square ends count as part of the dash: it is one width shorter and the gap one longer. Square ends on a closed outline are drawn flat, with the plain pattern.
 - The thinnest outline is 0.14 pt (3.6).
 
+### 3.9 Outlines: paths, curves and arrow heads · *built*
+Measured with every preset and with 255 heads (`presets_none`, `pen_*`, `head_*` in `build-objects/tools/pens_lab.py`). All heads agree but three with an extra zero-length step; all presets but the accent bar of the six accent callouts and one more outline.
+- **One path of the preset's definition is one PDF path**, with all its pieces, filled and stroked separately. Letters of WordArt and lines of page art are strokes of their own.
+- **Curves stay curves.** An arc is a Bézier curve for each quarter from its start and one for the rest. An upright rectangle goes from the bottom left along the bottom.
+- **VML ovals and round rectangles** go the other way round than DrawingML's, from the left end of the top.
+- **A straight line with heads** is filled: the shaft's outline, then the head at its start and the one at its end, each from the side on the line's right as seen from the tip. An open head's strokes end in two quarters, and their inner edges go on past each other to where the strokes start.
+
 ---
 
 ## Rules discovered that are NOT about pictures (for other builders)

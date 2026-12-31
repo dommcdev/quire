@@ -66,7 +66,7 @@ pub fn shadow_paths(part: &ShapePart, s: &ShapeShadow, w: f32, h: f32, scale: f3
     let (sin, cos) = part.rot.to_radians().sin_cos();
     let (fx, fy) = (if part.flip_h { -1.0 } else { 1.0 }, if part.flip_v { -1.0 } else { 1.0 });
     let (bw, bh) = ((w * cos).abs() + (h * sin).abs(), (w * sin).abs() + (h * cos).abs());
-    for p in paths.iter_mut().flatten().flat_map(|c| &mut c.points) {
+    for p in paths.iter_mut().flatten().flat_map(|c| c.places_mut()) {
         let (x, y) = (p[0] - w / 2.0, p[1] - h / 2.0);
         *p = if s.turns {
             let (x, y) = ((x * cos + y * sin) * fx, (y * cos - x * sin) * fy);

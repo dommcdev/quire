@@ -23,7 +23,7 @@ static SHAPES: Tables = Tables { presets: &PRESETS, avs: &AVS, gds: &GDS, paths:
 pub(crate) fn warp_lines(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Option<Vec<Vec<[f32; 2]>>> {
     let tables = &crate::warp_presets::TABLES;
     let at = tables.presets.binary_search_by_key(&name, |p| p.name).ok()?;
-    Some(eval_def(tables, &tables.presets[at], adj, w, h).into_iter().map(|c| c.points).collect())
+    Some(eval_def(tables, &tables.presets[at], adj, w, h).into_iter().flatten().map(|c| c.points).collect())
 }
 
 /// DrawingML `<a:path fill="...">` colour shading modifier (ECMA-376 §20.1.10.37).
@@ -61,24 +61,53 @@ impl FillMod {
 /// A contour: points, and whether it closes, fills (with optional 3D shading modifier), and strokes.
 pub struct Contour {
     pub points: Vec<[f32; 2]>,
+    /// The curves its points follow, in order. Whatever moves the points moves or drops them.
+    pub curves: Vec<Curve>,
     pub closed: bool,
     pub fill: bool,
     pub stroke: bool,
     pub fill_mod: FillMod,
 }
 
+impl Contour {
+    /// Its points and those that control its curves.
+    pub fn places_mut(&mut self) -> impl Iterator<Item = &mut [f32; 2]> {
+        self.points.iter_mut().chain(self.curves.iter_mut().flat_map(|c| &mut c.control))
+    }
+}
+
+/// A Bézier curve between two of a contour's points, which those between them follow.
+#[derive(Clone, Copy, Debug)]
+pub struct Curve {
+    pub from: usize,
+    pub to: usize,
+    pub control: [[f32; 2]; 2],
+}
+
+/// Adds a curve from the last of `points` as `n` straight pieces.
+fn curve_to(points: &mut Vec<[f32; 2]>, curves: &mut Vec<Curve>, [a, b, c]: [[f32; 2]; 3], n: usize) {
+    let Some(&s) = points.last() else { return };
+    if [a, b, c].iter().flatten().any(|v| !v.is_finite()) {
+        return;
+    }
+    let from = points.len() - 1;
+    points.extend((1..=n).map(|k| {
+        let t = k as f32 / n as f32;
+        let u = 1.0 - t;
+        [0, 1].map(|i| u * u * u * s[i] + 3.0 * u * u * t * a[i] + 3.0 * u * t * t * b[i] + t * t * t * c[i])
+    }));
+    curves.push(Curve { from, to: points.len() - 1, control: [a, b] });
+}
+
+/// The control points of a quadratic curve as a cubic one.
+fn cubic(s: [f32; 2], a: [f32; 2], c: [f32; 2]) -> [[f32; 2]; 3] {
+    let to = |p: [f32; 2]| [0, 1].map(|i| p[i] + (a[i] - p[i]) * 2.0 / 3.0);
+    [to(s), to(c), c]
+}
+
 /// Names of all 187 supported ECMA-376 DrawingML preset shapes.
 pub fn preset_names() -> impl Iterator<Item = &'static str> {
     PRESETS.iter().map(|p| p.name)
-}
-
-fn ellipse_pts(cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, n: usize) -> Vec<[f32; 2]> {
-    (0..=n)
-        .map(|i| {
-            let a = a0 + (a1 - a0) * i as f32 / n as f32;
-            [cx + rx * a.cos(), cy + ry * a.sin()]
-        })
-        .collect()
 }
 
 fn resolve_guide(arg: i32, vars: &[f64; 280]) -> f64 {
@@ -244,24 +273,25 @@ pub fn preset_text_rect(geom: &Geom, w: f32, h: f32) -> Option<[f32; 4]> {
 
 /// Evaluates any of the 187 ECMA-376 DrawingML preset shapes using exact guide formulas and
 /// adjustment values from `presetShapeDefinitions.xml`.
-fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Contour> {
+fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Vec<Contour>> {
     let idx = match PRESETS.binary_search_by_key(&name, |p| p.name) {
         Ok(i) => i,
         Err(_) => {
             // Unknown preset name: fall back to a simple rectangle.
-            return vec![Contour {
+            return vec![vec![Contour {
                 points: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
+                curves: Vec::new(),
                 closed: true,
                 fill: true,
                 stroke: true,
                 fill_mod: FillMod::Norm,
-            }];
+            }]];
         }
     };
     eval_def(&SHAPES, &PRESETS[idx], adj, w, h)
 }
 
-fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Contour> {
+fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Vec<Contour>> {
     use std::f64::consts::{PI, TAU};
     const EMU_PER_PT: f64 = 12_700.0;
     const FD_TO_RAD: f64 = PI / 10_800_000.0;
@@ -276,7 +306,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
         }
     };
 
-    let mut out = Vec::new();
+    let mut paths = Vec::new();
     let path_slice =
         &tables.paths[def.path_start as usize..def.path_start as usize + def.path_len as usize];
     for p in path_slice {
@@ -294,11 +324,14 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
             _ => (true, FillMod::Norm),
         };
         let stroke = p.stroke;
+        let mut out = Vec::new();
         let cmd_slice = &tables.cmds[p.cmd_start as usize..p.cmd_start as usize + p.cmd_len as usize];
 
         let mut cur: Vec<[f32; 2]> = Vec::new();
+        let mut curves = Vec::new();
         let mut pos = [0.0f64, 0.0f64];
         let mut ci = 0usize;
+        let at = |x: f64, y: f64| [(x * sx) as f32, (y * sy) as f32];
 
         let push_pt = |cur: &mut Vec<[f32; 2]>, x: f64, y: f64| {
             let px = (x * sx) as f32;
@@ -317,6 +350,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                     if cur.len() > 1 {
                         out.push(Contour {
                             points: std::mem::take(&mut cur),
+                            curves: std::mem::take(&mut curves),
                             closed: false,
                             fill,
                             stroke,
@@ -324,6 +358,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                         });
                     }
                     cur.clear();
+                    curves.clear();
                     pos = [resolve(a, &vars), resolve(b, &vars)];
                     push_pt(&mut cur, pos[0], pos[1]);
                 }
@@ -355,11 +390,17 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                         // Fine enough to stay within 0.03pt of a large curve.
                         let r = wr.abs().max(hr.abs()) / 12_700.0;
                         let step = (2.0 * (1.0 - 0.03 / r.max(0.06)).acos()).min(PI / 16.0);
-                        let steps = ((t1 - t0).abs() / step).ceil().clamp(4.0, 256.0) as usize;
-                        for k in 1..=steps {
-                            let t = t0 + (t1 - t0) * (k as f64 / steps as f64);
-                            pos = [cx + wr * t.cos(), cy + hr * t.sin()];
-                            push_pt(&mut cur, pos[0], pos[1]);
+                        // Word draws a curve for each quarter from the start, and one for the rest.
+                        let mut from = t0;
+                        while (t1 - from).abs() > 1e-6 {
+                            let turn = (t1 - from).clamp(-PI / 2.0, PI / 2.0);
+                            let to = from + turn;
+                            let k = 4.0 / 3.0 * (turn / 4.0).tan();
+                            let on = |t: f64, along: f64| at(cx + wr * (t.cos() - along * t.sin()), cy + hr * (t.sin() + along * t.cos()));
+                            let steps = (turn.abs() / step).ceil().clamp(1.0, 64.0) as usize;
+                            curve_to(&mut cur, &mut curves, [on(from, k), on(to, -k), on(to, 0.0)], steps);
+                            pos = [cx + wr * to.cos(), cy + hr * to.sin()];
+                            from = to;
                         }
                     }
                 }
@@ -371,16 +412,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                         resolve(c, &vars),
                         resolve(d, &vars),
                     );
-                    let s = pos;
-                    for k in 1..=8 {
-                        let t = k as f64 / 8.0;
-                        let u = 1.0 - t;
-                        push_pt(
-                            &mut cur,
-                            u * u * s[0] + 2.0 * u * t * x1 + t * t * x2,
-                            u * u * s[1] + 2.0 * u * t * y1 + t * t * y2,
-                        );
-                    }
+                    curve_to(&mut cur, &mut curves, cubic(at(pos[0], pos[1]), at(x1, y1), at(x2, y2)), 8);
                     pos = [x2, y2];
                 }
                 4 => {
@@ -395,22 +427,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                         let (_, a2, b2, _, _) = cmd_slice[ci];
                         ci += 1;
                         let (x3, y3) = (resolve(a2, &vars), resolve(b2, &vars));
-                        let s = pos;
-                        for k in 1..=12 {
-                            let t = k as f64 / 12.0;
-                            let u = 1.0 - t;
-                            push_pt(
-                                &mut cur,
-                                u * u * u * s[0]
-                                    + 3.0 * u * u * t * x1
-                                    + 3.0 * u * t * t * x2
-                                    + t * t * t * x3,
-                                u * u * u * s[1]
-                                    + 3.0 * u * u * t * y1
-                                    + 3.0 * u * t * t * y2
-                                    + t * t * t * y3,
-                            );
-                        }
+                        curve_to(&mut cur, &mut curves, [at(x1, y1), at(x2, y2), at(x3, y3)], 12);
                         pos = [x3, y3];
                     }
                 }
@@ -419,6 +436,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                     if cur.len() > 1 {
                         out.push(Contour {
                             points: std::mem::take(&mut cur),
+                            curves: std::mem::take(&mut curves),
                             closed: true,
                             fill,
                             stroke,
@@ -426,6 +444,7 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
                         });
                     } else {
                         cur.clear();
+                        curves.clear();
                     }
                 }
                 _ => {}
@@ -434,20 +453,37 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
         if cur.len() > 1 {
             out.push(Contour {
                 points: cur,
+                curves,
                 closed: false,
                 fill,
                 stroke,
                 fill_mod,
             });
         }
+        paths.push(out);
     }
     let _ = presets::VAR_BASE;
-    out
+    paths
 }
 
 #[cfg(test)]
 mod text_rect_tests {
     use super::*;
+
+    /// The open head Word drew on a 4.5pt line (research 3.9), from its tip.
+    #[test]
+    fn an_open_head_is_words() {
+        let effects = ShapeEffects { head_end: ArrowEnd::Open, ..Default::default() };
+        let (line, heads) = arrowed(&[[0.0, 0.0], [80.0, 0.0]], 4.5, 1.0, &effects);
+        let near = |p: [f32; 2], q: [f32; 2]| assert!((p[0] - q[0]).abs() < 0.02 && (p[1] - q[1]).abs() < 0.02, "{p:?} {q:?}");
+        near(line[0], [4.455, 0.0]);
+        let h = &heads[0];
+        near(h.points[0], [16.82, 9.82]);
+        near(h.points[2], [16.82, -9.82]);
+        near(h.points[h.curves[1].to], [19.09, -5.93]);
+        near(h.curves[0].control[0], [17.895, -10.44]);
+        near(h.points[h.curves[1].to + 1], [5.589, 1.94]);
+    }
 
     /// The pens Word wrote for these outlines (research 3.8).
     #[test]
@@ -484,8 +520,9 @@ mod text_rect_tests {
 }
 
 /// Flattens SVG path data (absolute M, L, C, Q, Z) into contours, scaled by `sx`, `sy`.
-fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
+fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, Vec<Curve>, bool)> {
     let mut out = Vec::new();
+    let mut curves: Vec<Curve> = Vec::new();
     let mut cur: Vec<[f32; 2]> = Vec::new();
     let mut pos = [0.0f32, 0.0];
     let mut toks = d
@@ -497,15 +534,17 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
     let flush_cmd = |cmd: char,
                      nums: &[f32],
                      cur: &mut Vec<[f32; 2]>,
-                     out: &mut Vec<(Vec<[f32; 2]>, bool)>,
+                     curves: &mut Vec<Curve>,
+                     out: &mut Vec<(Vec<[f32; 2]>, Vec<Curve>, bool)>,
                      pos: &mut [f32; 2]| {
         let p = |i: usize| [nums[i] * sx, nums[i + 1] * sy];
         match cmd {
             'M' if nums.len() >= 2 => {
                 if cur.len() > 1 {
-                    out.push((std::mem::take(cur), false));
+                    out.push((std::mem::take(cur), std::mem::take(curves), false));
                 }
                 cur.clear();
+                curves.clear();
                 *pos = p(0);
                 cur.push(*pos);
             }
@@ -515,39 +554,17 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
             }
             'C' if nums.len() >= 6 => {
                 let (a, b, c) = (p(0), p(2), p(4));
-                let s = *pos;
-                for k in 1..=12 {
-                    let t = k as f32 / 12.0;
-                    let u = 1.0 - t;
-                    cur.push([
-                        u * u * u * s[0]
-                            + 3.0 * u * u * t * a[0]
-                            + 3.0 * u * t * t * b[0]
-                            + t * t * t * c[0],
-                        u * u * u * s[1]
-                            + 3.0 * u * u * t * a[1]
-                            + 3.0 * u * t * t * b[1]
-                            + t * t * t * c[1],
-                    ]);
-                }
+                curve_to(cur, curves, [a, b, c], 12);
                 *pos = c;
             }
             'Q' if nums.len() >= 4 => {
                 let (a, c) = (p(0), p(2));
-                let s = *pos;
-                for k in 1..=8 {
-                    let t = k as f32 / 8.0;
-                    let u = 1.0 - t;
-                    cur.push([
-                        u * u * s[0] + 2.0 * u * t * a[0] + t * t * c[0],
-                        u * u * s[1] + 2.0 * u * t * a[1] + t * t * c[1],
-                    ]);
-                }
+                curve_to(cur, curves, cubic(*pos, a, c), 8);
                 *pos = c;
             }
             'Z' => {
                 if cur.len() > 1 {
-                    out.push((std::mem::take(cur), true));
+                    out.push((std::mem::take(cur), std::mem::take(curves), true));
                 }
             }
             _ => {}
@@ -559,11 +576,11 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
                 .unwrap_or(t.len()),
         );
         if !head.is_empty() {
-            flush_cmd(cmd, &nums, &mut cur, &mut out, &mut pos);
+            flush_cmd(cmd, &nums, &mut cur, &mut curves, &mut out, &mut pos);
             nums.clear();
             cmd = head.chars().next().unwrap_or('M');
             if cmd == 'Z' {
-                flush_cmd('Z', &[], &mut cur, &mut out, &mut pos);
+                flush_cmd('Z', &[], &mut cur, &mut curves, &mut out, &mut pos);
                 cmd = ' ';
             }
         }
@@ -572,9 +589,9 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
         }
         let _ = toks.peek();
     }
-    flush_cmd(cmd, &nums, &mut cur, &mut out, &mut pos);
+    flush_cmd(cmd, &nums, &mut cur, &mut curves, &mut out, &mut pos);
     if cur.len() > 1 {
-        out.push((cur, false));
+        out.push((cur, curves, false));
     }
     out
 }
@@ -597,13 +614,30 @@ pub fn picture_frame(part: &ShapePart, w: f32, h: f32) -> ([f32; 4], (f32, bool,
     ([(w - bw) / 2.0, (h - bh) / 2.0, bw, bh], (0.0, false, false))
 }
 
+/// A VML oval or rounded rectangle with corners of `rx` by `ry`. Word goes around them the other way
+/// than DrawingML's, from the left end of the top (measured in Word).
+fn old_round(w: f32, h: f32, [rx, ry]: [f32; 2]) -> Contour {
+    const K: f32 = 0.447_715_24; // 1 - 4/3 (√2 - 1)
+    let mut points = vec![[rx, 0.0]];
+    let mut curves = Vec::new();
+    let straight = 2.0 * rx < w || 2.0 * ry < h;
+    let mut go = |line: [f32; 2], curve: [[f32; 2]; 3]| {
+        if straight && points[points.len() - 1] != line {
+            points.push(line);
+        }
+        curve_to(&mut points, &mut curves, curve, 12);
+    };
+    go([rx, 0.0], [[rx * K, 0.0], [0.0, ry * K], [0.0, ry]]);
+    go([0.0, h - ry], [[0.0, h - ry * K], [rx * K, h], [rx, h]]);
+    go([w - rx, h], [[w - rx * K, h], [w, h - ry * K], [w, h - ry]]);
+    go([w, ry], [[w, ry * K], [w - rx * K, 0.0], [w - rx, 0.0]]);
+    Contour { points, curves, closed: true, fill: true, stroke: true, fill_mod: FillMod::Norm }
+}
+
 /// The outlines of the unturned `geom` of `w` by `h`, by source path.
 fn geom_paths(geom: &Geom, w: f32, h: f32) -> Vec<Vec<Contour>> {
     match geom {
-        Geom::Preset(name, adj) => eval_preset(name, adj, w, h)
-            .into_iter()
-            .map(|c| vec![c])
-            .collect(),
+        Geom::Preset(name, adj) => eval_preset(name, adj, w, h),
         Geom::Paths(paths) => paths
             .iter()
             .map(|(pw, ph, d, fill, stroke)| {
@@ -613,8 +647,9 @@ fn geom_paths(geom: &Geom, w: f32, h: f32) -> Vec<Vec<Contour>> {
                 );
                 flatten(d, sx, sy)
                     .into_iter()
-                    .map(move |(points, closed)| Contour {
+                    .map(move |(points, curves, closed)| Contour {
                         points,
+                        curves,
                         closed,
                         fill: *fill,
                         stroke: *stroke,
@@ -627,11 +662,18 @@ fn geom_paths(geom: &Geom, w: f32, h: f32) -> Vec<Vec<Contour>> {
 }
 
 pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
-    let mut paths = geom_paths(&part.geom, w, h);
+    let mut paths = match &part.geom {
+        Geom::Preset(name, adj) if part.effects.pen.old && matches!(&**name, "ellipse" | "roundRect") => {
+            let corner = adj.iter().find(|(n, _)| &**n == "adj").map_or(16_667, |a| a.1) as f32 / 100_000.0;
+            let r = if &**name == "ellipse" { [w / 2.0, h / 2.0] } else { [w.min(h) * corner.clamp(0.0, 0.5); 2] };
+            vec![vec![old_round(w, h, r)]]
+        }
+        geom => geom_paths(geom, w, h),
+    };
     let (cx, cy) = (w / 2.0, h / 2.0);
     let (sin, cos) = part.rot.to_radians().sin_cos();
     for c in paths.iter_mut().flatten() {
-        for p in &mut c.points {
+        for p in c.places_mut() {
             let (mut x, mut y) = (p[0] - cx, p[1] - cy);
             if part.flip_h {
                 x = -x;
@@ -651,6 +693,7 @@ pub fn take_compound_fill(part: &ShapePart, contours: &mut [Contour]) -> Option<
     if contours.len() < 2 || !contours[0].fill || part.effects.gradient.is_some() {
         return None;
     }
+    let color = contours[0].fill_mod.apply(color);
     for c in contours {
         c.fill = false;
     }
@@ -941,7 +984,7 @@ pub fn dash_pattern(dash: LineDash) -> &'static [f32] {
 
 /// The dashes of an outline with `effects`; `None` where it's solid.
 pub fn outline_dashes(pts: &[[f32; 2]], closed: bool, effects: &ShapeEffects, line_w: f32) -> Option<Vec<Vec<[f32; 2]>>> {
-    let around = dash_start(pts, closed);
+    let around = box_corners(pts, closed);
     let pts = around.as_ref().map_or(pts, |a| &a[..]);
     match &effects.dashes {
         Some(own) => Some(dash_by(pts, closed, own, line_w)),
@@ -978,9 +1021,9 @@ pub fn outline_pen(pen: LinePen, closed: bool, dashes: &[f32], line_w: f32) -> (
     (cap, pen.join, dashes)
 }
 
-/// The corners of an upright box as its dashes go: from the bottom left along the bottom (measured
-/// in Word).
-pub fn dash_start(pts: &[[f32; 2]], closed: bool) -> Option<[[f32; 2]; 4]> {
+/// The corners of an upright box as Word draws it, dashes and all: from the bottom left along the
+/// bottom (measured in Word).
+pub fn box_corners(pts: &[[f32; 2]], closed: bool) -> Option<[[f32; 2]; 4]> {
     let square = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 || (a[1] - b[1]).abs() < 0.01;
     if closed
         && let [a, b, c, d] = *pts
@@ -1036,6 +1079,7 @@ fn grown(mut contours: Vec<Contour>, by: f32) -> Vec<Contour> {
     let widest = contours.iter().map(area).max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
     let by = by.copysign(widest);
     for c in &mut contours {
+        c.curves.clear();
         c.points.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3);
         if c.points.len() > 1 && (c.points[0][0] - c.points[c.points.len() - 1][0]).hypot(c.points[0][1] - c.points[c.points.len() - 1][1]) < 1e-3 {
             c.points.pop();
@@ -1232,8 +1276,8 @@ pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects) -
     let mut heads = Vec::new();
     for (kind, size) in [(effects.tail_end, effects.tail_size), (effects.head_end, effects.head_size)] {
         line.reverse();
-        if let Some((cut, points)) = arrow_head(&line, line_w, line_w.max(2.0 * pt), kind, size) {
-            heads.push(Contour { points, closed: true, fill: true, stroke: false, fill_mod: FillMod::Norm });
+        if let Some((cut, points, curves)) = arrow_head(&line, line_w, line_w.max(2.0 * pt), kind, size) {
+            heads.push(Contour { points, curves, closed: true, fill: true, stroke: false, fill_mod: FillMod::Norm });
             // (A longer head than the line leaves nothing of it.)
             let mut left = cut;
             while let [a, b, ..] = line[..] {
@@ -1247,11 +1291,12 @@ pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects) -
             }
         }
     }
+    heads.reverse();
     (line, heads)
 }
 
-/// The head at the start of a line, and how much of the line it takes the place of.
-fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: ArrowSize) -> Option<(f32, Vec<[f32; 2]>)> {
+/// The head at the start of a line as Word draws it (measured in Word), and how much of the line it takes the place of.
+fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: ArrowSize) -> Option<(f32, Vec<[f32; 2]>, Vec<Curve>)> {
     let tip = *line.first()?;
     let from = line.iter().find(|p| (p[0] - tip[0]).hypot(p[1] - tip[1]) > 1e-4)?;
     let d = (from[0] - tip[0]).hypot(from[1] - tip[1]);
@@ -1260,29 +1305,51 @@ fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: A
     let at = |x: f32, y: f32| [tip[0] + ux * x - uy * y, tip[1] + uy * x + ux * y];
     let of = |size: u8, [small, medium, large]: [f32; 3]| unit * [small, medium, large][size.min(2) as usize];
     let (len, half) = (of(size.len, [2.0, 3.0, 5.0]), of(size.width, [1.0, 1.5, 2.5]));
-    let round = |x: f32, y: f32, rx: f32, ry: f32, from: f32, to: f32| ellipse_pts(x, y, rx, ry, from, to, 24).into_iter().map(|[x, y]| at(x, y)).collect::<Vec<_>>();
-    Some(match kind {
+    let mut points = Vec::new();
+    let mut curves = Vec::new();
+    // Quarters around `(x, y)`, from `[cx, cy]` away from it on to `[dx, dy]` and so on.
+    let mut round = |points: &mut Vec<_>, x: f32, y: f32, mut from: [f32; 2], mut to: [f32; 2], quarters: usize| {
+        let k = 4.0 / 3.0 * (std::f32::consts::FRAC_PI_8).tan();
+        for _ in 0..quarters {
+            let on = |f: f32, t: f32| at(x + from[0] * f + to[0] * t, y + from[1] * f + to[1] * t);
+            curve_to(points, &mut curves, [on(1.0, k), on(k, 1.0), on(0.0, 1.0)], 6);
+            (from, to) = (to, from.map(|v| -v));
+        }
+    };
+    let cut = match kind {
         ArrowEnd::None => return None,
-        ArrowEnd::Triangle => (len - unit / 2.0, vec![at(0.0, 0.0), at(len, half), at(len, -half)]),
+        ArrowEnd::Triangle => {
+            points.extend([at(len, half), tip, at(len, -half)]);
+            len - unit / 2.0
+        }
         ArrowEnd::Stealth => {
             let notch = len - unit * [1.0, 1.0, 2.0][size.len.min(2) as usize];
-            (notch, vec![at(0.0, 0.0), at(len, half), at(notch, 0.0), at(len, -half)])
+            points.extend([at(notch, 0.0), at(len, half), tip, at(len, -half)]);
+            notch
         }
-        // Two strokes as wide as the line, with round ends, whose outer edges meet at the tip.
+        // Two strokes as wide as the line, with round ends, whose outer edges meet at the tip. Their
+        // inner edges go on past each other to where the strokes start.
         ArrowEnd::Open => {
             let (len, half) = (of(size.len, [2.0, 3.0, 4.5]), of(size.width, [1.25, 1.75, 2.5]));
-            let turn = half.atan2(len);
+            let (sin, cos) = half.atan2(len).sin_cos();
             let r = line_w / 2.0;
-            let apex = r / turn.sin();
-            let end = std::f32::consts::FRAC_PI_2 + turn;
-            let mut points = vec![at(0.0, 0.0)];
-            points.extend(round(apex + len, half, r, r, end, end - std::f32::consts::PI));
-            points.push(at(2.0 * apex, 0.0));
-            points.extend(round(apex + len, -half, r, r, std::f32::consts::PI - end, -end));
-            (apex, points)
+            let apex = r / sin;
+            points.extend([at(apex + len - r * sin, half + r * cos), tip, at(apex + len - r * sin, -half - r * cos)]);
+            round(&mut points, apex + len, -half, [-r * sin, -r * cos], [r * cos, -r * sin], 2);
+            points.extend([at(apex + r * sin, r * cos), at(apex + r * sin, -r * cos), at(apex + len + r * sin, half - r * cos)]);
+            round(&mut points, apex + len, half, [r * sin, -r * cos], [r * cos, r * sin], 2);
+            apex
         }
         // Around the end of the line.
-        ArrowEnd::Diamond => (0.0, vec![at(-len / 2.0, 0.0), at(0.0, half), at(len / 2.0, 0.0), at(0.0, -half)]),
-        ArrowEnd::Oval => (0.0, round(0.0, 0.0, len / 2.0, half, 0.0, std::f32::consts::TAU)),
-    })
+        ArrowEnd::Diamond => {
+            points.extend([at(0.0, half), at(-len / 2.0, 0.0), at(0.0, -half), at(len / 2.0, 0.0)]);
+            0.0
+        }
+        ArrowEnd::Oval => {
+            points.push(at(0.0, half));
+            round(&mut points, 0.0, 0.0, [0.0, half], [-len / 2.0, 0.0], 4);
+            0.0
+        }
+    };
+    Some((cut, points, curves))
 }
