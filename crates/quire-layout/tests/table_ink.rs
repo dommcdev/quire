@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use quire_layout::print::Rule;
+use quire_layout::print::{Rule, RuleGrid};
 use quire_layout::{Engine, Item};
 use quire_model::*;
 use quire_place::pdf::Page;
@@ -18,7 +18,10 @@ fn single_borders_on_letter() {
     };
     draw(
         Rule::Join {
-            offset: 0.25,
+            columns: RuleGrid {
+                offset: 0.25,
+                page_float: None,
+            },
             corner: true,
         },
         72.0,
@@ -27,7 +30,10 @@ fn single_borders_on_letter() {
     );
     draw(
         Rule::Across {
-            offset: 0.25,
+            columns: RuleGrid {
+                offset: 0.25,
+                page_float: None,
+            },
             left: 0.5,
             right: 0.5,
             bottom: false,
@@ -38,7 +44,10 @@ fn single_borders_on_letter() {
     );
     draw(
         Rule::Join {
-            offset: 120.25,
+            columns: RuleGrid {
+                offset: 120.25,
+                page_float: None,
+            },
             corner: false,
         },
         192.0,
@@ -47,7 +56,10 @@ fn single_borders_on_letter() {
     );
     draw(
         Rule::Down {
-            offset: 0.25,
+            columns: RuleGrid {
+                offset: 0.25,
+                page_float: None,
+            },
             top: 0.5,
             bottom: 0.0,
             corner: true,
@@ -66,6 +78,57 @@ fn single_borders_on_letter() {
             [72.024, 704.5, 0.48, 15.024],
         ]
     );
+}
+
+#[test]
+fn floating_table_snaps_page_anchor_before_columns() {
+    // Word strip-grid-007/-008: moving the page anchor from 2179 to 2180
+    // twips shifts all three borders by one dot.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let mut table = Table::new(1, 2, 6041, Arc::default());
+    table.grid = vec![3020, 3021];
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth {
+        w: 6041,
+        kind: WidthType::Dxa,
+    };
+    table.props.float = Some(TableFloat {
+        x: 2179,
+        y: 2000,
+        x_align: None,
+        y_align: None,
+        h_anchor: AnchorRel::Page,
+        v_anchor: AnchorRel::Page,
+        dist: [0; 4],
+    });
+    table.rows[0].props.height = Some((400, HeightRule::Exact));
+    for (x, expected) in [(2179, [907, 2165, 3424]), (2180, [908, 2166, 3425])] {
+        table.props.float.as_mut().unwrap().x = x;
+        doc.body = vec![Block::Table(Arc::new(table.clone()))];
+        let layout = Engine::new().layout(&doc);
+        let mut strips = Vec::new();
+        for it in &layout.pages[0].items {
+            if let Item::Line {
+                x,
+                y,
+                w,
+                h,
+                style: rule @ Rule::Down { .. },
+                color,
+                ..
+            } = it
+            {
+                rule.bars(*x, *y, *w, *h, *color, |bar| {
+                    if bar.edges[3] - bar.edges[2] > 50 {
+                        strips.push(bar.edges[0]);
+                    }
+                });
+            }
+        }
+        strips.sort_unstable();
+        assert_eq!(strips, expected);
+    }
 }
 
 #[test]

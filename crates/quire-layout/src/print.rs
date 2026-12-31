@@ -275,11 +275,31 @@ impl CellShade {
 /// A table rule keeps its neighbours' widths until the row is on the page.
 /// Word rounds the grid positions, then joins the ink in whole printer dots.
 #[derive(Clone, Copy, Debug)]
+pub struct RuleGrid {
+    pub offset: f32,
+    pub page_float: Option<f32>,
+}
+
+impl RuleGrid {
+    fn column(self, x: f32, delta: f32) -> i32 {
+        let origin = x - self.offset;
+        if let Some(shift) = self.page_float {
+            // A floating table at an explicit page x truncates that anchor to
+            // printer dots, then rounds each column relative to the anchor.
+            // Word strip-grid-000–011, -024–035 and -048–065.
+            (twips(origin) * 5.0 / 12.0).floor() as i32 + grid(self.offset + delta + shift)
+        } else {
+            dot(origin) + grid(self.offset + delta)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { offset: f32, left: f32, right: f32, bottom: bool },
-    Join { offset: f32, corner: bool },
-    Down { offset: f32, top: f32, bottom: f32, corner: bool },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool },
+    Join { columns: RuleGrid, corner: bool },
+    Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
 }
 
@@ -296,19 +316,18 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { offset, left, right, bottom } => {
-                let origin = dot(x - offset);
+            Self::Across { columns, left, right, bottom } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
-                bar(origin + grid(offset) + ink(left) / 2, origin + grid(offset + w) - (ink(right) + 1) / 2, t, t + ink(h));
+                bar(columns.column(x, 0.0) + ink(left) / 2, columns.column(x, w) - (ink(right) + 1) / 2, t, t + ink(h));
             }
-            Self::Join { offset, corner } => {
-                let l = dot(x + w / 2.0 - offset) + grid(offset) - (ink(w) + 1) / 2;
+            Self::Join { columns, corner } => {
+                let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let t = dot(y);
                 bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h));
                 bar(l, l + ink(w), t, t + ink(h));
             }
-            Self::Down { offset, top, bottom, corner } => {
-                let l = dot(x + w / 2.0 - offset) + grid(offset) - (ink(w) + 1) / 2;
+            Self::Down { columns, top, bottom, corner } => {
+                let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let r = l + ink(w);
                 let (t, b) = (dot(y), dot(y + h));
                 let start = t + dot(top);

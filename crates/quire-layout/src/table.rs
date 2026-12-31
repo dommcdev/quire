@@ -8,7 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
-use crate::print::{CellShade, Rule};
+use crate::print::{CellShade, Rule, RuleGrid};
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -1360,6 +1360,15 @@ fn layout_table_inner(
     }
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
+    let page_float = float.as_ref()
+        .filter(|f| f.h_anchor == AnchorRel::Page && f.x_align.is_none() && !nested && !rtl)
+        .map(|_| {
+            if !old && let Some(b) = first_left.filter(|b| b.size > 0 && matches!(b.style, BorderStyle::Single | BorderStyle::Thick)) {
+                pt((i32::from(b.size) * 5 / 2 + 1) / 2) - float_shift
+            } else {
+                0.0
+            }
+        });
     let mut out = Vec::with_capacity(nrows);
     let tops: Vec<Vec<_>> = (0..nrows)
         .map(|ri| {
@@ -1681,6 +1690,10 @@ fn layout_table_inner(
             let before = lines.len();
             let below = down.len();
             let offset = |at| if float.is_some() || nested { 0.0 } else { x + at };
+            let columns = |at| RuleGrid {
+                offset: if page_float.is_some() { float_shift + at } else { offset(at) },
+                page_float,
+            };
             if paged {
                 edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
@@ -1751,14 +1764,14 @@ fn layout_table_inner(
                         } else if horizontal {
                             let (l, r) = if rtl { (right, left) } else { (left, right) };
                             Rule::Across {
-                                offset: offset(from),
+                                columns: columns(from),
                                 left: if from == x0 { edge_w(l) } else { 0.0 },
                                 right: if to == x1 { edge_w(r) } else { 0.0 },
                                 bottom: k == own_tops || k == own_tops + 4,
                             }
                         } else {
                             Rule::Down {
-                                offset: offset(pos),
+                                columns: columns(pos),
                                 top: row_top,
                                 bottom: row_w(bottom),
                                 corner: k == own_tops + 2 || left_cell.is_none(),
@@ -1775,10 +1788,10 @@ fn layout_table_inner(
                             // Word paints each junction before the bar to its
                             // right. Finish the top before the verticals and
                             // bottom: changing order changes antialiased pixels.
-                            if let Item::Line { x, y, w, style: Rule::Down { offset, top, corner, .. }, .. } = line {
+                            if let Item::Line { x, y, w, style: Rule::Down { columns, top, corner, .. }, .. } = line {
                                 let left = pos == x0;
                                 if top > 0.0 {
-                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { offset, corner: corner && ri == 0 }, grid: false };
+                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { columns, corner: corner && ri == 0 }, grid: false };
                                     lines.insert(if left { before } else { lines.len() }, join);
                                 }
                                 down.insert(if left { below } else { down.len() }, line);
