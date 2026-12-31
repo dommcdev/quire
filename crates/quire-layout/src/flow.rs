@@ -4666,7 +4666,7 @@ impl<'a> Paginator<'a> {
             && let Some(prev) = self.out.pages.last()
         {
             // Keep the preceding paper size without consuming the new section's title page.
-            let blank = Page { w: prev.w, h: prev.h, section: prev.section, number, ..Default::default() };
+            let blank = Page { w: prev.w, h: prev.h, section: prev.section, landscape: prev.landscape, number, ..Default::default() };
             self.blanks.push(self.out.pages.len());
             self.out.pages.push(blank);
         }
@@ -4690,6 +4690,7 @@ impl<'a> Paginator<'a> {
             h,
             number,
             section: self.section_index,
+            landscape: s.landscape,
             margin_left: pt(ml),
             margin_right: pt(mr),
             margin_top: pt(mt),

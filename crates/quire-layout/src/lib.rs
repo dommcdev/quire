@@ -268,6 +268,8 @@ pub struct Page {
     /// The number printed on the page.
     pub number: u32,
     pub section: u32,
+    /// The section's `w:orient="landscape"` flag, for Word's printer form choice.
+    pub landscape: bool,
     pub margin_left: f32,
     pub margin_right: f32,
     pub margin_top: f32,
