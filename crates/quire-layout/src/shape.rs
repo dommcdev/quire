@@ -150,6 +150,7 @@ pub struct DrawStyle {
     pub plain_marks: bool,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
+    pub legacy_kerning: bool,
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
     /// those as they are at full size.
     pub script: u8,
@@ -521,7 +522,7 @@ impl Shaped {
         }
         let r = a.start as usize..a.end as usize;
         let old = if same_font(st, &self.styles[b.style as usize]) { kern_after(st, &self.text, r.clone()) } else { 0.0 };
-        let new = self.text[r].chars().next().map_or(0.0, |c| crate::font_kerns::pair(st.metrics, st.bold, st.italic, c, '-'));
+        let new = self.text[r].chars().next().map_or(0.0, |c| st.kern_pair(c, '-'));
         let condensed = st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family));
         (new / condensed - old) * st.size
     }
@@ -839,6 +840,7 @@ impl Shaper {
             cedillas: false,
             plain_marks: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
+            legacy_kerning: doc.settings.no_ligatures,
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
             ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
@@ -2730,12 +2732,22 @@ fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
         // (Not inside a ligature.)
         _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
         // (Before what a stand-in is condensed by.)
-        (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
+        (Some(a), Some(b)) if st.kern => st.kern_pair(a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
         _ => 0.0,
     }
 }
 
-/// The key of Word's Arabic font that `st`'s stands in for.
+impl DrawStyle {
+    pub(crate) fn uses_legacy_pairs(&self) -> bool {
+        self.legacy_kerning && self.metrics.is_some_and(crate::font_kerns::has_legacy)
+    }
+
+    fn kern_pair(&self, a: char, b: char) -> f32 {
+        crate::font_kerns::pair(self.metrics, self.bold, self.italic, self.uses_legacy_pairs(), a, b)
+    }
+}
+
+/// The key of Word's Arabic font that `st` stands in for.
 fn arabic_font(st: &DrawStyle) -> Option<&'static str> {
     st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
 }

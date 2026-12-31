@@ -57,8 +57,7 @@ impl DrawStyle {
         let em = self.em();
         let own = own.unwrap_or(design.round() as i32);
         let ligatures = self.ligatures && self.letter_spacing == 0.0;
-        let old = self.metrics.is_some_and(crate::font_kerns::is_old);
-        let native = if ligatures || self.kern && !old {
+        let native = if ligatures || self.kern && !self.uses_legacy_pairs() && !self.metrics.is_some_and(crate::font_kerns::is_old) {
             quire_place::shaped_advance(design, em)
         } else {
             let face = hinted::Face::find(self.font_name(), self.bold, self.italic);

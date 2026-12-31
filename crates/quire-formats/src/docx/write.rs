@@ -3603,6 +3603,9 @@ fn default_settings(doc: &Document) -> String {
     if !st.no_compat_mode {
         write!(compat, "<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/>").ok();
     }
+    if st.no_ligatures != (st.no_compat_mode || mode < 15) {
+        write!(compat, "<w:compatSetting w:name=\"enableOpenTypeFeatures\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{}\"/>", u8::from(!st.no_ligatures)).ok();
+    }
     if st.reflow_track_bottom_word {
         compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
     }
