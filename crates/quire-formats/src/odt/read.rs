@@ -1136,6 +1136,8 @@ impl Reader<'_> {
             media,
             cx: w as i64 * 635,
             cy: h as i64 * 635,
+            xfrm: [0, 0],
+            effect: [0, 0, 0, 0],
             alt: f.child("svg:desc").or_else(|| f.child("svg:title")).map(|d| d.text().into()),
             crop,
             adjust,

@@ -21,6 +21,8 @@ fn smoothed(data: &[u8]) -> bool {
         media: "a".into(),
         cx: 1_270_000,
         cy: 1_270_000,
+        xfrm: [0, 0],
+        effect: [0, 0, 0, 0],
         alt: None,
         crop: [0.0; 4],
         adjust: Default::default(),

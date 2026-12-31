@@ -883,12 +883,19 @@ impl Ctx<'_> {
                 self.text(s, "-", &st, pp.x + ld.x, baseline);
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-                let (baseline, exact) = (baseline - o.rise, exact - o.rise);
+                let baseline = baseline - o.rise;
                 match sh.objects.get(o.index as usize) {
-                    Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
+                    Some(ObjBox::Image { h, dx, dy, dw, dh, h_pic: _, media, crop, adjust, floating: false, .. }) => {
                         let (media, adjust) = (media.clone(), *adjust);
-                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, exact - h, *w, *h);
+                        let pic_exact = pp.line_top(li) + line.pic_baseline.unwrap_or(line.baseline) - o.rise;
+                        let (ix, iy, iw, ih) = (pp.x + o.x + dx, pic_exact - h + dy, *dw, *dh);
+                        let line_top = pp.line_top(li);
+                        let clipped = if line.height > 0.0 {
+                            Rect::from_xywh(ix, line_top, iw.max(0.01), line.height).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })
+                        } else { None };
+                        if let Some(c) = &clipped { s.push_clip_path(c, &FillRule::NonZero); }
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
+                        if clipped.is_some() { s.pop(); }
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();

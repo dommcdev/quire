@@ -295,6 +295,8 @@ fn make_bench_doc(paras: usize, images: usize) -> Document {
                     media: media_names[idx].clone(),
                     cx: units::pt_to_emu(220.0),
                     cy: units::pt_to_emu(146.0),
+                    xfrm: [0, 0],
+                    effect: [0, 0, 0, 0],
                     alt: None,
                     anchor: None,
                     crop: [0.0; 4],

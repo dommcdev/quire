@@ -1540,7 +1540,7 @@ impl Pictures<'_> {
         if let Some(s) = shapes.first() {
             (adjust.rot, adjust.flip_h, adjust.flip_v) = (s.turn(), s.flip_h, s.flip_v);
         }
-        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust, anchor: None, source_xml: None })
+        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), xfrm: [0, 0], effect: adjust.pad.map(units::pt_to_emu), alt: None, crop, adjust, anchor: None, source_xml: None })
     }
 
     /// The picture kept with the in-line OLE object `id`, as Word 95 and older files have them.
@@ -1551,7 +1551,7 @@ impl Pictures<'_> {
         let size = |k: usize| ((v(5 + k) - v(13 + k) - v(15 + k)) * v(11 + k).max(1) / 1000).max(1) as i32;
         let crop = [0, 1, 2, 3].map(|k| if v(5 + k % 2) > 0 { crop_share(v(13 + k) as f64, v(5 + k % 2) as f64) } else { 0.0 });
         let media = self.add(format!("ole:{id}"), blip);
-        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), alt: None, crop, adjust: ImageAdjust::default(), anchor: None, source_xml: None })
+        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: None, crop, adjust: ImageAdjust::default(), anchor: None, source_xml: None })
     }
 
     /// The WordArt whose `PICF` starts at `fc` in the Data stream.
@@ -1614,6 +1614,8 @@ impl Pictures<'_> {
             media,
             cx: units::twips_to_emu((spa.right - spa.left).max(1)),
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
+            xfrm: [0, 0],
+            effect: [0, 0, 0, 0],
             alt: None,
             crop: shape.crop.map(officeart_crop),
             adjust: ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {

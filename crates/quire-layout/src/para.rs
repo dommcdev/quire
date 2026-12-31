@@ -258,6 +258,8 @@ pub struct LineBox {
     pub height: f32,
     /// Baseline offset from the line top.
     pub baseline: f32,
+    /// Baseline for inline pictures, from whole-twip picture heights, when the line has one.
+    pub pic_baseline: Option<f32>,
     /// What `height` is made up of, without the paragraph's space before.
     pub parts: Parts,
     pub ascent: f32,
@@ -1571,6 +1573,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut math_asc = 0.0f32;
         let mut math_desc = 0.0f32;
         let mut obj_h = 0.0f32;
+        let mut obj_h_pic = 0.0f32;
         let mut obj_desc = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
         // of only whitespace takes its manual break’s size (tabs never count), except a
@@ -1646,11 +1649,22 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
             if let Kind::Object(o) = c.kind {
                 match shaped.objects.get(o as usize) {
-                    Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
+                    Some(ObjBox::Image { h, h_pic, floating: false, .. }) => {
                         // w:position shifts the box about the text baseline. A lowered
                         // picture shares descent with the text (measured in Word).
                         let raise = shaped.styles[c.style as usize].raise;
                         obj_h = obj_h.max(*h + raise);
+                        obj_h_pic = obj_h_pic.max(*h_pic + raise);
+                        obj_desc = obj_desc.max(-raise);
+                        stand(true, *h, 0.0, c.style);
+                        obj_text = obj_text.max(c.ascent + c.descent);
+                        blanks_before_obj = blanks;
+                        continue;
+                    }
+                    Some(ObjBox::Shape { h, floating: false, .. }) => {
+                        let raise = shaped.styles[c.style as usize].raise;
+                        obj_h = obj_h.max(*h + raise);
+                        obj_h_pic = obj_h_pic.max(*h + raise);
                         obj_desc = obj_desc.max(-raise);
                         stand(true, *h, 0.0, c.style);
                         obj_text = obj_text.max(c.ascent + c.descent);
@@ -1750,10 +1764,19 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // still takes its line.
         let hidden = |style: u16| shaped.styles[style as usize].hidden;
         let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
+        let lead_h = if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat };
+        let mut asc_pic = text_asc.max(obj_h_pic);
+        if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
+            asc_pic = asc_pic.max(text_nat - desc);
+        }
+        let pic_baseline = (obj_h_pic > 0.0).then(|| {
+            let parts = if hidden_empty { blank_parts() } else { line_parts(&geom, asc_pic, desc, lead_h) };
+            drawn(&parts).1
+        });
         let mut parts = if hidden_empty {
             blank_parts()
         } else {
-            line_parts(&geom, asc, desc, if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat })
+            line_parts(&geom, asc, desc, lead_h)
         };
         let (height, baseline) = drawn(&parts);
         let (height, baseline) = if marks == [false; 2] || hidden_empty {
@@ -1833,6 +1856,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             top,
             height,
             baseline,
+            pic_baseline,
             parts,
             ascent: asc,
             exact,
@@ -1868,6 +1892,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     top,
                     height: h + tgap,
                     baseline: b + tgap,
+                    pic_baseline: None,
                     parts: Parts { before: from_points(tgap), ..if h == 0.0 { blank_parts() } else { empty_parts(&shaped, &geom) } },
                     ascent: shaped.mark_ascent,
                     exact,
@@ -1923,6 +1948,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             top: 0.0,
             height: h,
             baseline: b,
+            pic_baseline: None,
             parts: line_parts(&geom, a, d, a + d),
             ascent: a,
             exact: matches!(geom.line, LineSpacing::Exact(_)),

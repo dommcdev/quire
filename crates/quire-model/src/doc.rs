@@ -548,9 +548,13 @@ impl Geom {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub media: Arc<str>,
-    /// Display size in EMUs.
+    /// Display size in EMUs (`wp:extent`).
     pub cx: Emu,
     pub cy: Emu,
+    /// Raw `a:xfrm/a:ext` size in EMUs; zero means the same as `cx`/`cy`.
+    pub xfrm: [Emu; 2],
+    /// Raw signed `wp:effectExtent` (left, top, right, bottom) in EMUs.
+    pub effect: [Emu; 4],
     pub alt: Option<Arc<str>>,
     /// Cropping: the share of the picture cut from its left, top, right and bottom (0–1; negative
     /// pads). `cx`/`cy` are the size of what's left.
@@ -762,7 +766,59 @@ impl ImageAdjust {
     }
 }
 
+/// A picture's inline layout box and the frame Word draws inside it, in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlinePicture {
+    /// The box the line breaks and heights against.
+    pub w: f32,
+    pub h: f32,
+    /// The box height with each effect side truncated to whole twips, used to place the image's
+    /// baseline (measured in Word).
+    pub h_pic: f32,
+    /// The drawn frame from the box's top-left corner.
+    pub dx: f32,
+    pub dy: f32,
+    pub dw: f32,
+    pub dh: f32,
+}
+
 impl Image {
+    /// The raw `a:xfrm` size, which defaults to `wp:extent`.
+    pub fn xfrm_size(&self) -> (Emu, Emu) {
+        if self.xfrm[0] > 0 && self.xfrm[1] > 0 { (self.xfrm[0], self.xfrm[1]) } else { (self.cx, self.cy) }
+    }
+
+    /// Word's inline picture box and drawn frame: extents floored to whole twips, raw
+    /// `wp:effectExtent` added before the floor, and the raw `a:xfrm` aspect fitted into the
+    /// floored extent box (measured in Word).
+    pub fn inline_picture(&self) -> InlinePicture {
+        let w_tw = self.cx.div_euclid(635);
+        let h_tw = self.cy.div_euclid(635);
+        let [el, et, er, eb] = self.effect;
+        let layout_w_tw = (self.cx + el + er).div_euclid(635).max(0);
+        let h_raw_tw = (h_tw as f64 + et as f64 / 635.0 + eb as f64 / 635.0).max(0.0);
+        let (xw, xh) = self.xfrm_size();
+        let (kw, kh) = (w_tw as f64 * 635.0 / xw.max(1) as f64, h_tw as f64 * 635.0 / xh.max(1) as f64);
+        let k = kw.min(kh);
+        let dw = (k * xw as f64 / 12_700.0) as f32;
+        let dh = (k * xh as f64 / 12_700.0) as f32;
+        let w = layout_w_tw as f32 / 20.0;
+        let h = (h_raw_tw / 20.0) as f32;
+        let h_pic = (h_tw + et / 635 + eb / 635).max(0) as f32 / 20.0;
+        // Drawn top-left relative to the box top-left, from the truncated effects.
+        let dx = ((el / 635) as f32) / 20.0;
+        let dy = (h_raw_tw - h_tw as f64 - (eb / 635) as f64) as f32 / 20.0;
+        if self.adjust.on_side {
+            // A quarter-turned picture takes its box on its side, its frame still centred (the
+            // old measured rotation rule, so keep its raw extents and effect room).
+            let (bw, bh) = (crate::units::emu_to_pt(self.cx), crate::units::emu_to_pt(self.cy));
+            let [l, t, r, b] = self.adjust.pad;
+            let (w, h) = (bh + l + r, bw + t + b);
+            return InlinePicture { w, h, h_pic: h, dx: l + (bh - bw) / 2.0, dy: t + (bw - bh) / 2.0, dw: bw, dh: bh };
+        }
+        InlinePicture { w, h, h_pic, dx, dy, dw, dh }
+    }
+
     /// Extra room outside Word's upright or quarter-turned box needed to
     /// keep an inline picture's corners inside the line.
     pub(crate) fn rotation_pad(&self) -> [f32; 4] {

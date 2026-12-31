@@ -1445,6 +1445,8 @@ impl Editor {
             media,
             cx: crate::units::pt_to_emu(w_pt),
             cy: crate::units::pt_to_emu(h_pt),
+            xfrm: [0, 0],
+            effect: [0, 0, 0, 0],
             alt: None,
             crop: [0.0; 4],
             adjust: ImageAdjust::default(),

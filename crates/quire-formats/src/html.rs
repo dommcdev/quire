@@ -627,7 +627,7 @@ pub fn read_blocks(html: &str, doc: &mut Document) -> Vec<Block> {
                         let at = p.len();
                         p.insert_object(
                             at,
-                            Inline::Image(Image { media: name, cx: units::pt_to_emu(w), cy: units::pt_to_emu(h), alt: attr("alt").map(Into::into), crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml: None }),
+                            Inline::Image(Image { media: name, cx: units::pt_to_emu(w), cy: units::pt_to_emu(h), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: attr("alt").map(Into::into), crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml: None }),
                             &Arc::new(ctx.chars.clone()),
                         );
                     }

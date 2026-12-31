@@ -732,11 +732,10 @@ impl DocLayout {
         let sh = &pp.layout.shaped;
         let k = sh.text[..pp.layout_offset(pos).min(sh.text.len())].matches(OBJ).count();
         let o = pp.layout.objs.iter().find(|o| o.index as usize == k && o.line as usize == li).or_else(|| pp.layout.objs.iter().find(|o| o.index as usize == k))?;
-        let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = sh.objects.get(k) else { return None };
+        let Some(shape::ObjBox::Image { h, dx, dy, dw, dh, floating: false, .. }) = sh.objects.get(k) else { return None };
         let l = &pp.layout.lines[o.line as usize];
-        let baseline = pp.line_top(o.line as usize) + l.baseline - o.rise;
-        let (x, y, w, h) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
-        Some(ImageBox { page, x, y, w, h, floating: false })
+        let baseline = pp.line_top(o.line as usize) + l.pic_baseline.unwrap_or(l.baseline) - o.rise;
+        Some(ImageBox { page, x: pp.x + o.x + dx, y: baseline - h + dy, w: *dw, h: *dh, floating: false })
     }
 
     /// The image under page point `(x, y)`: its object position and box. Floating images on top
@@ -762,10 +761,9 @@ impl DocLayout {
                 if !pp.lines.contains(&o.line) {
                     continue;
                 }
-                let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
+                let Some(shape::ObjBox::Image { h, dx, dy, dw, dh, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
                 let l = &pp.layout.lines[o.line as usize];
-                let (bx, by, w, h) = adjust.inset(pp.x + o.x, pp.line_top(o.line as usize) + l.baseline - o.rise - h, *w, *h);
-                let b = ImageBox { page, x: bx, y: by, w, h, floating: false };
+                let b = ImageBox { page, x: pp.x + o.x + dx, y: pp.line_top(o.line as usize) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy, w: *dw, h: *dh, floating: false };
                 if inside(b, adjust.rot) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
                     return Some((pp.source_pos(off), b));

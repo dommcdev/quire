@@ -1,0 +1,75 @@
+use std::sync::Arc;
+
+use quire_layout::{Engine, Item};
+use quire_model::*;
+
+fn inline_doc(images: Vec<(usize, Image)>) -> Paragraph {
+    let props = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(22),
+        ..Default::default()
+    });
+    let mut p = Paragraph::new("", props.clone());
+    p.props.space_before = Some(0);
+    p.props.space_after = Some(0);
+    p.props.align = Some(Align::Left);
+    p.insert_str(0, "A", &props);
+    for (at, img) in images {
+        p.insert_object(at, Inline::Image(img), &props);
+    }
+    p.insert_str(p.len(), "B", &props);
+    p
+}
+
+fn base_image(cx: i64, cy: i64, xfrm: [i64; 2], effect: [i64; 4]) -> Image {
+    Image {
+        media: "pic".into(),
+        cx,
+        cy,
+        xfrm,
+        effect,
+        alt: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        anchor: None,
+        source_xml: None,
+    }
+}
+
+#[test]
+fn inline_picture_fits_raw_xfrm_into_floored_extent() {
+    // q2frac case i0, Word 16.0.20729, mode 15, Letter: extent 739563×696954 EMU,
+    // xfrm 558176×407001 EMU. Word draws 58.2 × 42.437 pt at [79.337, 72.003].
+    let img = base_image(739563, 696954, [558176, 407001], [0; 4]);
+    let p = img.inline_picture();
+    assert!((p.w - 58.2).abs() < 1e-4);
+    assert!((p.h - 54.85).abs() < 1e-4);
+    assert!((p.dw - 58.2).abs() < 1e-4);
+    assert!((p.dh - 42.437).abs() < 0.002);
+
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(inline_doc(vec![(1, img)]))];
+    let layout = Engine::new().layout(&doc);
+    let Item::Para(pp) = &layout.pages[0].items[0] else { panic!("expected paragraph") };
+    let o = pp.layout.objs.iter().find(|o| o.index == 0).unwrap();
+    let left = pp.x + o.x + p.dx;
+    let top = pp.line_top(o.line as usize) + pp.layout.lines[o.line as usize].pic_baseline.unwrap() - p.h + p.dy;
+    assert!((left - 79.337).abs() < 0.01, "{left}");
+    assert!((top - 72.003).abs() < 0.01, "{top}");
+}
+
+#[test]
+fn inline_picture_effect_extent_floors_after_sum_and_truncates_offsets() {
+    // q2frac case i2: extent 1061259×528955 with effectExtent l=-33784 b=25919.
+    // Layout width is floor((cx+effL+effR)/635) = 1618 twips = 80.9 pt; the drawn
+    // picture is inset by trunc(-33784/635)/20 = -2.65 pt from the box's left, and
+    // by trunc(25919/635)/20 = 2.0 pt above the baseline.
+    let img = base_image(1061259, 528955, [1011316, 696872], [-33784, 0, 0, 25919]);
+    let p = img.inline_picture();
+    assert!((p.w - 80.9).abs() < 1e-4);
+    assert!((p.dx + 2.65).abs() < 1e-4);
+    assert!((p.h - 43.6909).abs() < 0.002);
+    assert!((p.h_pic - 43.65).abs() < 0.002);
+    assert!((p.dw - 60.443).abs() < 0.002);
+    assert!((p.dh - 41.65).abs() < 0.002);
+}

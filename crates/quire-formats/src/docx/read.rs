@@ -3490,7 +3490,7 @@ impl Reader<'_> {
         let outline = anchor.as_ref().filter(|_| self.vml_spt(shape) == Some(75)).and_then(|_| self.vml_outline(shape));
         let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
         let adjust = ImageAdjust { transparency: 0.0, back, outline, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
-        Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
+        Some(Image { media, cx, cy, xfrm: [0, 0], effect: [0, 0, 0, 0], alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
@@ -4416,8 +4416,12 @@ impl Reader<'_> {
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
         let mut adjust = self.blip_adjust(blip);
+        let mut xfrm = [0, 0];
         if let Some(sp_pr) = picture.child("pic:spPr") {
             if let Some(xf) = sp_pr.child("a:xfrm") {
+                if let Some(ext) = xf.child("a:ext") {
+                    xfrm = [ext.int("cx").unwrap_or(0), ext.int("cy").unwrap_or(0)];
+                }
                 adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
                 adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
                 adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
@@ -4451,10 +4455,12 @@ impl Reader<'_> {
                 adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
             }
         }
+        let mut effect = [0; 4];
         if let Some(e) = container.child("wp:effectExtent") {
-            adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));
+            effect = ["l", "t", "r", "b"].map(|n| e.int(n).unwrap_or(0));
+            adjust.pad = effect.map(|v| (v as f32 / 12_700.0).max(0.0));
         }
-        Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
+        Some(Image { media, cx, cy, xfrm, effect, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
     }
 
     /// What a picture's properties do to its pixels.

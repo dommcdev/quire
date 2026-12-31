@@ -390,6 +390,13 @@ pub enum ObjBox {
     Image {
         w: f32,
         h: f32,
+        /// Box height with whole-twip effects, for the image's picture baseline.
+        h_pic: f32,
+        /// Drawn frame from the box's top-left corner (`Image::inline_picture`).
+        dx: f32,
+        dy: f32,
+        dw: f32,
+        dh: f32,
         media: Arc<str>,
         /// Share cut from each side (left, top, right, bottom).
         crop: [f32; 4],
@@ -1134,14 +1141,15 @@ impl Shaper {
             objects.push(match obj {
                 // An in-line picture's line makes room for its effects too (`pad`).
                 Inline::Image(img) => {
-                    let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
-                    let pad = img.adjust.room(w, h);
-                    // For a paragraph containing only an inline picture Word drops partial twips:
-                    // 634 extra EMUs leave the following line on the page, 635 move it.
-                    let h = if img.anchor.is_none() && para.text.len() == OBJ.len_utf8() { units::twips_to_pt(units::emu_to_twips(img.cy)) } else { h };
+                    let p = img.inline_picture();
                     ObjBox::Image {
-                        w: w + pad[0] + pad[2],
-                        h: h + pad[1] + pad[3],
+                        w: p.w,
+                        h: p.h,
+                        h_pic: p.h_pic,
+                        dx: p.dx,
+                        dy: p.dy,
+                        dw: p.dw,
+                        dh: p.dh,
                         media: img.media.clone(),
                         crop: img.crop,
                         adjust: img.adjust,
