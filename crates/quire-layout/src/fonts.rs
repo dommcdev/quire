@@ -108,6 +108,13 @@ impl Default for FontSystem {
     }
 }
 
+static INSTALLED_FALLBACK: OnceLock<Vec<&'static str>> = OnceLock::new();
+
+/// The fonts installed here for characters a document's font lacks.
+pub(crate) fn fallback() -> &'static [&'static str] {
+    INSTALLED_FALLBACK.get().map_or(&[], Vec::as_slice)
+}
+
 /// Whether a font file calls its own family `name`, the one Windows lists it under, whatever larger family it's in.
 fn carries_family(blob: &Blob<u8>, index: u32, name: &str) -> bool {
     let Ok(font) = skrifa::FontRef::from_index(blob.data(), index) else { return false };
@@ -123,6 +130,8 @@ impl FontSystem {
             fcx.collection
                 .register_fonts(Blob::new(Arc::new(*bytes)), None);
         }
+        // (Parley looks every one of them up for each piece of text.)
+        INSTALLED_FALLBACK.get_or_init(|| crate::shape::FALLBACK.iter().copied().filter(|f| fcx.collection.family_id(f).is_some()).collect());
         let mut fs = FontSystem {
             fcx,
             resolved: FxHashMap::default(),
@@ -175,11 +184,9 @@ impl FontSystem {
         if let Some(&yes) = self.installed.get(name) {
             return yes;
         }
-        let yes = self.family_id(name).and_then(|id| self.fcx.collection.family_by_name(name).map(|f| (id, f)))
-            .is_some_and(|(_, family)| family.fonts().iter().any(|font| {
-                font.load(Some(&mut self.fcx.source_cache))
-                    .is_some_and(|b| skrifa::FontRef::from_index(b.data(), font.index()).is_ok())
-            }));
+        let yes = self.fcx.collection.family_by_name(name).is_some_and(|family| {
+            family.fonts().iter().any(|font| font.load(Some(&mut self.fcx.source_cache)).is_some_and(|b| skrifa::FontRef::from_index(b.data(), font.index()).is_ok()))
+        });
         self.installed.insert(name.to_owned(), yes);
         yes
     }

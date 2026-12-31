@@ -3260,8 +3260,8 @@ impl GlyphRunOut {
 }
 
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
-/// other scripts), as Word and browsers fall back.
-const FALLBACK: &[&str] = &[
+/// other scripts), as Word and browsers fall back. [`crate::fonts::fallback`] has the installed ones.
+pub(crate) const FALLBACK: &[&str] = &[
     // Word's own fonts first: Cambria Math for missing math signs, Yu Gothic for the compatibility
     // ideographs Microsoft YaHei lacks, and the Japanese and Chinese fonts Word falls back to.
     "Cambria Math",
@@ -3302,7 +3302,8 @@ fn balances_spaces(doc: &Document) -> bool {
 }
 
 fn family_stack(primary: &'static str, metrics: Option<&str>, east: Option<&'static str>) -> FontFamily<'static> {
-    let mut v = Vec::with_capacity(FALLBACK.len() + 3);
+    let fallback = crate::fonts::fallback();
+    let mut v = Vec::with_capacity(fallback.len() + 4);
     v.push(FontFamilyName::named(primary));
     if let Some(east) = east.filter(|e| !e.eq_ignore_ascii_case(primary)) {
         v.push(FontFamilyName::named(east));
@@ -3317,7 +3318,7 @@ fn family_stack(primary: &'static str, metrics: Option<&str>, east: Option<&'sta
         _ => None,
     };
     v.extend(twin.map(FontFamilyName::named));
-    v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
+    v.extend(fallback.iter().map(|f| FontFamilyName::named(f)));
     FontFamily::List(std::borrow::Cow::Owned(v))
 }
 

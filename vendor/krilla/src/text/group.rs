@@ -101,7 +101,6 @@ where
             forbid_invalid_codepoints: bool,
             mut font_container: RefMut<FontContainer>,
             text: &str,
-            latin1: bool,
         ) -> (Range<usize>, bool)
         where
             U: Glyph,
@@ -113,14 +112,16 @@ where
                 .unwrap();
 
             let range = g.text_range().clone();
-            let text = &text[range.clone()];
+            let whole = text;
+            let text = &whole[range.clone()];
             let codepoints = pdf_font.get_codepoints(pdf_glyph);
-            // Spaces of different kinds often share one glyph (Word's PDFs use codes, not glyph
-            // ids, so keep them together here too instead of splitting the text operation).
-            let same_space = |a: &str| latin1 && a.chars().all(|c| c.is_whitespace());
+            // Spaces of different kinds often share one glyph. Word's PDFs use a simple WinAnsi font for
+            // Latin-1 text, so there they stay in one text operation; other scripts split at them.
+            let blank = |a: &str| a.chars().all(char::is_whitespace);
+            let same_space = codepoints.is_some_and(|c| c != text && blank(c)) && blank(text) && whole.chars().all(|c| c <= '\u{FF}');
             // Check if the glyph has already been assigned codepoints that don't match the
             // one we are seeing right now.
-            let incompatible_codepoint = codepoints.is_some_and(|c| c != text && !(same_space(c) && same_space(text)));
+            let incompatible_codepoint = codepoints.is_some_and(|c| c != text) && !same_space;
 
             // Only set the codepoint if there isn't a previous, different mapping.
             //
@@ -139,7 +140,7 @@ where
             if !incompatible_codepoint
                 && (previous_range != Some(range.clone()) || forbid_invalid_codepoints)
                 && codepoints != Some(text)
-                && !(codepoints.is_some_and(same_space) && same_space(text))
+                && !same_space
             {
                 pdf_font.set_codepoints(pdf_glyph, text.to_string(), g.location());
             }
@@ -149,9 +150,6 @@ where
 
         let mut use_span = None;
         let mut count = 1;
-        // (Word's own PDFs use a simple WinAnsi font for Latin-1 text, so spaces stay in one
-        // text operation; other scripts switch font at every space.)
-        let latin1 = self.text.chars().all(|c| c.is_ascii() || (c as u32) <= 0xFF);
         let mut iter = self.slice.iter();
 
         // Get the range of the first glyph, as well as whether it's
@@ -163,7 +161,6 @@ where
             self.forbid_invalid_codepoints,
             self.font_container.borrow_mut(),
             self.text,
-            latin1,
         );
 
         let mut prev_range = first_range.clone();
@@ -176,7 +173,6 @@ where
                 self.forbid_invalid_codepoints,
                 self.font_container.borrow_mut(),
                 self.text,
-                latin1,
             );
 
             match use_span {
