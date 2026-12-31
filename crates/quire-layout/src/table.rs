@@ -1719,6 +1719,17 @@ fn layout_table_inner(
             }
             // Dotted and dashed lines are solid where they cross (measured in Word).
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(horizontal_stroke_width).fold(0.0, f32::max);
+            // A continuing merge has no top of its own. Its leading side still
+            // joins the neighbour's horizontal stroke at the row boundary
+            // (Word merged-joins-same, modes 14 and 15).
+            let continued_left_top = left.filter(|b| b.style == BorderStyle::Single && b.size > 0)
+                .filter(|_| !rtl && left_cell.is_some() && c.v_merge == VMerge::Continue)
+                .and_then(|side| {
+                    tops[ri].iter().find_map(|(cols, edge)| {
+                        edge.filter(|b| cols.end == c.col && b.style == BorderStyle::Single && b.size > 0 && rgb(b.color) == rgb(side.color))
+                    })
+                })
+                .map(horizontal_stroke_width);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let isolated = if horizontal {
@@ -1792,7 +1803,7 @@ fn layout_table_inner(
                         } else {
                             Rule::Down {
                                 columns: columns(pos),
-                                top: row_top,
+                                top: if pos == x0 { continued_left_top.unwrap_or(row_top) } else { row_top },
                                 bottom: row_w(bottom),
                                 corner: k == own_tops + 2 || left_cell.is_none(),
                             }

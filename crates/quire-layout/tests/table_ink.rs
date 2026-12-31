@@ -194,6 +194,50 @@ fn unequal_single_strokes_use_horizontal_ink_at_top_corners() {
 }
 
 #[test]
+fn continued_cell_joins_the_neighbours_top_stroke() {
+    // Word merged-joins-same-096: the horizontal stroke ends at the side
+    // strip's near edge, then the four-dot junction prints separately.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let mut table = Table::new(2, 2, 4800, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth {
+        w: 4800,
+        kind: WidthType::Dxa,
+    };
+    table.props.borders = None;
+    let red = Rgb(0xBB0000);
+    for row in &mut table.rows {
+        row.props.height = Some((254, HeightRule::Exact));
+        row.cells[1].props.borders.left = Some(Border::single(4, red));
+    }
+    table.rows[0].cells[1].props.v_merge = VMerge::Restart;
+    table.rows[1].cells[1].props.v_merge = VMerge::Continue;
+    table.rows[1].cells[0].props.borders.top = Some(Border::single(4, red));
+    doc.body = vec![Block::Table(Arc::new(table))];
+    let layout = Engine::new().layout(&doc);
+    let mut row_top = Vec::new();
+    for it in &layout.pages[0].items {
+        if let Item::Line {
+            x,
+            y,
+            w,
+            h,
+            style: rule @ (Rule::Across { .. } | Rule::Join { .. }),
+            color,
+            ..
+        } = it
+        {
+            rule.bars(*x, *y, *w, *h, *color, |bar| {
+                let [l, r, t, b] = bar.edges;
+                row_top.push([l, r, b - t]);
+            });
+        }
+    }
+    assert_eq!(row_top, [[600, 1598, 4], [1598, 1602, 4]]);
+}
+
+#[test]
 fn solid_cell_fill_and_line_background() {
     // Word 16.0.20729, g-3 and cell-fill-g3. Word paints the cell and the area
     // behind the line separately in all three modes, excluding the borders.
