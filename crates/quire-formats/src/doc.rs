@@ -1764,10 +1764,10 @@ impl Pictures<'_> {
     }
 }
 
-/// A WordArt shape `w` by `h` twips large, floating or in line, as the VML Word saves it as.
 /// Pictures have the sharp corners of a VML rectangle.
 const OLD_PICTURE_PEN: LinePen = LinePen { cap: PenEnd::Flat, join: PenEnd::Sharp, old: true };
 
+/// A WordArt shape `w` by `h` twips large, floating or in line, as the VML Word saves it as.
 fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Option<Drawing> {
     let art = &s.art;
     let esc = |t: &str| crate::xml::escape(&t.replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n"));

@@ -311,7 +311,6 @@ pub struct Rule {
     pub no_shade: bool,
 }
 
-/// `MSOLINEDASHING`.
 impl Shape {
     /// The ends and corners of its outline. Rectangles and ovals have corners of their own
     /// (measured in Word for VML).
@@ -335,6 +334,7 @@ impl Shape {
     }
 }
 
+/// `MSOLINEDASHING`.
 fn dash(v: u32) -> LineDash {
     match v {
         1 => LineDash::SysDash,
