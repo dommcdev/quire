@@ -240,6 +240,15 @@ Measured with every preset and with 255 heads (`presets_none`, `pen_*`, `head_*`
 
 ---
 
+### 3.10 Shapes on their side · *built*
+
+Measured in `turn_15`, `turn_14`, `turn_12`, `turn_11` and `turn_none`, 80 random DrawingML shapes each, floating by offsets and turned by 45, 60, 90, 180 or 270°. All five are exact.
+
+- **On its side** is a shape turned by 45° up to 135°, or 225° up to 315°. It takes a box of `h` by `w` with the same centre.
+- **Its place is that box's**, cut to whole twips from the uncut EMUs: left `floor((x + (w − h) / 2) / 635)`, top `floor((y + (h − w) / 2) / 635)`. Its width and height are each cut on their own.
+- **Mode 12, and files without a compatibility mode,** cut the upright box instead and turn it about its centre, which may leave half twips. Mode 11 does as 14 and 15.
+- Not measured: VML (`n751117` has its half twips cut too, but its top is rounded up), negative offsets, parts of groups, sizes relative to the page, and wrapping in mode 11.
+
 ## Rules discovered that are NOT about pictures (for other builders)
 
 These rules surfaced during mixed-document exams and belong to text, lists, and tables rather than images:

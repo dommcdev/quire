@@ -164,7 +164,7 @@ pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<
         }
     }
     r.legacy = settings.no_compat_mode || settings.compat_mode < 15;
-    r.turns = !settings.no_compat_mode && settings.compat_mode >= 14;
+    r.turns = !settings.no_compat_mode && settings.compat_mode != 12;
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
@@ -1164,8 +1164,8 @@ struct Reader<'a> {
     next_wrap_id: u32,
     /// The document lays out as before Word 2013.
     legacy: bool,
-    /// Turned drawings nearer to lying on their side take the room they do then: from Word 2010 on
-    /// (measured in Word).
+    /// Turned drawings nearer to lying on their side take the room they do then: in every mode but
+    /// Word 2007's, 12, which files without one have too (measured in Word).
     turns: bool,
     /// The names and ids of the document's styles, in lower case.
     style_names: std::collections::HashSet<String>,
