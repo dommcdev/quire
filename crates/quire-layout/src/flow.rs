@@ -6475,7 +6475,6 @@ impl<'a> Paginator<'a> {
                                 })
                                 .clone();
                             let text: Arc<str> = num.to_string().into();
-                            let w = eng.shaper.measure(&text, &style);
                             // A line right of a wrapped float has its number beside the float, others at
                             // the margin, whatever their alignment and indents, as do all lines of
                             // right-to-left paragraphs (measured in Word, modes 11, 14 and 15).
@@ -6491,7 +6490,14 @@ impl<'a> Paginator<'a> {
                                 Some(s) if s.0.is_finite() => s.0,
                                 _ => cleared(),
                             };
-                            let lx = (self.col_x + edge - dist - w).max(0.0);
+                            let width = (edge == 0.0 && l.beside.is_empty() && l.pic_baseline.is_none())
+                                .then(|| style.line_number_width(&text)).flatten();
+                            let lx = if let Some(width) = width {
+                                // Word rounds the column edge and distance separately.
+                                crate::print::dots_to_points(place.edge() - quire_place::dots(quire_place::from_points(dist)) - width)
+                            } else {
+                                (self.col_x + edge - dist - eng.shaper.measure(&text, &style)).max(0.0)
+                            };
                             let baseline = place.baseline(li);
                             self.push(Item::Label { x: lx, baseline, text, style });
                         }

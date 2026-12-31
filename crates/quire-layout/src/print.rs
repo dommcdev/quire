@@ -68,6 +68,21 @@ impl DrawStyle {
         Glyph { exact: quire_place::exact(design, size) + more, native: native + step, space: c == ' ' }
     }
 
+    /// Word right-aligns margin line numbers by their starting advances, before the
+    /// correction to exact widths. Calibri 11 takes 47 dots per digit, even for "10".
+    pub(crate) fn line_number_width(&self, text: &str) -> Option<i32> {
+        if !self.printable() {
+            return None;
+        }
+        let mut width = 0;
+        for (i, c) in text.char_indices() {
+            let own = self.own_width(text, i..i + c.len_utf8())?;
+            let advance = own as f32 * self.size / 2048.0 + self.letter_spacing;
+            width += self.glyph(c, advance, Some(own)).native;
+        }
+        Some(width)
+    }
+
     /// The printed advances of `text` standing by itself, whose letters have these widths in layout.
     fn printed_advances(&self, text: &str, letters: &[(Range<usize>, f32)]) -> Option<Vec<i32>> {
         if !self.prints(text) {
@@ -776,6 +791,39 @@ mod tests {
                     assert_eq!(layout.hit(0, near, y + h / 2.0, false).unwrap().off(), off);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn margin_line_number_positions_match_word() {
+        for (font, size, margin, distance, expected) in [
+            ("Calibri", 22, 1440, None, [403, 356]),
+            ("Calibri", 22, 1442, Some(290), [433, 386]),
+            ("Times New Roman", 24, 1134, Some(288), [302, 252]),
+            ("Arial", 20, 1440, Some(1438), [-45, -91]),
+        ] {
+            let styles = StyleSheet::new(
+                CharProps { fonts: Fonts::all(font), size: Some(size), ..Default::default() },
+                ParaProps::default(),
+                Vec::new(),
+            );
+            let section = Section {
+                margin_left: margin,
+                line_numbers: Some(LineNumbers { distance, ..Default::default() }),
+                ..Default::default()
+            };
+            let doc = Document {
+                body: vec![Block::para(Paragraph::new("Text", std::sync::Arc::default())); 10],
+                styles: styles.into(),
+                final_section: section.into(),
+                ..Default::default()
+            };
+            let layout = Engine::new().layout(&doc);
+            let starts: Vec<_> = layout.pages[0].items.iter().filter_map(|item| match item {
+                Item::Label { x, text, .. } if matches!(text.as_ref(), "1" | "10") => Some(dot(*x)),
+                _ => None,
+            }).collect();
+            assert_eq!(starts, expected, "{font}, margin {margin}, distance {distance:?}");
         }
     }
 
