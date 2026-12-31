@@ -57,6 +57,7 @@ mod doc_picture_adjust;
 mod doc_picture_crop_and_border;
 mod doc_picture_wrap_room;
 mod doc_position;
+mod doc_print_cuts;
 mod doc_punctuation_setting;
 mod doc_style_ids;
 mod doc_style_toggles;

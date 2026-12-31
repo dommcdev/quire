@@ -1353,6 +1353,9 @@ fn picture_bullets(num: &mut Numbering, ctx: &Ctx, at: std::ops::Range<usize>) {
 struct Text {
     /// (char, fc) for every CP.
     chars: Vec<(u16, u32)>,
+    /// End of the initial uninterrupted encoding and file range. Word's 512-CP grid
+    /// changes at encoding switches and relocated pieces.
+    first_extent_end: usize,
 }
 
 fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len: usize, fc_min: u32) -> Text {
@@ -1363,10 +1366,12 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
         i += 3 + cb;
     }
     let mut chars = Vec::new();
+    let mut first_extent_end = 0;
     if i < clx.len() && clx[i] == 0x02 {
         let lcb = u32_at(clx, i + 1) as usize;
         let plc = clx.get(i + 5..i + 5 + lcb).unwrap_or(&[]);
         let n = (plc.len().saturating_sub(4)) / 12;
+        let mut after = None;
         for k in 0..n {
             let cp0 = u32_at(plc, k * 4);
             let cp1 = u32_at(plc, (k + 1) * 4);
@@ -1374,6 +1379,11 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
             let fcc = u32_at(plc, pcd + 2);
             let compressed = fcc & 0x4000_0000 != 0;
             let fc = fcc & 0x3FFF_FFFF;
+            let at = u64::from(if compressed { fc / 2 } else { fc });
+            if k == 0 || (first_extent_end == cp0 as usize && after == Some((at, compressed))) {
+                first_extent_end = cp1 as usize;
+            }
+            after = Some((at + u64::from(cp1.saturating_sub(cp0)) * if compressed { 1 } else { 2 }, compressed));
             for j in 0..cp1.saturating_sub(cp0) {
                 if compressed {
                     let off = fc / 2 + j;
@@ -1392,8 +1402,9 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
             let off = fc_min + j as u32;
             chars.push((u8_at(word, off as usize) as u16, off));
         }
+        first_extent_end = fallback_len;
     }
-    Text { chars }
+    Text { chars, first_extent_end }
 }
 
 struct Ctx<'a> {
@@ -2113,6 +2124,7 @@ impl Ctx<'_> {
         let mut buf = String::new();
         let mut cur: Option<CharProps> = None;
         let mut starts: Vec<(usize, Sessions)> = Vec::new();
+        let mut print_cuts = Vec::new();
         let mut own = 0..0;
         let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
             if !buf.is_empty() {
@@ -2136,6 +2148,11 @@ impl Ctx<'_> {
                 break;
             }
             let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
+            // In the first uninterrupted piece range Word reads 512 CPs at a time, even through
+            // a word. Count in source UTF-16 positions; PDF rounding starts over at each cut.
+            if cp > a && cp <= self.text.first_extent_end && cp.is_multiple_of(512) {
+                print_cuts.push(p.len() + buf.len());
+            }
             match ch {
                 0x13 => {
                     codes.push(Default::default());
@@ -2389,6 +2406,9 @@ impl Ctx<'_> {
         flush(&mut p, &mut buf, &cur);
         p.normalize_runs();
         p.set_sessions(&starts);
+        for at in print_cuts {
+            p.split_run_at(at);
+        }
         // Full-width marks never hang past the end of a line in a .doc, whatever it says, only Western
         // ones do (measured in Word).
         let extra = p.props.extra.as_deref().unwrap_or_default();
