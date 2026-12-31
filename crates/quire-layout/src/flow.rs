@@ -4222,15 +4222,15 @@ impl<'a> Paginator<'a> {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
                     if self.at_top && self.next_continuous {
-                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                     } else if self.next_continuous {
                         // The next section starts below the space after what's here; the mark's own
                         // only takes from the next paragraph's space before (measured in Word).
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                     } else {
                         // Its space after only consolidates with the next paragraph's space before, which
                         // that of the text before doesn't (measured in Word).
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                         self.pending_after = g.after;
                     }
                     let lines = 0..pl.lines.len() as u32;
@@ -5144,9 +5144,22 @@ impl<'a> Paginator<'a> {
         (h, head.min(h))
     }
 
-    /// Lays out a footnote's text, which snaps to the section's line grid (measured in Word).
+    /// Lays out a footnote's text, which snaps to the line grid of the section that refers to it
+    /// (measured in Word).
     fn lay_note(&self, eng: &mut Engine, note: &Note, width: f32, items: &mut Vec<Item>) -> f32 {
-        let frame = Frame { grid: self.grid, ..Frame::of_box(width) };
+        fn noted(id: u32, b: &Block) -> bool {
+            match b {
+                Block::Para(p) => p.objects.iter().any(|o| matches!(o, Inline::FootnoteRef(i) if *i == id)),
+                Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks).any(|b| noted(id, b)),
+            }
+        }
+        let grid = self
+            .doc
+            .sections()
+            .into_iter()
+            .find(|(range, _)| self.doc.body[range.clone()].iter().any(|b| noted(note.id, b)))
+            .map_or(self.grid, |(_, sect)| crate::DocGrid::for_section(self.doc, &sect));
+        let frame = Frame { grid, ..Frame::of_box(width) };
         layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(note.id), &Path::new(), width, &mut Counter::default(), None, Some(&frame), items)
     }
 
@@ -5281,7 +5294,10 @@ impl<'a> Paginator<'a> {
     /// The separator's height and line. At the bottom of the page its space before doesn't count
     /// (measured in Word).
     fn footnote_separator(&self, eng: &mut Engine, width: f32, continued: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
-        self.note_separator(eng, &self.doc.footnote_separators[continued as usize], width, continued, !self.footnotes_beneath_text, at)
+        // Mode 15 uses the regular footnote separator even on continuation pages.
+        let full = continued && self.doc.settings.compat_mode < 15;
+        let blocks = &self.doc.footnote_separators[if continued { if full { 1 } else { 0 } } else { 0 }];
+        self.note_separator(eng, blocks, width, full, !self.footnotes_beneath_text, at)
     }
 
     /// Word leaves the mandatory paragraph after a final table before document-end notes.
@@ -5592,7 +5608,33 @@ impl<'a> Paginator<'a> {
     fn place_endnotes_for(&mut self, eng: &mut Engine, ids: Option<&[u32]>) {
         let notes: Vec<&Note> = match ids {
             Some(list) => list.iter().filter_map(|id| self.doc.endnotes.iter().find(|n| n.id == *id)).collect(),
-            None => self.doc.endnotes.iter().collect(),
+            None => {
+                fn collect(blocks: &[Block], ids: &mut Vec<u32>) {
+                    for b in blocks {
+                        match b {
+                            Block::Para(p) => {
+                                for o in &p.objects {
+                                    if let Inline::EndnoteRef(id) = o
+                                        && !ids.contains(id)
+                                    {
+                                        ids.push(*id);
+                                    }
+                                }
+                            }
+                            Block::Table(t) => {
+                                for r in &t.rows {
+                                    for c in &r.cells {
+                                        collect(&c.blocks, ids);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut order = Vec::new();
+                collect(&self.doc.body, &mut order);
+                order.iter().filter_map(|id| self.doc.endnotes.iter().find(|n| n.id == *id)).collect()
+            }
         };
         if notes.is_empty() {
             return;
@@ -5621,6 +5663,7 @@ impl<'a> Paginator<'a> {
         // Notes snap to the section's line grid, the separator doesn't (measured in Word).
         let frame = Frame { grid: self.grid, ..Frame::of_box(self.col_w) };
         let (sep_h, _) = self.endnote_separator(eng, false, None);
+        let mut prev_last: Option<Arc<ParaLayout>> = None;
         for (i, note) in notes.into_iter().enumerate() {
             let mut tmp = Vec::new();
             let h = layout_unpaged(
@@ -5663,7 +5706,25 @@ impl<'a> Paginator<'a> {
             } else if self.y + first_h > limit && !self.at_top {
                 self.continue_endnotes(eng);
             }
-            let mut dy = self.y;
+            // Consecutive notes share the space between them as paragraphs do.
+            let shift = match (&prev_last, tmp.first()) {
+                (Some(above), Some(Item::Para(first))) => {
+                    let pl = first.layout.clone();
+                    let g = &above.geom;
+                    let prev = Prev {
+                        style: g.style.clone(),
+                        contextual: g.contextual,
+                        after: g.after,
+                        boxed: Some(ParaBox::of(g)),
+                        list: None,
+                        after_auto: g.after_auto,
+                    };
+                    let gap = gap_before(Some(&prev), &pl) - g.after;
+                    gap - if pl.geom.before_auto { 0.0 } else { pl.geom.before }
+                }
+                _ => 0.0,
+            };
+            let mut dy = self.y + shift;
             for it in &tmp {
                 let Item::Para(pp) = it else {
                     self.push(offset(it, self.col_x, dy));
@@ -5695,6 +5756,10 @@ impl<'a> Paginator<'a> {
             self.y = dy + h;
             self.max_y = self.max_y.max(self.y);
             self.at_top = false;
+            prev_last = tmp.iter().rev().find_map(|it| match it {
+                Item::Para(pp) => Some(pp.layout.clone()),
+                _ => None,
+            });
         }
     }
 
@@ -5720,7 +5785,7 @@ impl<'a> Paginator<'a> {
 
     fn note_separator(&self, eng: &mut Engine, blocks: &[Block], width: f32, continued: bool, drop_before: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
         let mut tmp = Vec::new();
-        let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), width, &mut Counter::default(), None, None, &mut tmp);
+        let mut h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), width, &mut Counter::default(), None, None, &mut tmp);
         let before = if drop_before {
             match tmp.first() {
                 Some(Item::Para(pp)) if !pp.layout.geom.before_auto => pp.layout.geom.before,
@@ -5749,17 +5814,51 @@ impl<'a> Paginator<'a> {
                 let bottom = ((up - thick_pt) * scale + 0.5).floor();
                 let (mut x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
                 let mut y = pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * 0.12;
+                // Before Word 2013 an auto-spaced separator's height is the larger of its run's
+                // and its paragraph mark's single line (measured in Word).
+                let mut parts = line.parts;
+                parts.before = 0.0;
+                if legacy(self.doc)
+                    && let LineSpacing::Multiple(k) = pp.layout.geom.line
+                    && k > 0.0
+                {
+                    let pmark = quire_place::from_points(pp.layout.shaped.mark_ascent + pp.layout.shaped.mark_descent);
+                    if pmark > 0.0 {
+                        let k = f64::from(k);
+                        let (run_h, run_desc) = if k <= 1.0 { ((parts.ascent + parts.descent) / k, parts.descent / k) } else { (parts.ascent + parts.descent, parts.descent) };
+                        let max_single = run_h.max(pmark);
+                        let (new_h, new_desc, new_asc, new_extra) = if k <= 1.0 {
+                            let h = max_single * k;
+                            let d = run_desc * k;
+                            (h, d, h - d, 0.0)
+                        } else {
+                            let extra = (k - 1.0) * pmark;
+                            (max_single + extra, run_desc, max_single - run_desc, extra)
+                        };
+                        let old_h = parts.height();
+                        parts.ascent = new_asc;
+                        parts.descent = new_desc;
+                        parts.extra = new_extra;
+                        parts.lead = 0.0;
+                        h += (new_h - old_h) as f32 * 0.12;
+                    }
+                }
                 if let Some((ox, oy)) = at {
                     x += ox;
                     // The rule sits off the line's whole-dot baseline, which Word rounds itself.
-                    let mut parts = line.parts;
-                    parts.before = 0.0;
                     let top = quire_place::from_points(oy + pp.oy - before + line.top);
                     let after = if o.line as usize + 1 == pp.layout.lines.len() { quire_place::from_points(pp.after) } else { 0.0 };
                     let base = parts.baseline(top, after) as f32;
                     y = (base - bottom - thick) * 0.12;
                 }
                 lines.push(Item::Line { x, y, w, h: thick * 0.12, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
+            }
+        }
+        if let Some((ox, oy)) = at
+            && tmp.iter().any(|it| matches!(it, Item::Para(pp) if !pp.layout.shaped.text.is_empty()))
+        {
+            for it in &tmp {
+                lines.push(offset(it, ox, oy - before));
             }
         }
         (h - before, lines)

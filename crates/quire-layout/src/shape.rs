@@ -466,6 +466,8 @@ pub struct Shaped {
     pub objects: Vec<ObjBox>,
     /// Objects that are field results, whose text joins a line's printer correction window.
     pub(crate) field_text: Vec<u16>,
+    /// Objects that are note marks or references.
+    pub(crate) note_refs: Vec<u16>,
     /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
     pub(crate) blank_fields: Vec<u16>,
     /// The en spaces of text form fields that aren't filled in, which do size it.
@@ -1121,6 +1123,7 @@ impl Shaper {
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
         let mut field_text = Vec::new();
+        let mut note_marks = Vec::new();
         let mut places = para.text.match_indices(OBJ).map(|(at, _)| at);
         // Equations with nothing else, not even a space, between line breaks are displayed, others
         // set as text, whether they're `m:oMathPara` or `m:oMath` (measured in Word).
@@ -1256,13 +1259,10 @@ impl Shaper {
                             .iter()
                             .position(|n| n.id == *id)
                             .map_or(*id as usize, |i| i + 1);
-                        let start = doc.settings.footnote_start.max(1);
-                        let n = start.saturating_add(idx as u32).saturating_sub(1);
-                        match &doc.settings.footnote_fmt {
-                            Some(fmt) => fmt.format(n).into(),
-                            None => n.to_string().into(),
-                        }
+                        let n = (idx as u32).saturating_add(1);
+                        n.to_string().into()
                     };
+                    note_marks.push(k as u16);
                     ObjBox::Text {
                         text,
                         style: style_at,
@@ -1278,15 +1278,10 @@ impl Shaper {
                             .iter()
                             .position(|n| n.id == *id)
                             .map_or(*id as usize, |i| i + 1);
-                        let start = doc.settings.endnote_start.max(1);
-                        let n = start.saturating_add(idx as u32).saturating_sub(1);
-                        let fmt = doc
-                            .settings
-                            .endnote_fmt
-                            .as_ref()
-                            .unwrap_or(&numbering::NumFormat::LowerRoman);
-                        fmt.format(n).into()
+                        let n = (idx as u32).saturating_add(1);
+                        numbering::NumFormat::LowerRoman.format(n).into()
                     };
+                    note_marks.push(k as u16);
                     ObjBox::Text {
                         text,
                         style: style_at,
@@ -1919,6 +1914,7 @@ impl Shaper {
             styles,
             objects,
             field_text,
+            note_refs: note_marks,
             blank_fields,
             form_blanks,
             outlines,

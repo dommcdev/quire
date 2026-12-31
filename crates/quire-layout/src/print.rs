@@ -68,6 +68,22 @@ impl DrawStyle {
         Glyph { exact: quire_place::exact(design, size) + more, native: native + step, space: c == ' ' }
     }
 
+    /// A note mark or reference run's printed advance in dots: the native widths at the
+    /// effective script size, without the line's correction window (measured in Word).
+    pub(crate) fn native_advance(&self, text: &str) -> Option<i32> {
+        if !self.prints(text) {
+            return None;
+        }
+        let mut total = 0;
+        for (i, ch) in text.char_indices() {
+            let r = i..i + ch.len_utf8();
+            let own = self.own_width(text, r.clone());
+            let adv = own.map_or_else(|| self.size * 0.5, |o| o as f32 / 2048.0 * self.size) + self.letter_spacing;
+            total += self.glyph(ch, adv, own).native;
+        }
+        Some(total)
+    }
+
     /// Word right-aligns margin line numbers by their starting advances, before the
     /// correction to exact widths. Calibri 11 takes 47 dots per digit, even for "10".
     pub(crate) fn line_number_width(&self, text: &str) -> Option<i32> {
@@ -530,6 +546,8 @@ struct Piece {
     clusters: Vec<usize>,
     glyphs: Vec<Glyph>,
     field: Option<u16>,
+    /// A note mark or reference, with its native printed width in dots.
+    note: Option<(u16, i32)>,
 }
 
 impl<'a> Printer<'a> {
@@ -616,6 +634,18 @@ impl<'a> Printer<'a> {
                 }
                 continue;
             }
+            if let Kind::Object(idx) = c.kind
+                && sh.note_refs.contains(&idx)
+                && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
+                && let Some(width) = sh.styles[*style as usize].native_advance(text)
+            {
+                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), field: None, note: Some((idx, width)) });
+                open = false;
+                whole = false;
+                pictures_ok = false;
+                end = pl.xs[k] + pl.advs[k];
+                continue;
+            }
             if unified
                 && let Kind::Object(idx) = c.kind
                 && sh.field_text.contains(&idx)
@@ -631,7 +661,7 @@ impl<'a> Printer<'a> {
                     glyphs.push(g);
                 }
                 if !glyphs.is_empty() {
-                    pieces.push(Piece { clusters: vec![k], glyphs, field: Some(idx) });
+                    pieces.push(Piece { clusters: vec![k], glyphs, field: Some(idx), note: None });
                 }
                 open = false;
                 whole = false;
@@ -769,7 +799,7 @@ impl<'a> Printer<'a> {
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
-        if unified && pieces.iter().any(|p| p.field.is_some()) {
+        if unified && pieces.iter().any(|p| p.field.is_some()) && !pieces.iter().any(|p| p.note.is_some()) {
             let first = pieces[0].clusters[0];
             let mut flat = Vec::new();
             for p in &pieces {
@@ -799,8 +829,24 @@ impl<'a> Printer<'a> {
             }
             return out;
         }
+        let mut note_delta = 0i32;
+        let mut note_pending: Option<(i32, usize)> = None;
         for (i, piece) in pieces.iter().enumerate() {
             let start = piece.clusters[0];
+            if let Some((obj, width)) = piece.note {
+                let layout_x = dots(from_points(pl.xs[start]));
+                let x = layout_x;
+                out.field_x.push((obj, x));
+                out.edges[start - range.start] = [x, x + width];
+                note_pending = Some((x + width, start));
+                continue;
+            }
+            if let Some((printed_end, after)) = note_pending
+                && after + 1 == start
+            {
+                note_delta = printed_end - dots(from_points(pl.xs[start]));
+                note_pending = None;
+            }
             let x = if whole && geom.fill == 1.0 && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify) {
                 let align = match geom.align {
                     Align::Center => Side::Center,
@@ -818,6 +864,7 @@ impl<'a> Printer<'a> {
                 }).collect();
                 let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
+                let stop = if note_delta != 0 { ((from_points(stop) + f64::from(note_delta)) * quire_place::DOT) as f32 } else { stop };
                 let mut x = quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
                 if li == pl.lead && start == range.start && let Some((label, lx)) = &pl.label {
                     let marker = pl.marker_start(*lx);

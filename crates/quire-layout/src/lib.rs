@@ -1342,11 +1342,14 @@ impl Engine {
         }
         sections.push((&doc.body[start..], &doc.final_section));
 
-        let mut fn_n = doc.settings.footnote_start.max(1);
-        let mut en_n = doc.settings.endnote_start.max(1);
+        // Word ignores the document settings' note numbering: each section's own properties
+        // apply, with decimal/lowerRoman, 1 and continuous as the defaults (measured in Word).
+        // The sequence counts references in the document; a section's start offsets its label.
+        let mut fn_seq = 0u32;
+        let mut en_seq = 0u32;
         // Notes with a custom mark show it in place of a number, and take no number.
         let custom: FxHashMap<u32, Arc<str>> = doc.footnotes.iter().filter_map(|n| n.mark.clone().map(|m| (n.id, m))).collect();
-        let mut any_each_page = doc.settings.footnote_restart == NoteRestart::EachPage;
+        let mut any_each_page = false;
 
         fn collect_refs(blocks: &[Block], fns: &mut Vec<u32>, ens: &mut Vec<u32>) {
             for b in blocks {
@@ -1371,20 +1374,20 @@ impl Engine {
             }
         }
 
-        for (si, (blocks, sect)) in sections.iter().enumerate() {
-            let fn_restart = sect.footnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(doc.settings.footnote_restart);
-            let en_restart = sect.endnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(doc.settings.endnote_restart);
+        for (blocks, sect) in sections.iter() {
+            let fn_restart = sect.footnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(NoteRestart::Continuous);
+            let en_restart = sect.endnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(NoteRestart::Continuous);
             if fn_restart == NoteRestart::EachPage {
                 any_each_page = true;
             }
-            let fn_start = sect.footnote_pr.as_ref().and_then(|p| p.start).unwrap_or(doc.settings.footnote_start.max(1)).max(1);
-            let en_start = sect.endnote_pr.as_ref().and_then(|p| p.start).unwrap_or(doc.settings.endnote_start.max(1)).max(1);
-            if si == 0 || fn_restart == NoteRestart::EachSect || sect.footnote_pr.as_ref().and_then(|p| p.start).is_some() {
-                fn_n = fn_start;
+            if fn_restart == NoteRestart::EachSect {
+                fn_seq = 0;
             }
-            if si == 0 || en_restart == NoteRestart::EachSect || sect.endnote_pr.as_ref().and_then(|p| p.start).is_some() {
-                en_n = en_start;
+            if en_restart == NoteRestart::EachSect {
+                en_seq = 0;
             }
+            let fn_start = sect.footnote_pr.as_ref().and_then(|p| p.start).unwrap_or(1).max(1);
+            let en_start = sect.endnote_pr.as_ref().and_then(|p| p.start).unwrap_or(1).max(1);
             // Word numbers notes in the section's format (`w:sectPr/w:footnotePr`); the
             // document-wide one in settings.xml doesn't change it (measured).
             let fn_fmt = sect.footnote_pr.as_ref().and_then(|p| p.fmt.as_ref());
@@ -1395,21 +1398,21 @@ impl Engine {
             for id in fns {
                 if let Some(mark) = custom.get(&id) {
                     self.fn_labels.entry(id).or_insert_with(|| mark.clone());
-                } else if !self.fn_labels.contains_key(&id) {
-                    let lbl: Arc<str> = match fn_fmt {
-                        Some(f) => f.format(fn_n).into(),
-                        None => fn_n.to_string().into(),
-                    };
-                    self.fn_labels.insert(id, lbl);
-                    fn_n = fn_n.saturating_add(1);
+                    continue;
                 }
+                fn_seq = fn_seq.saturating_add(1);
+                let n = fn_seq.saturating_add(fn_start - 1);
+                let lbl: Arc<str> = match fn_fmt {
+                    Some(f) => f.format(n).into(),
+                    None => n.to_string().into(),
+                };
+                self.fn_labels.entry(id).or_insert(lbl);
             }
             for id in ens {
-                if !self.en_labels.contains_key(&id) {
-                    let fmt = en_fmt.unwrap_or(&numbering::NumFormat::LowerRoman);
-                    self.en_labels.insert(id, fmt.format(en_n).into());
-                    en_n = en_n.saturating_add(1);
-                }
+                en_seq = en_seq.saturating_add(1);
+                let n = en_seq.saturating_add(en_start - 1);
+                let fmt = en_fmt.unwrap_or(&numbering::NumFormat::LowerRoman);
+                self.en_labels.entry(id).or_insert_with(|| fmt.format(n).into());
             }
         }
         self.rehash_note_labels();
@@ -1418,7 +1421,16 @@ impl Engine {
 
     fn apply_each_page_footnotes(&mut self, doc: &Document, layout: &DocLayout) -> bool {
         let mut changed = false;
-        let default_start = doc.settings.footnote_start.max(1);
+        let mut sections: Vec<&Section> = Vec::new();
+        for (i, b) in doc.body.iter().enumerate() {
+            if let Block::Para(p) = b
+                && let Some(s) = &p.section
+            {
+                sections.push(s);
+                let _ = i;
+            }
+        }
+        sections.push(&doc.final_section);
         for page in &layout.pages {
             let mut seen: Vec<u32> = Vec::new();
             for it in &page.items {
@@ -1432,13 +1444,15 @@ impl Engine {
             if seen.is_empty() {
                 continue;
             }
-            // Restart numbering on each page using the document/section format.
-            let mut n = default_start;
+            // Restart numbering on each page using the page section's format and start.
+            let sect = sections.get(page.section as usize).copied().unwrap_or(&doc.final_section);
+            let props = sect.footnote_pr.as_ref();
+            let mut n = props.and_then(|p| p.start).unwrap_or(1).max(1);
             for id in seen {
                 if doc.footnotes.iter().any(|note| note.id == id && note.mark.is_some()) {
                     continue;
                 }
-                let lbl: Arc<str> = match &doc.settings.footnote_fmt {
+                let lbl: Arc<str> = match props.and_then(|p| p.fmt.as_ref()) {
                     Some(f) => f.format(n).into(),
                     None => n.to_string().into(),
                 };

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use quire_layout::{Engine, Item};
+use quire_layout::{Engine, Item, ObjBox};
 use quire_model::*;
 use quire_place::pdf::Page;
 
@@ -82,4 +82,90 @@ fn note_separator_rule_uses_whole_dot_strikeout_metrics() {
     // Arial 10: 4 dots thick, 21 dots above baseline. Exact 200-twip separator line.
     assert_eq!(separator_edges("Arial", 20, 300), [72.024, 91.944, 144.02, 0.48]);
     assert_eq!(separator_edges("Arial", 20, 200), [72.024, 90.864, 144.02, 0.48]);
+}
+
+#[test]
+fn note_mark_uses_native_script_advance() {
+    // Word `sup2_Arial_13`: Arial 13 pt superscript note mark (8.5 pt effective) is 40 dots
+    // wide, so "N0" starts 40 dots after the line's left edge.
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(26),
+        ..Default::default()
+    });
+    let sup = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(26),
+        vert_align: Some(VertAlign::Super),
+        ..Default::default()
+    });
+    let mut body = Paragraph::new("B", style.clone());
+    body.insert_object(body.len(), Inline::FootnoteRef(1), &sup);
+    let mut note = Paragraph::new("N0", style);
+    note.insert_object(0, Inline::FootnoteRef(1), &sup);
+    let doc = Document {
+        body: vec![Block::para(body)],
+        footnotes: Arc::new(vec![Note {
+            id: 1,
+            mark: None,
+            blocks: vec![Block::para(note)],
+        }]),
+        ..Default::default()
+    };
+    let layout = Engine::new().layout(&doc);
+    let pp = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(pp) if pp.story == Story::Footnote(1) => Some(pp.clone()),
+            _ => None,
+        })
+        .expect("footnote paragraph");
+    let line = pp.layout.printed(0);
+    assert_eq!(line.glyphs.first().map(|g| g.x), Some(40));
+}
+
+#[test]
+fn footnote_numbering_ignores_document_settings() {
+    let style = Arc::new(CharProps::default());
+    let sup = Arc::new(CharProps {
+        vert_align: Some(VertAlign::Super),
+        ..Default::default()
+    });
+    let mut body = Paragraph::new("B", style.clone());
+    body.insert_object(body.len(), Inline::FootnoteRef(1), &sup);
+    let mut note = Paragraph::new("N", style);
+    note.insert_object(0, Inline::FootnoteRef(1), &sup);
+    let mut doc = Document {
+        body: vec![Block::para(body)],
+        footnotes: Arc::new(vec![Note {
+            id: 1,
+            mark: None,
+            blocks: vec![Block::para(note)],
+        }]),
+        ..Default::default()
+    };
+    let st = Arc::make_mut(&mut doc.settings);
+    st.footnote_start = 5;
+    st.footnote_fmt = Some(quire_model::numbering::NumFormat::UpperRoman);
+    let layout = Engine::new().layout(&doc);
+    let pp = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(pp) if pp.story == Story::Footnote(1) => Some(pp.clone()),
+            _ => None,
+        })
+        .expect("footnote paragraph");
+    let labels: Vec<_> = pp
+        .layout
+        .shaped
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            ObjBox::Text { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["1"]);
 }
