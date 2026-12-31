@@ -3,17 +3,7 @@ use std::sync::Arc;
 use quire_layout::{Engine, Item};
 use quire_model::*;
 
-/// Where a floating drawing is drawn (left, top, width, height), offset from its column and paragraph
-/// at the top of a page with margins of an inch.
-fn drawn(extent: [i64; 2], offset: [i64; 2], on_side: bool) -> [f32; 4] {
-    let anchor = Anchor {
-        x: offset[0],
-        y: offset[1],
-        rel_x: AnchorRel::Column,
-        rel_y: AnchorRel::Paragraph,
-        wrap: Wrap::None,
-        ..Default::default()
-    };
+fn rectangle(extent: [i64; 2], anchor: Anchor, on_side: bool) -> Inline {
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
         rot: 0.0,
@@ -33,9 +23,22 @@ fn drawn(extent: [i64; 2], offset: [i64; 2], on_side: bool) -> [f32; 4] {
         warp: None,
         effects: ShapeEffects { on_side, ..Default::default() },
     };
-    let drawing = Drawing { cx: extent[0], cy: extent[1], anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "<w:drawing/>".into() };
+    Inline::Shape(Arc::new(Drawing { cx: extent[0], cy: extent[1], anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "<w:drawing/>".into() }))
+}
+
+/// Where a floating drawing is drawn (left, top, width, height), offset from its column and paragraph
+/// at the top of a page with margins of an inch.
+fn drawn(extent: [i64; 2], offset: [i64; 2], on_side: bool) -> [f32; 4] {
+    let anchor = Anchor {
+        x: offset[0],
+        y: offset[1],
+        rel_x: AnchorRel::Column,
+        rel_y: AnchorRel::Paragraph,
+        wrap: Wrap::None,
+        ..Default::default()
+    };
     let mut p = Paragraph::new("", Default::default());
-    p.insert_object(0, Inline::Shape(Arc::new(drawing)), &Default::default());
+    p.insert_object(0, rectangle(extent, anchor, on_side), &Default::default());
     let mut doc = Document::default();
     doc.body = vec![Block::para(p)];
     let section = Arc::make_mut(&mut doc.final_section);
@@ -85,4 +88,19 @@ fn text_frames_are_a_twip_short_of_their_place_but_not_below_text() {
     let near = |a: [f32; 2], b: [f32; 2]| assert!((a[0] - b[0]).abs() < 0.006 && (a[1] - b[1]).abs() < 0.006, "{a:?} instead of {b:?}");
     near(place("w:vAnchor=\"page\" w:x=\"1146\" w:y=\"721\""), [57.25, 36.0]);
     near(place("w:vAnchor=\"text\" w:x=\"1146\" w:y=\"1\""), [57.25, 72.05]);
+}
+
+#[test]
+fn text_starts_at_an_objects_edge_in_whole_twips_and_dots_of_the_page() {
+    // Word 16.0.20729: margin, offset, width and distance, and the dot (of 1/600 inch) text starts at.
+    for (margin, x, w, dist, dot) in [(1417, 152, 813_988, 0, 1124), (1134, 0, 579_120, 0, 853), (1417, 0, 681_440, 114_300, 1113)] {
+        let anchor = Anchor { x, dist: [0, 0, dist, dist], rel_x: AnchorRel::Column, rel_y: AnchorRel::Paragraph, wrap: Wrap::Square, ..Default::default() };
+        let mut p = Paragraph::new("lorem ipsum", Default::default());
+        p.insert_object(0, rectangle([w, 1_200_000], anchor, false), &Default::default());
+        let mut doc = Document { body: vec![Block::para(p)], ..Default::default() };
+        Arc::make_mut(&mut doc.final_section).margin_left = margin;
+        let layout = Engine::new().layout(&doc);
+        let start = layout.pages[0].items.iter().find_map(|it| if let Item::Para(pp) = it { Some(pp.edge() + pp.layout.printed(0).glyphs[0].x) } else { None });
+        assert_eq!(start, Some(dot), "{margin} {x} {w} {dist}");
+    }
 }
