@@ -284,10 +284,10 @@ impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
         let origin = x - self.offset;
         if let Some(shift) = self.page_float {
-            // A floating table at an explicit page x truncates that anchor to
-            // printer dots, then rounds each column relative to the anchor.
-            // Word strip-grid-000–011, -024–035 and -048–065.
-            (twips(origin) * 5.0 / 12.0).floor() as i32 + grid(self.offset + delta + shift)
+            // Each column of a floating table at an explicit page x is rounded relative to that
+            // place, itself on the nearest dot, the lower one from halfway. Word
+            // strip-grid-000–011, -024–035 and -048–065.
+            (twips(origin) * 5.0 / 12.0 - 0.5).ceil() as i32 + grid(self.offset + delta + shift)
         } else {
             dot(origin) + grid(self.offset + delta)
         }
@@ -767,9 +767,16 @@ impl<'a> Printer<'a> {
             && open
             && let Some(last) = out.glyphs.last().copied()
         {
-            let c = &cl[last.cluster as usize];
+            let k = last.cluster as usize;
+            let c = &cl[k];
             let st = &sh.styles[c.style as usize];
             if let (Some(id), Some(own), Some(piece)) = (self.whole_glyph(last.font, '-'), st.own_width("-", 0..1), pieces.last_mut()) {
+                let pair = if geom.legacy { 0.0 } else { sh.hyphen_kern(k, range.end) };
+                if pair != 0.0 && let Some(glyph) = piece.glyphs.last_mut() {
+                    let r = c.start as usize..c.end as usize;
+                    let ch = sh.text[r.clone()].chars().next().unwrap_or(' ');
+                    *glyph = st.glyph(ch, c.adv + pair, st.own_width(&sh.text, r));
+                }
                 piece.glyphs.push(st.glyph('-', own as f32 / 2048.0 * st.size + st.letter_spacing, Some(own)));
                 piece.clusters.push(cl.len());
                 hyphen = Some(piece.glyphs.len());

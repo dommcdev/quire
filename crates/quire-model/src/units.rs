@@ -32,6 +32,14 @@ pub fn pt_to_emu(pt: f32) -> Emu {
     (pt as f64 * EMU_PER_PT).round() as Emu
 }
 
+/// The place of a positioned table (`w:tblpX`/`w:tblpY`) or text frame (`w:framePr`'s `x`/`y`) in
+/// points. Word stores it a twip more than it is, 0 for none ([MS-DOC] `XAS_plusOne`), except how
+/// far it's below the text (measured in Word).
+#[inline]
+pub fn placed_to_pt(t: Twips, below_text: bool) -> f32 {
+    twips_to_pt(t - i32::from(t != 0 && !below_text))
+}
+
 /// 635 EMUs per twip.
 #[inline]
 pub fn twips_to_emu(t: Twips) -> Emu {

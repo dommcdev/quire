@@ -210,6 +210,12 @@ fn room(pad: [f32; 4], on_side: bool, w: f32, h: f32) -> [f32; 4] {
 }
 
 impl Drawing {
+    /// Its size in points: Word cuts both sides to whole twips (measured in Word).
+    pub fn size(&self) -> (f32, f32) {
+        let pt = |v: Emu| v.div_euclid(635) as f32 / 20.0;
+        (pt(self.cx), pt(self.cy))
+    }
+
     /// The room it takes beyond its box, in points: its effects', and that of being on its side.
     pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
         room(self.pad, self.on_side(), w, h)
@@ -590,6 +596,8 @@ pub struct ImageAdjust {
     pub flip_v: bool,
     /// It takes the room of its box on its side.
     pub on_side: bool,
+    /// From VML or a binary `.doc`: Word prints it on whole dots when it's in line.
+    pub vml: bool,
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
     pub outline: Option<PictureOutline>,
@@ -1871,7 +1879,11 @@ impl Section {
         Some(&tag[i..i + tag[i..].find('"')?]).filter(|v| *v != "top")
     }
 
-    pub fn line_grid_pitch(&self) -> Option<Twips> {
+    /// Active vertical line grid (`w:docGrid` with `w:type` of `lines`, `linesAndChars`, or
+    /// `snapToChars`): `None` when no vertical grid is active (`default`, omitted, or no element);
+    /// `Some(Some(pitch))` when active with positive `w:linePitch`; `Some(None)` when active with
+    /// missing or non-positive `w:linePitch` (measured in Word, `word-pages.md` Part 3).
+    pub fn line_grid(&self) -> Option<Option<Twips>> {
         let x = self.extra.as_deref()?;
         let at = x.find("<w:docGrid")?;
         let tag = &x[at..at + x[at..].find('>')?];
@@ -1882,7 +1894,11 @@ impl Section {
         if !matches!(attr("w:type")?, "lines" | "linesAndChars" | "snapToChars") {
             return None;
         }
-        attr("w:linePitch")?.parse::<Twips>().ok().filter(|&p| p > 0)
+        Some(attr("w:linePitch").and_then(|s| s.parse::<Twips>().ok()).filter(|&p| p > 0))
+    }
+
+    pub fn line_grid_pitch(&self) -> Option<Twips> {
+        self.line_grid().flatten()
     }
 
     /// Extra horizontal character spacing (pt) from `w:docGrid w:type="linesAndChars"`

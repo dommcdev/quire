@@ -34,3 +34,16 @@ fn a_vml_text_box_that_does_not_wrap() {
     let part = &shape(&doc).parts[0];
     assert!(part.no_wrap && matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect"));
 }
+
+#[test]
+fn moving_a_shape_keeps_its_height_distances_and_lock() {
+    let anchor = r#"distT="1" distB="2" distL="114300" distR="4" simplePos="0" relativeHeight="900" behindDoc="0" locked="1" layoutInCell="1" allowOverlap="0""#;
+    let doc = drawing(&format!(r#"<w:drawing><wp:anchor {anchor}><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="762000" cy="508000"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="s"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="762000" cy="508000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>"#));
+    let mut d = shape(&doc).clone();
+    d.anchor.as_mut().unwrap().x = 635;
+    quire_formats::docx::patch_shape_geometry(&mut d, None);
+    assert!(d.source_xml.contains("<wp:posOffset>635</wp:posOffset>"));
+    for attr in anchor.split(' ') {
+        assert!(d.source_xml.contains(attr), "{attr} is missing from {}", d.source_xml);
+    }
+}

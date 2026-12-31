@@ -1,0 +1,352 @@
+# How Word places pictures, wrapping, crops, and simple shapes
+
+Exact layout and PDF placement rules for Microsoft Word (`Word 16.0.20729`, Windows `26300`, Microsoft Print to PDF at 600 dpi, compatibility modes `15`, `14`, `12`, and `11`). Written for a builder implementing these features independently on top of the [text model](word-text.md) and [reference environment](../reference-environment.md).
+
+- **Reference implementation:** `quire-corpus/sweep/own-images/lab/predict.py` and `quire-corpus/sweep/own-images/lab/layout.py` (with font helper `faces.py`).
+- **Lab verification suites & Word PDFs:** `quire-corpus/sweep/own-images/lab/in/` (named below per rule; compare all coordinates in PDF points with a tolerance of **0.006 pt**).
+- **Units & notation:** `1 pt = 20 twips = 12700 EMU`; `1 twip = 635 EMU`; `1 dot = 1/600 in = 0.12 pt = 2.4 twips`. `snap(v)` rounds to `1/4096 pt`, `dots(v)` rounds `snap(v)` to whole dots (half up), `trunc(v)` truncates toward zero, `floor(v)` floors toward `−∞`. Layout uses `pgSz / 20` pt; final PDF `y` converts from top-down using the PDF page height `Page.h * 0.12` (Letter `792.0` pt, A4 `841.92` pt vs layout `841.9` pt).
+
+## Blind verification summary
+
+All blind runs generated unseen realistic mixed documents (Letter and A4, Arial/Times New Roman/Calibri/Aptos, modes 15/14/12/11), saved `predict.py` JSON **before** Word printed any PDF, and compared every page count, line piece `(page, x, baseline, text)`, picture `(page, x, y, w, h)`, and shape fill/stroke rectangle `(page, x, y, w, h, kind, stroke_w)` at `0.006 pt` tolerance.
+
+| Seed | Scope | Exact docs | Refused | Misses | Notes |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1001 | 30 core mixed (Round 1) | 11 / 16 | 14 | 5 | 8/8 inline prose; caught unrefused wrap indents/align (4) and A4 off-page float omission (1) |
+| 2002 | 40 full mixed (Round 2) | 26 / 26 | 14 | 0 | 100% on inline+crops, cells, headers/footers, float positioning; 14 clean refusals for Rounds 3–4 |
+| 3003 | 50 full mixed (Round 3) | 38 / 44 | 6 | 6 | Caught mode-15 tight `distT`/`distB` slice (1), old-mode list tab beside float (2), 1-dot align rounding (3) |
+| 4004 | 64 full mixed (Round 4) | 54 / 64 | 0 | 10 | Caught narrow-lane word skip (2), fractional/old text box vertical (5), tight slope 1-dot (2), TopAndBottom+mult (1) |
+| 5005 | 64 full mixed (Round 5) | 62 / 64 | 0 | 2 | 100% on 5/6 archetypes (52/52); caught old-mode wrapping-float rect `y` twip snap (1) and `spaceAfter` last-segment rule (1) |
+| 6006 | 64 full mixed (Round 6) | 61 / 64 | 0 | 3 | 100% on shapes/boxes (8/8), floats (8/8), cells/HF (11/11), tight/multi (9/9); caught inline break space (1), `spaceBefore` straddle (1), list label font metrics (1) |
+| 7007 | 64 full mixed (Final) | 59 / 64 | 0 | 5 | 100% on cells/HF (8/8) and tight/multi (10/10); all 5 misses diagnosed below |
+
+Across the last three full 64-document exams (seeds 5005, 6006, 7007), **182 of 192 (94.8%)** unseen mixed documents matched Word in every text piece, picture, and rectangle with 0 refusals and 0 crashes.
+
+### Named causes of the 5 misses on final seed 7007
+
+1. **Collapsed `spaceAfter` leaking into the next paragraph's `Square` wrap band (1 doc, mode 15):** Round 7 included `before` in the `Square` vertical overlap band, but `predict.py` passed the collapsed inter-paragraph gap `max(prev.after, cur.before)` instead of `cur.before` alone; `prev.after` (`160 tw`) falsely triggered wrapping on the next paragraph.
+2. **Mixed-size runs after an inline picture in a justified (`jc="both"`) paragraph (2 docs, modes 12 and 15):** Line fitting put two extra words on the inline-picture line when mixed font sizes followed the picture in a justified paragraph.
+3. **Old-mode list item at the bottom edge of a right-wrap float after `spaceAfter` (1 doc, mode 14):** A numbered list item following a paragraph with `after="80"` wrapped beside a `wrapSquare right` float in Word, whereas `predict.py` placed it at the left margin.
+4. **Near-page-end table with a `layoutInCell="1"` floating picture in mode 11 (1 doc, mode 11):** Word pushed the 1-row table to page 2 (repeating the header float), whereas `predict.py` kept it on page 1.
+
+---
+
+## Part 1: Inline pictures (prose, cells, headers/footers, crops)
+
+Build in this order: geometry → horizontal placement & advance → vertical line height & spacing → crops → table cells → headers and footers.
+
+### 1.1 Dimensions, `wp:extent` vs `a:xfrm/a:ext`, and `wp:effectExtent` · *confirmed*
+- **Functions:** `predict.py:parse_drawing`, `layout.py:Layout._pic_items`
+- **Lab checks:** `q2i` (19/19), `q2frac` (24/24), `q1m15` (40/40), `q1m14/12/11` (25/25 each), `q1a415` (15/15)
+- **Rule (all modes):**
+  1. Extent box in whole twips from `wp:extent`: `W = floor(cx / 635)`, `H = floor(cy / 635)`.
+  2. Layout width (for line breaking and dot advance) sums raw EMU `wp:effectExtent` before one floor: `W_layout = floor((cx + effL + effR) / 635)` twips. Printed dot advance is `floor(W_layout / 2.4)` dots.
+  3. Drawn image size fits the **raw** `a:xfrm/a:ext` aspect `(xw, xh)` into the floored `W × H` box: `k = min(W * 635 / xw, H * 635 / xh)`, rendered `(w_pt, h_pt) = (k * xw / 12700, k * xh / 12700)`.
+  4. Image matrix offset from `effectExtent` truncates toward zero: `dx_pt = trunc(effL / 635) / 20`, `dy_bottom_pt = trunc(effB / 635) / 20`. Vertical line ascent uses raw fractional `(H + effT/635 + effB/635)` twips.
+
+### 1.2 Horizontal placement and printed text advances · *confirmed*
+- **Functions:** `layout.py:dot_advances`, `layout.py:Layout.paragraph`
+- **Lab checks:** `probe1/4/5/6/7/8/11`, `q1m15/14/12/11`, `q1a415`
+- **Rule (all modes):**
+  1. Image matrix `x` bypasses the 600 dpi printer grid: `x_pt = exact_line_start_pt + exact_preceding_text_advance_pt + trunc(effL / 635) / 20`.
+  2. Printed text correction windows (`word-text.md` rule 5) span all text characters on the line across pictures without adding picture widths into the 1023-dot text window. At each picture boundary, force the immediately preceding text glyph so cumulative text advance equals `R(X)`, then advance the dot cursor by `floor(W_layout / 2.4)` dots before continuing text.
+  3. Paragraph alignment (`left`, `center`, `right`, `both`) and mode-15 squeezing use the combined printed width `Wdot` (text advances + picture dot advances).
+  - *Known gap:* mixed-size runs following an inline picture in a justified paragraph can break earlier in Word (seen in 2 docs of seed 7007).
+
+### 1.3 Vertical line height and line spacing · *confirmed*
+- **Functions:** `layout.py:Layout.paragraph`
+- **Lab checks:** `q3m15/14/12/11` (120/120 each), `probe12m15/14` (49/49 each), `r7picbreak_m15/14/12/11` (16/16 each)
+- **Rule:**
+  1. Let `A` and `D` be the largest `ascent + gap` and `descent` among actual **non-space** characters on the line (both `0` if none). Let `F` be the full single-line height of the picture run's font, and `H_pic = (H + effT/635 + effB/635) / 2.4` dots.
+  2. **Single spacing:**
+     - Mode 15: `asc = max(A, F - D, H_pic)`, `desc = D`.
+     - Modes 14/12/11: beside any non-space text use `F = 0`; alone on a fitting line use the paragraph mark's full height (`mark_full`) in place of `F`; on an overflowing picture-only line drop `mark_full` and use `H_pic`.
+  3. **Multiple (`lineRule="auto"`):** `tall = max(tallest non-space text run full height, F)` in mode 15, or `tallest text run` (else paragraph mark) in modes 14/12/11. Extra `(k - 1) * tall` goes below (or scales descent for `k < 1`). Picture height does **not** enter `tall`.
+  4. **`atLeast`:** ignores `F` (`asc = max(A, H_pic)` only); extra space goes above.
+  5. **`exact`:** ignores metrics (`1/5` of height in `1/4096 pt`, floored, below baseline).
+  6. **Image matrix `y`:** anchored to exact post-spacing baseline `base_pt = pdf_h - (top_dots + box.before + box.asc) * 0.12`; `top_pt = base_pt + H/20 + trunc(effB/635)/20`; `y_pt = top_pt - rendered_h`.
+
+### 1.4 Picture crops (`a:srcRect`) · *confirmed*
+- **Functions:** `predict.py:parse_drawing`, `layout.py:crop_rect`, `predict.py:_keep_pic`
+- **Lab checks:** `r2cropm15` (66/66), `r2crop2m15/14/12/11` (21/21 each), `r2cropxf` (5/6)
+- **Rule (all modes, both inline and floating):**
+  - Per axis, with crop fractions `l, r` in `1/100000` (positive = inward, negative = outward) and `S = (100000 - l - r) / 100000 > 0`:
+    - Visible source fraction `[lo, hi] = [max(l, 0) / 100000, 1 - max(r, 0) / 100000]`, span `Q = hi - lo`.
+    - `scale_x = frame_w / S`, `drawn_w = Q * scale_x`, `drawn_x = frame_x + (lo - l / 100000) * scale_x`.
+    - Vertically (PDF bottom-up): `scale_y = frame_h / S_v`, `drawn_h = Q_v * scale_y`, `drawn_y = (frame_y + frame_h) - (hi_v - t / 100000) * scale_y`.
+  - Purely inward crops (`l, t, r, b >= 0`) leave the PDF destination rectangle unchanged.
+  - Crops never alter inline advance, line height, row height, or floating wrap bounds. Off-page omission tests the **cropped** drawn rectangle.
+  - *Unknown:* one synthetic inline combination of negative `effectExtent` with an outward crop (`r2cropxf_2`) was omitted by Word while predicted drawn.
+
+### 1.5 Inline pictures in fixed-layout table cells · *confirmed*
+- **Functions:** `predict.py:parse_table`, `_cell_x_geom`, `_cell_layout`, `_cell_preview_layout`, `_layout_table_block`, `_layout_with_tables`
+- **Lab checks:** `r2q4tabm15/14/12/11` (41/41 each), `r2q4tab2m15` (12/12), `r2hr` (6/6), `r2tabpage`, `r2tabhf`
+- **Rule (all modes):**
+  - Cell text edges and row/valign heights follow `phase2-place/tables_draft.py` (`bw = w:sz * 2.5` twips, default `tblCellMar` `(0, 108, 0, 108)` twips).
+  - Inline pictures inside cells use the exact body inline rules against the cell's exact left edge (for image `x`) and whole-dot printed edge (for text), growing cell height and row height through normal paragraph line boxes and participating in `w:vAlign` (`top`/`center`/`bottom`).
+  - Rows break whole to the next page when `C + inner > body_bottom`.
+
+### 1.6 Inline pictures in headers and footers · *confirmed*
+- **Functions:** `predict.py:_parse_hf_part`, `_emit_hf_page`, `layout_doc`
+- **Lab checks:** `r2q4hfm15/14/12/11` (36/36 each), `r2combo`, `r2tabhf`, `r2a4hf`
+- **Rule (all modes):**
+  - Header starts at `header_top = snap(pgMar/@header / 2.4)`. Footer ends at `footer_anchor = snap(page_h / 2.4) - snap(pgMar/@footer / 2.4)`, starting at `footer_anchor - F_footer`.
+  - Both lay out at full text-area width `page_w - left - right` and repeat on every page.
+  - Body bounds become `body_top = max(snap(topMargin / 2.4), header_top + F_header)` and `body_bottom = min(nominal_body_bottom, footer_top)`.
+
+---
+
+## Part 2: Position of floating pictures
+
+Build in this order: reference frame `(O, L)` → offset/alignment/percentage & `effectExtent` → off-page omission → table cells (`layoutInCell`) → headers/footers → pagination → `allowOverlap="0"`.
+
+### 2.1 Reference frames, offsets, alignment, percentages, and `effectExtent` · *confirmed*
+- **Functions:** `predict.py:parse_drawing`, `predict.py:anchor_geometry`, `_make_ctx`, `_anchor_line`
+- **Lab checks:** `q4def/marg/a4` (218/218 each), `q4mis` (41/41), `q4b` (64/64), `q4oldm14/12/11` (90/90 each), `q4old2m14` (76/76), `q2frac` (12/12)
+- **Rule:**
+  1. Each axis resolves an origin `O` and reference length `L` in points:
+     - `page`: `0`, page dimension (`pgSz / 20`).
+     - `margin` / `column`: text-area start, text-area dimension.
+     - `leftMargin`/`rightMargin`/`topMargin`/`bottomMargin`: strip start, strip thickness.
+     - `insideMargin`/`outsideMargin`: parity-dependent (`inside` = left/top on odd pages, right/bottom on even pages; **modes 14/12/11:** vertical `outsideMargin` behaves as `insideMargin`).
+     - `character`: exact `x` start of the preceding character (not its end; paragraph exact left if none), `L = 0`.
+     - `paragraph`: paragraph top **before** `spaceBefore` (for a paragraph split across pages, the fragment top on the anchor line's page), `L = object_h` (all vertical alignments coincide).
+     - `line`: anchor line top (paragraph top for line 1; later lines' visual top), `L = line box height` (including first-line `spaceBefore`) in mode 15, **`L = 0` in modes 14/12/11**.
+  2. **Offsets:** numeric `wp:posOffset` converts EMU to whole twips by **truncation toward zero** (`int(emu / 635) / 20` pt, both positive and negative).
+  3. **Percentages (`wp14:pctPosHOffset`, `pctPosVOffset`):** discard hundredths and thousandths of one percent (`floor(val / 100) / 1000 * L`), using text-area dimensions for `character`, `paragraph`, and `line`.
+  4. **Alignment (`wp:align`):** `O + (L - outer_size) * {left/top: 0, center: 0.5, right/bottom: 1}` without rounding half-twips. Parity `inside`/`outside` follows page parity; vertical `page` `inside`/`outside` sits `18 pt` in from the top/bottom page edge.
+     - **Modes 14/12/11 differences:** horizontal `page` `align="left"` → `max(0, margin_left - outer_w)`; `page` `align="right"` → `min(page_w - outer_w, page_w - margin_right)`; `column` `align="left"` adds paragraph left indent.
+  5. **`wp:extent` vs `a:xfrm/a:ext` and `wp:effectExtent`:** rendered picture fits raw `a:xfrm` aspect into floored `wp:extent` box. Numeric `posOffset` ignores `effectExtent` for the drawn image matrix; `wp:align` and `pctPos*Offset` place the expanded box `E + effL + effR` / `E + effT + effB` and inset the image by `effL`/`effT`.
+  6. **Old-mode wrapping-float vertical anchor snap:** in **modes 14/12/11**, any **wrapping** float (`Square`, `TopAndBottom`, `Tight`, `Through` — both pictures and `wps:wsp` shapes) snaps its vertical anchor to the nearest whole twip: `y_anchor = floor(y_pt * 20 + 0.5) / 20`, used for both the drawn object and wrap geometry (`r6shapewrap_m15/14/12/11` 40/40 each, `r6wrapfloat_m15/14/12/11` 36/36 each). Mode 15 and `wrapNone` objects in all modes keep raw fractional `y`; `x` is never snapped.
+  7. **PDF `y` conversion:** `pdf_y = pdf_h - y_anchor - rendered_h` (using `Page.h * 0.12`, distinguishing A4's `841.92` vs `841.90` pt).
+
+### 2.2 Off-page omission (no clamping) · *confirmed*
+- **Functions:** `predict.py:_keep_pic`
+- **Lab checks:** `r2a4off`, `r2q8bm15/14/12/11`, `r2q8cm15/14/12/11`
+- **Rule (all modes):** Word neither clamps coordinates to the page edge nor alters the PDF `cm` matrix for partially off-page pictures. It omits `/Image Do` entirely iff the final (cropped) drawn rectangle has **no positive-area intersection** with `[0, pdf_w] × [0, pdf_h]` (strict inequality; exact edge touching is omitted).
+
+### 2.3 Floating pictures in table cells (`layoutInCell`) · *confirmed*
+- **Functions:** `predict.py:anchor_geometry`, `_cell_preview_layout`, `_layout_table_block`
+- **Lab checks:** `r2q7tabm15/14/12/11` (40/40 each), `r2q7bm15/14/12/11` (34/34 each), `r2q7cm15/14/12/11` (47/47 each)
+- **Rule:**
+  - **Mode 15:** `layoutInCell="0"` and `"1"` behave identically: all references are cell-relative with no clamping or clipping.
+  - **Modes 14/12/11:** `layoutInCell="1"` is cell-relative; `layoutInCell="0"` makes `page`, `margin`, `column`, and margin-strip refs use real page geometry (with old-mode page-align rules), while `paragraph`, `line`, `character`, and cell wrapping stay cell-relative (and old `layoutInCell="0"` wraps leak to following body paragraphs on the same page).
+  - Cell-relative origins: `page` uses cell box left/width (between half-borders) and cell content top; `margin`/`column` use cell text left/width; vertical `page`/`margin` align `center`/`bottom` behave as `top` inside a cell.
+  - Wrapping floats with `layoutInCell="1"` (or mode 15) grow row height; `vAlign` free space includes float bottom relative to cell content top even for `wrapNone`.
+  - *Known gap:* mode-11 near-page-end table pagination when a cell contains a `layoutInCell="1"` float (1 miss on seed 7007).
+
+### 2.4 Floating pictures in headers and footers · *confirmed*
+- **Functions:** `predict.py:_emit_hf_page`, `anchor_geometry`
+- **Lab checks:** `r2q7hfm15/14/12/11` (30/30 each)
+- **Rule (all modes):** Uses real page geometry (`paragraph`/`line` anchored to header/footer line top), repeats on every page with `inside`/`outside` parity recomputed per page, and never grows header/footer height or shifts body margins. (Wrapping floats in headers/footers were not measured and are refused.)
+
+### 2.5 Near-page-end and split-paragraph pagination · *confirmed (mode 15); 2 old-mode quirks unknown*
+- **Functions:** `predict.py:_layout_with_wrap`, `layout_doc`
+- **Lab checks:** `r2q8bm15` (29/29), `r2q8cm15` (33/33); modes 14/12/11 28/29 and 32/33
+- **Rule:**
+  - `wrapNone` floats do not move their anchor paragraph; they hang into margins or off-page and take their page from their anchor line.
+  - Wrapping floats activate on the anchor line (anchored to its tentative top before wrap push); if pushed lines overflow `body_bottom`, later lines and floats anchored in them move to the next page and recompute there.
+  - *Unknown (modes 14/12/11):* `r2q8bm14_20` / `r5top4_m14` (old Word pushes a touching preceding paragraph's last line below a `wrapTopAndBottom` float anchored in the next paragraph) and `r2q8cm14_9` (old Word pulls earlier lines of a split paragraph to page 2 when a line-3 `wrapTopAndBottom` overflows).
+
+### 2.6 `allowOverlap="0"` collision resolution · *confirmed*
+- **Functions:** `predict.py:_pics_overlap`, `_resolve_float_collision`, `_resolve_float_list`
+- **Lab checks:** `r3_q9m15/14/12/11` (18/18 each), `r3q9b` / `r3q9bm14` (14/14 each)
+- **Rule:** Resolved sequentially per page in document/anchor order using exact drawn picture rectangles (not `dist*`-expanded wrap boxes), requiring strict positive-area overlap. If either colliding picture has `allowOverlap="0"`, move the later picture (and shift its wrap box by the same delta):
+  - **Mode 15:** move right to `earlier.right`; if `earlier.right + later.w > page_w`, move left to `earlier.left - later.w`.
+  - **Modes 14/12/11:** shrink collision boxes by `1 twip` (`0.05 pt`) on right/top edges; target right `earlier.right - 0.05`; if that overflows `page_w`, keep `x` and move **down** below the earlier box (`new_y = earlier.y - (later.h - 0.05)` in PDF bottom-up coords).
+
+---
+
+## Part 3: Wrapping, simple shapes, and text boxes
+
+Build in this order: square & top-and-bottom wrapping → indents, alignment, and lists beside floats → multiple floats → tight/through polygons → tables beside floats → simple shapes → text boxes.
+
+### 3.1 Square and Top-and-Bottom wrapping · *confirmed*
+- **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:_layout_with_wrap`
+- **Lab checks:** `q5p` (35/35), `q5multi` (3/3), `q5poldm14/12/11` (13/13 each), `r5top_m15` (64/64), `r5top2/3/4_m15` (60/56/24 exact), `r6after3_m15/14/12/11` (48/48 each), `r7straddle2/top_m15/14/12/11` (24/24 and 32/32 each)
+- **Rule:**
+  1. Expanded wrap rectangle adds `distL/T/R/B` to raw (un-snapped) float position and size in twips (old-mode vertical anchor already snapped per §2.1).
+  2. Vertical overlap band for `Square` and `TopAndBottom` is `[cur_top, cur_top + before + asc + desc]` (includes the paragraph's own `spaceBefore` and `atLeast` lead; excludes multiple-spacing extra and `spaceAfter`), requiring strict positive overlap (`> 0`). *(Note: do not include the preceding paragraph's `spaceAfter` in `before`; doing so caused 1 miss in seed 7007.)*
+  3. **Square:** subtract blocked interval from column, discard lanes `< 360 twips` (`18 pt`) symmetrically. Side choice: `bothSides` fills left then right on the same line; `left`/`right`; `largest` picks wider remaining side (ties go left in mode 15, right earlier); in modes 14/12/11 `left` falls back to right if left `< 360` and right `>= 360`. No usable lane pushes `cur_top` (pre-`spaceBefore`) to the expanded bottom.
+  4. **TopAndBottom:** positive overlap pushes `cur_top` (pre-`spaceBefore`) to expanded bottom, restoring any page-top dropped `spaceBefore`.
+  5. **Per-segment baselines on multi-segment (`bothSides`) lines:** `spaceBefore` (including page-top dropped `spaceBefore`) belongs only to the **first** segment (`before = 0` on later segments, using physical top `cur_top + before`); `spaceAfter` belongs only to the **final** visible segment of the last line (`after = 0` on earlier segments). Left and right segments can therefore legitimately differ by 1 dot.
+  6. **Narrow lane first-word skip (`r5lane_m15/14/12/11` 36/36 each, `r5lane2_m15/14` 36/36 each):** if a lane is narrower than the full column and the first word does not fit, skip that lane (trying the next lane or pushing below — mode 15 `Square` jumps to lowest overlapping bottom; `Tight`/`Through` and old-mode `Square bothSides` step by one line height). Exception: modes 14/12/11 single-sided `Square` (`side != bothSides`) still character-splits inside the lane.
+  - *Unknown:* mixed font sizes/families on a line wrapped around a `Square` float (`q5mix` 7/56 lines off by 0.12–1.32 pt).
+
+### 3.2 Indents, alignments, and lists beside floats · *confirmed*
+- **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:parse_numbering`, `assign_lists_blocks`, `_label_pieces_for_out`
+- **Lab checks:** `r3_q12m15/14/12/11` (95/95 each), `r3q12b` (31/31), `r3_hang14` (21/21), `r3_hang15` (22/22), `r4_fix2*` (69/69 & 80/80), `r7listwrap_m15/14/12/11` (17/17 each)
+- **Rule:**
+  - Base interval is `[left_ind, col_w - right_ind]` (negative `left` allowed; drop lane only if right edge `<= 0`). `firstLine > 0` adds its delta to the first usable lane start; `hanging > 0` sets first-line base to `left - hang` and continuation to `left`.
+  - Alignment inside each lane uses dot-rounded lane edges (`center`/`right` from lane start/end dots; `both` justifies and mode-15 squeezes inside each lane).
+  - **Blocked hanging list/paragraph first line:** in mode 15, label/first-line starts at `free_lane_start` and tab lands on the absolute `720 twip` grid (or `left` if larger). In **modes 14/12/11**, label starts at `free_lane_start + (left - hang)` (first used lane only; lanes `< 360 twips` after shift are skipped) and tab targets `left` if `left > shifted_label_end`, else `base_gap + 720 * ceil(unshifted_label_end / 720)`.
+
+### 3.3 Multiple simultaneous wrapping floats · *confirmed*
+- **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:_layout_with_wrap`
+- **Lab checks:** `r3_q13m15/14/12/11` (21/21 each)
+- **Rule (all modes):** All active floats on the page whose vertical band overlaps the line combine by taking the complement of the union of blocked intervals and intersecting side restrictions. Middle lanes between two floats are used when `>=` the minimum lane threshold. If no lane survives, push below the lowest overlapping bottom and retry.
+
+### 3.4 Tight and Through wrapping polygons · *confirmed*
+- **Functions:** `layout.py:tight_proj_intervals`, `Layout._paragraph_wrap`
+- **Lab checks:** `r3_q14m15/14/12/11` (59/59 each), `r3q14b/m14` (16/16 each), `r3q14c/m14` (32/32 each), `r3q14slope` (5/5), `r4_fix1m15/14/12/11` (64/64 each), `r5slopea4_m15` (64/64), `r5slopelet_m14` (64/64)
+- **Rule:**
+  1. Polygon vertices map linearly from `0..21600` to extent width/height in twips (out-of-range coordinates extrapolate), flooring each vertex `x` and `y` independently without endpoint snapping.
+  2. Vertical slice band uses the physical text band `[cur_top + before, cur_top + before + asc + desc]`. In **mode 15**, `distT`/`distB` expand the polygon clip band to **`[band_top - distB, band_bottom + distT]`** (note direction: `distT` expands downward on widening slopes, `distB` upward on narrowing slopes); **modes 14/12/11** ignore `distT`/`distB`. Touching the picture bottom edge still counts in mode 15.
+  3. Horizontal projection of the clipped polygon produces connected `x` intervals expanded by `distL`/`distR`. `wrapTight bothSides` merges disconnected intervals into one bounding span; `wrapThrough bothSides` keeps them separate (allowing interior lanes). `left`/`right` merge to `[min_l, max_r]`.
+  4. Minimum lane width: **mode 15** requires `>= 360 twips` on the left and **`> 360 twips`** on the right (interior `<= 360` discarded); **modes 14/12/11** require `180 twips` and round available lane width to whole twips before packing.
+  5. `largest`: **mode 15** chooses side once from the picture bounding box (tie left); **modes 14/12/11** choose band-wise from the projected span (tie right).
+  6. When no lane fits, advance by one whole line height (not jumping to polygon bottom).
+
+### 3.5 Tables beside or below wrapped floats · *confirmed*
+- **Functions:** `predict.py:_layout_with_wrap`, `_layout_table_block`
+- **Lab checks:** `r3_q15m15/14/12/11` (35/35 each)
+- **Rule:**
+  - Active body wraps persist across tables. Compute available lanes at the table's vertical band (using the same wrap/side rules as text), and pick the first lane left-to-right with `lane_width >= table_total_width`: shift the whole table into that lane (`left_margin = lane_left`). If none fits, push the whole table below the lowest overlapping float bottom at full width. Rows do not individually re-wrap.
+  - **Modes 14/12/11 difference:** if a lane exists at the left text edge (`x = 0`), only that lane is tried; if the table is wider, it pushes below instead of trying a right-hand lane.
+
+### 3.6 Simple rectangular shapes (`wps:wsp`, `prst="rect"`, no text) · *confirmed*
+- **Functions:** `predict.py:_parse_wps_shape`, `_render_shape`
+- **Lab checks:** `r4_q18m15/14/12/11` (13/13 each), `r4_q18penm15` (32/32), `r6shapewrap_m15/14/12/11` (40/40 each)
+- **Rule (all modes):**
+  - Position uses the floating anchor engine (§2.1, including the old-mode vertical twip snap when wrapping).
+  - Fill (`a:solidFill`) emits `re f*` and stroke (`a:ln` without `a:noFill`) emits `re S`, both at exact box rectangle `(box_left_pt, pdf_h - box_top_pt - H_tw/20, W_tw/20, H_tw/20)`.
+  - PDF stroke width is **`max(0.14, a:ln/@w / 12700)` pt** (clamped below `0.14 pt`, exact from `0.15 pt` up).
+
+### 3.7 Rectangular text boxes (`wps:wsp` + `wps:txbx`, `prst="rect"`) · *confirmed*
+- **Functions:** `predict.py:_parse_wps_shape`, `_shape_emu_tw`, `_shape_round_tw`, `_render_shape`
+- **Lab checks:** `r4_q19m15/14/12/11` (58/58 each), `r4_q19bm15` (32/32), `r4_q19cm15/14` (60/60 each), `r4_q19gm15/im15` (60/60 each), `r4_q19nm15/14` (144/144 each), `r4_q19om15` (42/42), `r4_q19pm15/14` (72/72 each), `r4_q19qm15/14` (16/16 each), `r4_q19rm15` (26/26), `r4_q19sm15` (144/144), `r5box_m15/14` (60/60 each)
+- **Rule:**
+  1. **Insets & stroke:** default insets `[91440, 45720, 91440, 45720]` EMU (`7.2, 3.6, 7.2, 3.6 pt`); each converts to whole twips half-up (`floor(emu / 635 + 0.5)`). Stroke width for text metrics converts half-up to twips and is **floored to an even twip count** (`sw = raw - raw % 2`), contributing `sw / 2` to each side.
+  2. **Horizontal text bounds:** width `W_tw - lIns - rIns - sw`, left margin `box_left_tw + lIns + sw / 2`, laid out on `dots()` grid edges.
+  3. **Auto-fit height (`a:spAutoFit`):** let `C` be the sequential layout height (in dots) of `txbxContent` paragraphs (measured with `after = 0`). Final box height is `H_tw = round(C * 2.4 + min(orig_H_tw, tIns + bIns + sw))` (fixed `noAutofit` keeps `orig_H_tw`). Both fill/stroke rects and `wrapSquare` height use `H_tw`.
+  4. **Vertical placement & trailing free space:** `inner_tw = H_tw - tIns - bIns - sw`. If `inner_tw <= 0`, omit text (clipped). Text top starts from `round(box_top_tw) + tIns + sw / 2` (even in mode 15 where the drawn rect uses unrounded `box_top`).
+     - **Mode 15:** `free = max(0, inner_tw / 2.4 - C)` dots; vertical anchor offset `0` (`t`), `free / 2` (`ctr`), `free` (`b`). Pass the entire `free` (in twips) as extra `after` spacing on the last paragraph's last line (triggers the `below > 0` baseline branch of `word-text.md` rule 14).
+     - **Modes 14/12/11:** content height acts **1 twip taller**: `old_free = max(0, (inner_tw - (C * 2.4 + 1)) / 2.4)` dots; unquantized offset `0` / `old_free / 2` / `old_free`; pass `old_free` as trailing `after` on the last line.
+
+---
+
+## Rules discovered that are NOT about pictures (for other builders)
+
+These rules surfaced during mixed-document exams and belong to text, lists, and tables rather than images:
+
+1. **List label font metrics on line 0** · *confirmed* (`predict.py:parse_numbering`, `layout.py:Layout.paragraph`, `Layout._paragraph_wrap`; checks `r7listwrap_m15/14/12/11` 17/17, `r7listfont2/3`). A list level's `<w:lvl><w:rPr>` font, size, bold, and italic participate in line 0's `ascent + gap`, `descent`, and multiple-spacing `tall` metrics alongside the paragraph's text runs (e.g., an Arial `-` bullet on Times New Roman/Calibri text shifts every list item's baseline by ~1 dot).
+2. **Line break after an overflowing object followed by a space** · *confirmed* (`layout.py:Layout.paragraph`; checks `r7picbreak_m15/14/12/11` 16/16, `r7picbreak2` 20/20). In mode 15, trailing space(s) immediately after an overflowing inline object are consumed on that line so the next line starts flush at the margin without a leading space; modes 14/12/11 keep the leading space on the next line.
+3. **Plain right/center alignment dot edges on A4** · *confirmed* (`layout.py:Layout.paragraph`; checks `r4_fix3*`, `r4_prm11`, `r4_prA4m11`). Right/center edges round from absolute page coordinates (`rnd((ml + eff_left) / 2.4)`, `rnd((ml + text_w - right) / 2.4)`) rather than adding separately rounded margin + text width (fixes 1-dot misses on A4 where `text_w` is fractional in dots; rare exact half-dot ties remain).
+4. **Table `w:trHeight/@hRule` defaults** · *confirmed* (`predict.py:parse_table`; check `r2hr` 6/6). Missing `hRule` on `w:trHeight` defaults to **`atLeast`**; explicit `hRule="auto"` ignores `w:val` completely (automatic height).
+5. **Dropped `spaceBefore` after a page break pushed by a float** · *confirmed* (`layout.py:Layout._paragraph_wrap`; checks `q5p` 35/35, `r4_fix1m15/14/12/11` 64/64). When a page break drops `spaceBefore`, the first line keeps the dropped amount inside rule-14 baseline rounding (`top' = top - before`, `box.before = before`), while a wrap push restores the dropped `spaceBefore`.
+6. **Spaces excluded from line `A`/`D` metrics** · *confirmed* (`layout.py:Layout.paragraph`; checks `probe1`, `q3m*`). Space characters do not contribute to a line's maximum `ascent + gap` or `descent`; an all-space line falls back to the paragraph mark.
+
+---
+
+## Refusals and corpus impact (613 web `.docx` files)
+
+What `predict.py` refuses rather than guessing, and how many real documents in `quire-corpus/web` (613 `.docx` files, skipping `mc:Fallback`) use each:
+
+| Refused feature | Web `.docx` affected | Notes |
+| --- | ---: | --- |
+| Non-fallback VML (`w:pict`) | 50 (8.2%) | 20 with `v:imagedata`, 14 with `w:txbxContent`; also 132/293 converted binary `.doc` |
+| Non-rectangular DrawingML shapes (`roundRect`, `line`, `straightConnector1`, `ellipse`, callouts) | ~45 (7.3%) | Only `prst="rect"` shapes/text boxes measured |
+| Grouped objects (`wpg:wgp`) | 16 (2.6%) | 36 instances |
+| Rotated or flipped pictures/shapes (`rot != 0`, `flipH`/`flipV`) | ~6 (1.0%) | 7 picture instances |
+| Charts (`dml_chart`) | 3 (0.5%) | Out of area |
+| Vertical text in text boxes (`vert != horz`) | 2 (0.3%) | `vert270` |
+| Wrapping floats with nonzero `effectExtent`, wrapping floats in headers/footers, text boxes inside tables/headers, `normAutofit`, autofit/merged/complex-border tables, multi-column sections, first/even headers | Subset of corpus | Not measured in this study; refused cleanly rather than guessed |
+
+---
+
+## Part 4: Picture pixels in Word's PDF
+
+Which PDF image XObject (dimensions, `/Filter`, `/ColorSpace`, `/BitsPerComponent`, `/Interpolate`, `/SMask`, and decoded pixel bytes) Word writes for a given source picture and drawn size. Measured on Word `16.0.20729` (Windows `26300`); corpus survey over 613 web `.docx` + `.word.pdf` pairs and 600 LibreOffice pairs is in `QUESTIONS-PIXELS.md`.
+
+- **Reference implementation:** `quire-corpus/sweep/own-images/lab/pixels/predict_pixels.py` (lab probes and Word PDFs in `lab/pixels/in/`).
+- **Where `crates/quire-pdf/src/lib.rs` currently differs:** Quire passes source PNG/JPEG/GIF/WebP bytes straight through (`Image::from_png/jpeg/gif/webp`) without Word's `>= 275 dpi` downsampling, Q75 `4:2:0` JPEG re-encoding, Flate-vs-DCT selection, RGBA floor premultiplication with `/Matte [0 0 0]`, inward crop pixel slicing, or repeated-media dominance sharing.
+
+### Pixel blind checks
+
+Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word printed any PDF; compared against raw PDF XObject samples (decoded without PyMuPDF `/Matte` unpremultiplication) and `/SMask` bytes.
+
+| Seed | Scope | Exact metadata | Exact pixels (diff = 0) | Within <= 1 level | Refused | Misses | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1101 | 32 `p1` docs (Pixel Round 1) | 31 / 31 | 31 / 31 | 31 / 31 | 1 | 0 | 100% exact on PNG RGB/RGBA, JPEG RGB, BMP24; 1 refused (GIF) |
+| 2102 | 24 `p2` docs (Pixel Round 2) | 15 / 15 | 15 / 15 | 15 / 15 | 9 | 0 | 100% exact on non-resampled arbitrary-DPI docs; all 6 resampled refusals verified **6/6 exact** on P4 target dims (`7×5` to `274×206`) |
+| 3103 | 40 `full` docs (Pre-Round 3) | 13 / 15 | 13 / 15 | 13 / 15 | 25 | 2 | 13/13 non-cropped exact; 2 misses were inward-cropped docs before Round 3 crop support landed |
+| 4104 | 48 `full` docs (Final Round 3) | **29 / 29** | **28 / 29** | **29 / 29** | 19 | 1 | 100% metadata exact across PNG RGB/RGBA/P/L/1/`gAMA`, GIF P/`tRNS`, JPEG RGB/L, BMP24, crops, `biLevel`, `grayscl`; sole miss is 44/6144 pixels off by ±1 in one `/DCTDecode` `a:grayscl` gradient; 19 cleanly refused (15 resampled, 1 non-PNG-RGB crop, 1 `alphaModFix`, 1 `lum` contrast, 1 `internal_error`) |
+
+### 4.1 JPEG re-encoding · *confirmed*
+- **Functions:** `predict_pixels.py:jpeg75_bytes`, `decode_jpeg_rgb_bytes`, `decode_jpeg_gray_bytes` · **Lab checks:** `e1`, `e2`, 746/746 non-alpha DCT streams, 826/826 SOF0/QTAB corpus checks; blind seeds `1101`, `2102`, `3103`, `4104`.
+- Word **never passes a source JPEG through unchanged** (0/412 in web+LO corpus; 56/56 synthetic JPEGs including 4×4 solid re-encoded).
+- Every RGB `/DCTDecode` stream is **byte-identical** (after stripping APP1 Exif and zeroing JFIF density) to `libjpeg` / Pillow `quality=75, subsampling=2` (`4:2:0` `(2×2, 1×1, 1×1)` even on odd sizes, standard IJG Q75 luminance/chrominance tables, standard Annex K Huffman tables). Grayscale (`L`) JPEG sources emit `/DeviceGray` 8 bpc `/DCTDecode` byte-identical to Pillow `quality=75` `L`. Decoding both with MuPDF gives **0-level max diff**.
+- Unresampled RGB/L JPEG sources always emit `/DCTDecode`.
+
+### 4.2 Flate, raw fallback, `/Interpolate`, and compression choice · *confirmed (lossless/Interpolate); heuristic unknown*
+- **Functions:** `predict_pixels.py:zlib6`, `choose_raw_or_flate`, `image_features`, `tree_dct` · **Lab checks:** `e1` (73/73 Flate), `raw{4,5,6,8}`, `e37`, `mode15/14/11`.
+- `/FlateDecode` is **byte-identical** to standard `zlib` level 6 (header `78 9c`).
+- Raw fallback (no `/Filter`) is emitted iff `len(raw_bytes) <= len(zlib6(raw_bytes))` (ties choose raw; for RGBA evaluated on premultiplied RGB).
+- `/Interpolate true` iff `/DCTDecode`; `false` for `/FlateDecode` and raw (confirmed on 1,221 synthetic + 412 corpus DCT XObjects).
+- Compatibility modes 15, 14, and 11 emit identical image XObjects.
+- **DCT-vs-lossless choice on non-JPEG RGB (*unknown*):** proven spatial-order invariant (`e4`, `e19`, `e21`, `e25`) and not simply compressed stream length; depends on the pixel-value histogram including value positions (`e11`–`e33`). 1-bit gray is never DCT; indexed palette/GIF with `<= 2` rendered colours stays lossless. `predict_pixels.py` uses a fitted histogram decision tree (`tree_dct`, ~98.7% self-check, 29/29 on blind seed 4104) as a pragmatic approximation, not a confirmed rule.
+
+### 4.3 Transparency and `/SMask` · *confirmed*
+- **Functions:** `predict_pixels.py:decode_media`, `parse_gif`, `pack_bits_rows`, `parse_docx` · **Lab checks:** `e34`–`e37` (39/39 SMask, 29/29 Flate main, 22/22 DCT main); `r3_p6a/b/e`; blind seeds `1101`, `2102`, `4104`.
+- **8-bit RGBA / LA PNG (and palette PNG with `tRNS`):** main RGB is premultiplied with **integer floor**: `floor(rgb * alpha / 255)` (for Flate, raw, and DCT; DCT-vs-Flate decision uses original unpremultiplied RGB).
+- `/SMask` is emitted iff any pixel has `alpha != 255`: 8-bit `/DeviceGray`, `/Matte [0 0 0]`, `/Interpolate false`, byte-exact to source alpha, `/FlateDecode` (`zlib6`) or raw by `W * H <= len(zlib6(alpha))` (never DCT). Binary `0/255` alpha in RGBA8 stays 8-bit.
+- **GIF `tRNS` (when `/Indexed`):** emits a 1-bit `/DeviceGray` `/SMask` (MSB-first bit-packed rows padded to byte boundary, `zlib6` byte-exact, no `/Interpolate` or `/Matte`) whenever the GIF `tRNS` block is present (even if unused on indexed path), replacing the transparent palette entry with `FFFFFF`. On tiny/DCT GIFs that expand to RGB, uses an 8-bit `/SMask` + floor premultiplication.
+
+### 4.4 Colour spaces, palettes (`/Indexed`), greyscale, 1-bit, and profiles · *confirmed (except CMYK)*
+- **Functions:** `predict_pixels.py:parse_png_chunks`, `parse_gif`, `pack_indices_rows`, `decode_media` · **Lab checks:** 12 P6 docs `r3_p6a`–`r3_p6k` (**252/254** exact; 2 misses from cross-media dedup), `r3_p6c_0`; blind seed `4104`.
+- **PNG `L` (8-bit greyscale):** expands to `/DeviceRGB` 8 bpc.
+- **PNG `1`-bit greyscale:** stays `/DeviceGray` 1 bpc lossless (MSB-first packed bits, never DCT).
+- **PNG `LA` (8-bit greyscale + alpha):** expands to `/DeviceRGB` 8 bpc + 8-bit `/SMask` (floor premultiply).
+- **PNG palette (`P`, colour type 3) without `tRNS`:** bit depths `1`, `4`, and `8` emit `/Indexed /DeviceRGB` preserving bit depth, indices, and palette bytes; bit depth `2` expands to `/DeviceRGB` 8 bpc. Tiny indexed images expand to `/DeviceRGB` when **`width * height <= 265`** (measured on palette bpc 8 and GIF).
+- **PNG palette with `tRNS`:** always expands to `/DeviceRGB` 8 bpc + 8-bit `/SMask` (floor premultiply; all-255 `tRNS` emits RGB without `/SMask`).
+- **GIF (single frame):** `/Indexed /DeviceRGB` 8 bpc with palette preserved and padded to at least 4 entries (`FFFFFF` for transparent entry; expands to RGB when `width * height <= 265` or DCT chosen).
+- **Colour profiles & chunks:** Word **ignores** PNG `gAMA` (`0.35..2.2`), PNG `sRGB` (intents 0–3), PNG `iCCP` (sRGB, Adobe RGB, ProPhoto RGB), and JPEG `ICC` profiles (`max diff = 0` vs untagged, `r3_p6c_0`).
+- **CMYK JPEG (*unknown*):** converts to `/DeviceRGB` 8 bpc `/DCTDecode` (`r3_cmyk2`); exact CMYK→RGB conversion table not solved (refused).
+
+### 4.5 Downsampling trigger, target dimensions, and resampling kernels · *P4 confirmed; P5 coordinate grid unknown*
+- **Functions:** `predict_pixels.py:parse_docx` · **Lab checks:** `p4a`, `r2x_nosamp`, `r2x_gt289`, `r2x_eq288`, `p5probe18–23`, `p5large2`, `r2x_fl`, `r2x_aconst`, `r2x_lg_jpg`; blind seed `2102` (6/6 resampled dimensions exact from `7×5` to `274×206`).
+- **Trigger & target dimensions (*confirmed*, per axis independently):** with `tw = floor(extent_emu / 635)`:
+  - Trigger downsampling iff **`1440 * source_px >= 275 * tw`** (`>= 275 dpi`; equality triggers).
+  - Target pixel dimension: **`D = max(1, (5 * tw - 1) // 36)`** (explains `1440 tw → 199 px`, `720 tw → 99 px`, and small icons like `16×16 → 6×6`).
+  - Plain raster pictures are never upscaled below the trigger. `w:defaultImageDpi`, `w:doNotCompressPictures`, and compatibility modes 14/11 had no effect in tested cases.
+- **Kernel regime switch (*confirmed*):** `max(source_W, source_H) <= 419` uses a 2-tap point-bilinear kernel with horizontal weights on an exact `1/2048` grid; `>= 420` uses a box/area average. Both use half-up 8-bit output rounding.
+- **Fixed-point scale (*likely*):** `S16 = floor(W * 65536 / D) / 65536` source pixels per destination pixel. Large-regime box average with `U(x) = x * S16` matches **11,987/11,988** RGB samples (`r2x_fl`, 1 miss by ±1) and **3,986/3,996** SMask samples (10 misses by ±1).
+- **Resampled RGBA (*likely*):** SMask resamples alpha directly; constant-row tests (`r2x_aconst`, 36/36) follow `round_half_up(rgb*a/255)` → resample → `floor(Q*255/a)` → `floor(U*a/255)` (varying `rgba_sparse`: 267/11,988 off by ±1).
+- **Unknown:** exact small-regime coordinate warp (`-0.7..+2.2` units of `1/2048` px vs `x * S16`), large-regime ±1 rounding ties, and resampled JPEG max-7-level diff (`r2x_lg_jpg`). Triggered resampling is refused in `predict_pixels.py`.
+
+### 4.6 Crops (`a:srcRect`) and pixel slicing · *confirmed (non-resampled RGB/RGBA)*
+- **Functions:** `predict_pixels.py:round_half_up`, `crop_axis`, `parse_docx` · **Lab checks:** `r3_p7_0/1/2`, `r3_p7b/c/d/f` (19/19), `r3_val_0`; blind seed `4104`.
+- For an axis of source length `N` and crop attributes `(a, b)` in `1/100000`:
+  - `start0 = round_half_up(max(a, 0) / 100000 * N)`
+  - `visible_C = round_half_up(N * (1 - max(a, 0)/100000 - max(b, 0)/100000))`
+  - Non-resampled output is the exact pixel slice `[y0 : y0 + visible_Cy, x0 : x0 + visible_Cx]` (both main RGB and RGBA `/SMask`). Pure outward crops keep all `N` source pixels; mixed crops slice only positive sides.
+- **Crop + downsampling trigger (*confirmed*):** per axis `1440 * S >= 275 * tw`, where `S = visible_C` (integer) for pure inward crops (`a >= 0, b >= 0`) and `S = V = N * (1 - a/100000 - b/100000)` (continuous virtual visible span) whenever either side is negative (`a < 0` or `b < 0`).
+- **Triggered crop output dimension (*confirmed*):** `max(1, floor((5 * tw * C_cont / V - 1) / 36))` where `C_cont = N * (1 - max(a, 0)/100000 - max(b, 0)/100000)` (reduces to `D(tw)` for inward crops; resampled pixels still refused).
+
+### 4.7 Repeated media and rendered-pixel deduplication · *confirmed (rules measured; predictor refuses)*
+- **Lab checks:** `r3_p8_0`, `r3_p8b_0` (10/10 groups), `r3_p6a_0`, `r3_p9d_0`.
+- Word deduplicates **rendered main pixel content** across drawings, even across different source files and formats (dedup key appears blind to `/SMask`, reusing the last occurrence's `/SMask`).
+- Across repeated uses of the same source media at different target sizes: if one occurrence's target `(dw, dh)` dominates every other occurrence on **both** axes (`dw1 >= dw2` and `dh1 >= dh2`), all share one XObject at that dominant size; incomparable targets (`dw1 < dw2` and `dh1 > dh2`) emit separate XObjects. Different crops or different rendered adjustments emit separate XObjects.
+- On equal-dimension ties across different formats, the shared XObject representation (`/DeviceRGB` vs `/Indexed`) follows the **last occurrence in drawing order**.
+
+### 4.8 Blip adjustments (`a:lum`, `a:grayscl`, `a:biLevel`, `a:alphaModFix`) · *partly confirmed*
+- **Functions:** `predict_pixels.py:gray_lum`, `bilevel_threshold`, `parse_docx` · **Lab checks:** `r3_p9a_0/1`, `r3_p9c/d`, `r3_val_0` (7/7); blind seed `4104`.
+- **`a:grayscl` on opaque RGB (*likely / confirmed on 48 flat colours; 1-level diff on 1 DCT gradient*):** `floor((2125*R + 7154*G + 721*B) / 10000)` replicated to `/DeviceRGB` 8 bpc (exact on all 48 lossless test colours; blind seed `4104` had 44/6144 pixels off by ±1 on one `/DCTDecode` gradient). Non-opaque alpha is *unknown* (refused).
+- **`a:biLevel` on opaque RGB (*confirmed*):** compute `gray = floor((2125*R + 7154*G + 721*B) / 10000)` and 16-bit fixed threshold `T = round_half_up(floor(thresh * 65536 / 100000) * 255 / 65536)`; emit `255 if gray >= T else 0` in `/DeviceRGB` 8 bpc.
+- **`a:lum` brightness on grayscale RGB (`R=G=B`, `contrast=0`, *confirmed*):** `clip(v + floor(b * 255 / 100000), 0, 255)` for `b >= 0`, `clip(v + floor(b * 256 / 100000), 0, 255)` for `b < 0`. On **coloured RGB**, brightness shows ±1 spatial deviations in the rightmost ~128 columns (cause *unknown*, refused).
+- **`a:lum` contrast & combined bright+contrast (*approximate/unknown*, refused):** scale `C = 1 + c/100000` (`c < 0`) or `1 / (1 - c/100000)` (`c > 0`), `y ≈ C*(v - 127.5) + 127.5 + O*(C+1)/2`, but exact fixed-point rounding misses boundary values (`c=40000`: 51/256 off by 1).
+- **`a:alphaModFix` (*unknown*, refused):** SMask approximates scaled 8-bit alpha (`10000 → 25`, `25000 → 64`, `50000 → 128`, `75000 → 191`, `>=99999` omitted on opaque), but main RGB premultiplication has unexplained top-end exceptions (`round(v*A/255) - 1` vs `round(v*A/255)`).
+
+### 4.9 EMF / WMF scope check · *confirmed*
+- Pure vector EMF/WMF emit PDF vector paths/Form XObjects with **no Image XObjects**; EMF/WMF containing an embedded raster emit both vector paths and a separate `/DeviceRGB` Image XObject for the embedded raster (`predict_pixels.py` refuses EMF/WMF/SVG).
+
+### Open questions (picture pixels)
+
+1. Exact DCT-vs-lossless histogram rule for non-JPEG RGB images (currently a fitted decision tree).
+2. Exact small-regime (`<= 419 px`) resampling coordinate/weight generator, large-regime (`>= 420 px`) ±1 rounding residual, resampled RGBA premultiply/unpremultiply rounding chain, and resampled JPEG max-7-level diff.
+3. Exact `a:grayscl` rounding on smooth gradients (source of the single ±1 `/DCTDecode` miss on seed 4104) and `a:grayscl` with non-opaque alpha.
+4. `a:lum` coloured-image spatial ±1 brightness deviation, exact `a:lum` contrast and `bright + contrast` rounding, `a:alphaModFix` main/SMask rounding, `a:duotone`, `a:clrChange`, and adjustment combinations.
+5. `CMYK` JPEG → `/DeviceRGB` conversion table (`r3_cmyk2`).
+6. Cross-media rendered-pixel deduplication representation/SMask precedence (when dominant size and last-occurrence format disagree) and wiring repeated-media sharing into `predict_pixels.py`.
+7. Crops on palette/grey/JPEG/BMP, crop half-pixel ties (`start0 + visible_C > N`), and crop + adjustment combinations.
+

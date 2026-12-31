@@ -99,6 +99,20 @@ struct SampledRepr {
     alpha_channel: Option<SampleBytes>,
     bits_per_component: BitsPerComponent,
     black_matte: bool,
+    bpc_override: Option<u8>,
+    alpha_bpc: u8,
+    palette: Option<Vec<u8>>,
+}
+
+/// Decoded lossless raster data produced on krilla's deferred workers.
+#[doc(hidden)]
+pub struct WordLossless {
+    pub color: Vec<u8>,
+    pub bpc: u8,
+    pub palette: Option<Vec<u8>>,
+    pub alpha: Option<Vec<u8>>,
+    pub alpha_bpc: u8,
+    pub black_matte: bool,
 }
 
 enum SampleBytes {
@@ -126,6 +140,7 @@ impl SampleBytes {
 
 struct JpegRepr {
     data: Data,
+    size: Option<(u32, u32)>,
     bits_per_component: BitsPerComponent,
     invert_cmyk: bool,
 }
@@ -223,25 +238,53 @@ pub struct Image(Arc<ImageRepr>);
 impl Image {
     /// Create a new bitmap image from a `.png` file.
     pub fn from_png(data: Data, interpolate: bool) -> Result<Image, String> {
-        Self::png(data, interpolate, false)
-    }
-
-    /// Write 8-bit PNG alpha as a PDF soft mask over black.
-    #[doc(hidden)]
-    pub fn from_png_with_black_matte(data: Data) -> Result<Image, String> {
-        Self::png(data, false, true)
-    }
-
-    fn png(data: Data, interpolate: bool, black_matte: bool) -> Result<Image, String> {
-        let (metadata, black_matte) = png_metadata(data.as_ref(), black_matte)?;
-        let hash = (data.as_ref().sip_hash(), interpolate, black_matte).sip_hash();
+        let metadata = png_metadata(data.as_ref())?;
+        let hash = (data.as_ref().sip_hash(), interpolate).sip_hash();
 
         Ok(Self(Arc::new(ImageRepr {
-            inner: Deferred::new(move || decode_png(data.as_ref(), black_matte)),
+            inner: Deferred::new(move || decode_png(data.as_ref())),
             metadata,
             sip: hash,
             interpolate,
         })))
+    }
+
+    /// Encode a lossless PNG or GIF on krilla's deferred workers using Word's
+    /// colour space, palette, 1-bit greyscale, and soft mask rules.
+    #[doc(hidden)]
+    pub fn from_word_lossless(
+        data: Data,
+        size: (u32, u32),
+        color_space: ImageColorspace,
+        has_alpha: bool,
+        encode: fn(&[u8]) -> Result<WordLossless, String>,
+    ) -> Image {
+        let hash = (data.as_ref().sip_hash(), encode as usize, 0x574C_4F53u32).sip_hash();
+        let metadata = ImageMetadata {
+            size,
+            color_space,
+            has_alpha,
+            bits_per_component: BitsPerComponent::Eight,
+            icc: None,
+        };
+        let inner = Deferred::new(move || {
+            let out = encode(data.as_ref())?;
+            Ok(Repr::Sampled(SampledRepr {
+                color_channel: SampleBytes::compress_if_smaller(out.color),
+                alpha_channel: out.alpha.map(SampleBytes::compress_if_smaller),
+                bits_per_component: BitsPerComponent::Eight,
+                black_matte: out.black_matte,
+                bpc_override: (out.bpc != 8).then_some(out.bpc),
+                alpha_bpc: out.alpha_bpc,
+                palette: out.palette,
+            }))
+        });
+        Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: false,
+        }))
     }
 
     /// Create a new bitmap image from a `.jpg` file.
@@ -274,6 +317,7 @@ impl Image {
             let data = reencode(data.as_ref()).map_or(data, Data::from);
             Ok(Repr::Jpeg(JpegRepr {
                 data,
+                size: None,
                 bits_per_component: BitsPerComponent::Eight,
                 invert_cmyk: false,
             }))
@@ -284,6 +328,82 @@ impl Image {
             sip: hash,
             interpolate: true,
         })))
+    }
+
+    /// Re-encode a JPEG at a target pixel size on krilla's deferred workers.
+    /// Returning `None` keeps the original JPEG bytes and dimensions.
+    #[doc(hidden)]
+    pub fn from_jpeg_resized(
+        data: Data,
+        orig_size: (u32, u32),
+        target_size: (u32, u32),
+        color_space: ImageColorspace,
+        encode: fn(&[u8], (u32, u32)) -> Option<Vec<u8>>,
+    ) -> Image {
+        let hash = (data.as_ref().sip_hash(), target_size, 0x4A50_4752u32).sip_hash();
+        let metadata = ImageMetadata {
+            size: target_size,
+            color_space,
+            has_alpha: false,
+            bits_per_component: BitsPerComponent::Eight,
+            icc: None,
+        };
+        let inner = Deferred::new(move || {
+            let (data, size) = match encode(data.as_ref(), target_size) {
+                Some(bytes) => (Data::from(bytes), Some(target_size)),
+                None => (data, Some(orig_size)),
+            };
+            Ok(Repr::Jpeg(JpegRepr {
+                data,
+                size,
+                bits_per_component: BitsPerComponent::Eight,
+                invert_cmyk: false,
+            }))
+        });
+        Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: true,
+        }))
+    }
+
+    /// Resample an 8-bit lossless RGB(A) image on krilla's deferred workers,
+    /// using black-matte soft masks and raw-if-smaller/tied stream encoding.
+    #[doc(hidden)]
+    pub fn from_png_resized(
+        data: Data,
+        target_size: (u32, u32),
+        has_alpha: bool,
+        encode: fn(&[u8], (u32, u32)) -> Result<(Vec<u8>, Option<Vec<u8>>), String>,
+    ) -> Image {
+        let hash = (data.as_ref().sip_hash(), target_size, 0x504E_4752u32).sip_hash();
+        let metadata = ImageMetadata {
+            size: target_size,
+            color_space: ImageColorspace::Rgb,
+            has_alpha,
+            bits_per_component: BitsPerComponent::Eight,
+            icc: None,
+        };
+        let inner = Deferred::new(move || {
+            let (rgb, alpha) = encode(data.as_ref(), target_size)?;
+            let black_matte = alpha.is_some();
+            Ok(Repr::Sampled(SampledRepr {
+                color_channel: SampleBytes::compress_if_smaller(rgb),
+                alpha_channel: alpha.map(SampleBytes::compress_if_smaller),
+                bits_per_component: BitsPerComponent::Eight,
+                black_matte,
+                bpc_override: None,
+                alpha_bpc: 8,
+                palette: None,
+            }))
+        });
+        Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: false,
+        }))
     }
 
     /// Create a new bitmap image from a `.jpg` file with custom ICC profile.
@@ -374,6 +494,9 @@ impl Image {
                         .map(|a| SampleBytes::Flate(deflate_encode(a))),
                     bits_per_component: image.bits_per_component(),
                     black_matte: false,
+                    bpc_override: None,
+                    alpha_bpc: 8,
+                    palette: None,
                 }))
             }),
             metadata,
@@ -403,6 +526,9 @@ impl Image {
                     alpha_channel: alpha_channel.map(SampleBytes::Flate),
                     bits_per_component,
                     black_matte: false,
+                    bpc_override: None,
+                    alpha_bpc: 8,
+                    palette: None,
                 }))
             }),
             metadata,
@@ -529,7 +655,11 @@ impl Image {
                         s_mask.matte([0.0, 0.0, 0.0]);
                     }
 
-                    s_mask.bits_per_component(repr.bits_per_component().as_u8() as i32);
+                    s_mask.bits_per_component(if sampled.alpha_bpc == 1 {
+                        1
+                    } else {
+                        repr.bits_per_component().as_u8() as i32
+                    });
                     soft_mask_id
                 }),
                 Repr::Jpeg(_) => None,
@@ -541,12 +671,26 @@ impl Image {
                     .finish(&serialize_settings),
             };
 
+            let (out_w, out_h) = match repr {
+                Repr::Jpeg(j) => j.size.unwrap_or(self.size()),
+                Repr::Sampled(_) => self.size(),
+            };
+
             let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
             filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
-            image_x_object.width(self.size().0 as i32);
-            image_x_object.height(self.size().1 as i32);
+            image_x_object.width(out_w as i32);
+            image_x_object.height(out_h as i32);
 
-            if let Some(icc_ref) = icc_ref {
+            let palette = match repr {
+                Repr::Sampled(s) => s.palette.as_deref(),
+                Repr::Jpeg(_) => None,
+            };
+            if let Some(palette) = palette {
+                let hival = (palette.len() / 3).saturating_sub(1) as i32;
+                image_x_object
+                    .color_space()
+                    .indexed(Name(b"DeviceRGB"), hival, palette);
+            } else if let Some(icc_ref) = icc_ref {
                 image_x_object.pair(Name(b"ColorSpace"), icc_ref);
             } else {
                 set_colorspace(cs, image_x_object.deref_mut());
@@ -568,7 +712,11 @@ impl Image {
                 }
             }
 
-            image_x_object.bits_per_component(repr.bits_per_component().as_u8() as i32);
+            let bpc = match repr {
+                Repr::Sampled(s) => s.bpc_override.unwrap_or(s.bits_per_component.as_u8()),
+                Repr::Jpeg(j) => j.bits_per_component.as_u8(),
+            };
+            image_x_object.bits_per_component(bpc as i32);
             if let Some(soft_mask_id) = alpha_mask {
                 image_x_object.s_mask(soft_mask_id);
             }
@@ -583,7 +731,7 @@ impl Image {
 
 const PNG_TRANSFORMATIONS: Transformations = Transformations::EXPAND;
 
-fn png_metadata(data: &[u8], black_matte: bool) -> Result<(ImageMetadata, bool), String> {
+fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
     let cursor = Cursor::new(data);
     let mut decoder = png::Decoder::new(cursor);
     decoder.set_transformations(PNG_TRANSFORMATIONS);
@@ -600,7 +748,7 @@ fn png_metadata(data: &[u8], black_matte: bool) -> Result<(ImageMetadata, bool),
         BitDepth::Sixteen => BitsPerComponent::Sixteen,
     };
 
-    let (mut image_color_space, has_alpha) = match color_type {
+    let (image_color_space, has_alpha) = match color_type {
         ColorType::Grayscale => (ImageColorspace::Luma, false),
         ColorType::GrayscaleAlpha => (ImageColorspace::Luma, true),
         ColorType::Rgb => (ImageColorspace::Rgb, false),
@@ -609,34 +757,21 @@ fn png_metadata(data: &[u8], black_matte: bool) -> Result<(ImageMetadata, bool),
             return Err("image uses an indexed color space, which is unsupported".to_string())
         }
     };
-    let black_matte = black_matte
-        && has_alpha
-        && bit_depth == BitDepth::Eight
-        && info.animation_control.is_none()
-        && (matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha)
-            || (info.color_type == ColorType::Indexed && info.trns.is_some()));
-    let icc = if black_matte {
-        image_color_space = ImageColorspace::Rgb;
-        None
-    } else {
-        info.icc_profile
-            .as_ref()
-            .and_then(|i| get_icc_profile_type(i, image_color_space))
-    };
+    let icc = info
+        .icc_profile
+        .as_ref()
+        .and_then(|i| get_icc_profile_type(i, image_color_space));
 
-    Ok((
-        ImageMetadata {
-            has_alpha,
-            size,
-            bits_per_component,
-            color_space: image_color_space,
-            icc,
-        },
-        black_matte,
-    ))
+    Ok(ImageMetadata {
+        has_alpha,
+        size,
+        bits_per_component,
+        color_space: image_color_space,
+        icc,
+    })
 }
 
-fn decode_png(data: &[u8], black_matte: bool) -> Result<Repr, String> {
+fn decode_png(data: &[u8]) -> Result<Repr, String> {
     let cursor = Cursor::new(data);
     let mut decoder = png::Decoder::new(cursor);
     decoder.set_transformations(PNG_TRANSFORMATIONS);
@@ -644,15 +779,9 @@ fn decode_png(data: &[u8], black_matte: bool) -> Result<Repr, String> {
         .read_info()
         .map_err(|e| e.to_string().to_ascii_lowercase())?;
     let mut img_data = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
-    let frame = reader
+    reader
         .next_frame(&mut img_data)
         .map_err(|e| e.to_string())?;
-    if black_matte {
-        return Ok(Repr::Sampled(premultiply_png(
-            &img_data[..frame.buffer_size()],
-            frame.color_type.samples(),
-        )));
-    }
     let (color_type, bit_depth) = reader.output_color_type();
 
     let color_space = match color_type {
@@ -674,31 +803,10 @@ fn decode_png(data: &[u8], black_matte: bool) -> Result<Repr, String> {
         alpha_channel: alpha_channel.map(SampleBytes::Flate),
         bits_per_component,
         black_matte: false,
+        bpc_override: None,
+        alpha_bpc: 8,
+        palette: None,
     }))
-}
-
-fn premultiply_png(data: &[u8], components: usize) -> SampledRepr {
-    let mut rgb = Vec::with_capacity(data.len() / components * 3);
-    let mut alpha = Vec::with_capacity(data.len() / components);
-    for pixel in data.chunks_exact(components) {
-        let a = pixel[components - 1];
-        let colors = if components == 2 {
-            [pixel[0]; 3]
-        } else {
-            [pixel[0], pixel[1], pixel[2]]
-        };
-        rgb.extend(colors.map(|c| (u16::from(c) * u16::from(a) / 255) as u8));
-        alpha.push(a);
-    }
-    SampledRepr {
-        color_channel: SampleBytes::compress_if_smaller(rgb),
-        alpha_channel: alpha
-            .iter()
-            .any(|&a| a != 255)
-            .then(|| SampleBytes::compress_if_smaller(alpha)),
-        bits_per_component: BitsPerComponent::Eight,
-        black_matte: true,
-    }
 }
 
 fn jpeg_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
@@ -754,6 +862,7 @@ fn decode_jpeg(data: Data) -> Result<Repr, String> {
     ) {
         Ok(Repr::Jpeg(JpegRepr {
             data,
+            size: None,
             bits_per_component: BitsPerComponent::Eight,
             invert_cmyk: matches!(input_color_space, ColorSpace::YCCK | ColorSpace::CMYK),
         }))
@@ -782,6 +891,9 @@ fn decode_gif(data: Data) -> Result<Repr, String> {
         alpha_channel: alpha_channel.map(SampleBytes::Flate),
         bits_per_component,
         black_matte: false,
+        bpc_override: None,
+        alpha_bpc: 8,
+        palette: None,
     }))
 }
 
@@ -839,6 +951,9 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
         alpha_channel: alpha_channel.map(SampleBytes::Flate),
         bits_per_component,
         black_matte: false,
+        bpc_override: None,
+        alpha_bpc: 8,
+        palette: None,
     }))
 }
 

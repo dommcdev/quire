@@ -81,6 +81,84 @@ fn png_uses_words_premultiplied_samples_and_black_matte() {
 }
 
 #[test]
+fn large_png_downsamples_and_shares_dominant_target() {
+    // r2x_fl.docx image2.png (500x12 RGBA) at cx=1_522_730, cy=114_300 -> 333x12.
+    let data = include_bytes!("fixtures/word-downsample-rgba.png");
+    let export_extents = |extents: &[(i64, i64)]| {
+        let media = Media { name: "a".into(), mime: "image/png".into(), data: data.as_slice().into() };
+        let mut doc = Document { media: vec![media].into(), ..Default::default() };
+        let mut p = Paragraph::default();
+        for &(cx, cy) in extents {
+            let picture = Image {
+                media: "a".into(),
+                cx,
+                cy,
+                xfrm: [0, 0],
+                effect: [0, 0, 0, 0],
+                alt: None,
+                crop: [0.0; 4],
+                adjust: Default::default(),
+                anchor: None,
+                source_xml: None,
+            };
+            p.insert_object(p.text.len(), Inline::Image(picture), &Default::default());
+        }
+        doc.body = vec![Block::para(p)];
+        let mut engine = Engine::new();
+        let layout = engine.layout(&doc);
+        quire_pdf::export(&doc, &layout, &mut engine).unwrap()
+    };
+    let has = |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+
+    // Single shrunk drawing emits 333x12 with a black-matte soft mask.
+    let shrunk = export_extents(&[(1_522_730, 114_300)]);
+    assert!(has(&shrunk, b"/Width 333"));
+    assert!(has(&shrunk, b"/Height 12"));
+    assert!(has(&shrunk, b"/Matte[0 0 0]"));
+    assert!(!has(&shrunk, b"/Width 500"));
+
+    // Adding an unshrunk drawing (500x12 dominates 333x12) keeps a single 500x12 XObject.
+    let shared = export_extents(&[(1_522_730, 114_300), (2_540_000, 114_300)]);
+    assert!(has(&shared, b"/Width 500"));
+    assert!(!has(&shared, b"/Width 333"));
+}
+
+#[test]
+fn palettes_gif_masks_and_one_bit_grey_match_word() {
+    let has = |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+
+    // r3_p6f_0: 16x16=256 (<=265) palette PNG expands to /DeviceRGB; 32x32=1024 stays /Indexed.
+    let tiny_pal = picture_pdf(include_bytes!("fixtures/word-palette-16x16.png"));
+    assert!(has(&tiny_pal, b"/ColorSpace/DeviceRGB") || has(&tiny_pal, b"/ColorSpace /DeviceRGB"));
+    assert!(!has(&tiny_pal, b"/Indexed"));
+
+    let big_pal = picture_pdf(include_bytes!("fixtures/word-palette-32x32.png"));
+    assert!(has(&big_pal, b"/Indexed/DeviceRGB") || has(&big_pal, b"/Indexed /DeviceRGB"));
+
+    // r3_p6e_0 image0.gif (40x30 with tRNS): /Indexed /DeviceRGB 3 with white transparent entry
+    // and 1-bit /DeviceGray /SMask (no /Matte).
+    let gif_pdf = picture_pdf(include_bytes!("fixtures/word-gif-trns.gif"));
+    assert!(has(&gif_pdf, b"/Indexed/DeviceRGB 3") || has(&gif_pdf, b"/Indexed /DeviceRGB 3"));
+    assert!(has(&gif_pdf, b"/ColorSpace/DeviceGray") || has(&gif_pdf, b"/ColorSpace /DeviceGray"));
+    assert!(has(&gif_pdf, b"/BitsPerComponent 1"));
+    assert!(!has(&gif_pdf, b"/Matte"));
+
+    // 1-bit opaque greyscale PNG stays /DeviceGray 1 bpc lossless (r3_p6e_0).
+    let mut one_bit_png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut one_bit_png, 8, 2);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::One);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[0b1010_0101, 0b0101_1010]).unwrap();
+    }
+    let gray1 = picture_pdf(&one_bit_png);
+    assert!(has(&gray1, b"/ColorSpace/DeviceGray") || has(&gray1, b"/ColorSpace /DeviceGray"));
+    assert!(has(&gray1, b"/BitsPerComponent 1"));
+    assert!(has(&gray1, b"stream\n\xa5\x5a\nendstream"));
+}
+
+#[test]
 fn stroke_only_shape_does_not_show_a_rectangular_picture() {
     let embeds_image = |fill| {
         let part = ShapePart {

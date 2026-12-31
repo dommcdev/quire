@@ -1420,11 +1420,14 @@ impl ParaProps {
     }
 
     /// Sets the space before and after to that in lines `line` twips high.
-    pub fn space_from_lines(&mut self, line: f32) {
+    /// Converts non-zero `beforeLines`/`afterLines` (hundredths of a line) to twips using
+    /// `floor(value * pitch / 100)` (`pitch` is `w:linePitch` on an active vertical grid, else
+    /// 240 twips; measured in Word, `word-pages.md` Part 3). Zero leaves `before`/`after` intact.
+    pub fn space_from_lines(&mut self, pitch: Twips) {
         let of = |lines: Option<i32>| {
             lines
                 .filter(|&l| l != 0)
-                .map(|l| (l as f32 / 100.0 * line).round() as Twips)
+                .map(|l| (i64::from(l) * i64::from(pitch)).div_euclid(100) as Twips)
         };
         self.space_before = of(self.before_lines).or(self.space_before);
         self.space_after = of(self.after_lines).or(self.space_after);

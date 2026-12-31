@@ -3498,7 +3498,7 @@ impl Reader<'_> {
         // same stroke on inline pictures (measured in modes 12 and 15).
         let outline = anchor.as_ref().filter(|_| self.vml_spt(shape) == Some(75)).and_then(|_| self.vml_outline(shape));
         let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
-        let adjust = ImageAdjust { transparency: 0.0, back, outline, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        let adjust = ImageAdjust { transparency: 0.0, vml: true, back, outline, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, xfrm: [0, 0], effect: [0, 0, 0, 0], alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -6101,11 +6101,11 @@ fn rel_size_block(b: &mut Block, sect: &Section, margins: PageMargins) {
 }
 
 /// A drawing's (width, height) in EMUs, effects included, with its relative sizes on an odd page
-/// applied.
+/// applied, whole twips to the nearest (measured in Word).
 fn rel_extent(a: &Anchor, s: &Section, margins: PageMargins, cx: i64, cy: i64) -> (i64, i64) {
     let (left, right, top, bottom) = margins;
     let share = |rel: Option<(RelSizeFrom, u32)>, own: i64, size: i32, start: i32, end: i32, down: bool| {
-        rel.map_or(own, |(from, pct)| from.length(size as f32, start as f32, end as f32, down, false) as i64 * 635 * pct as i64 / 100_000)
+        rel.map_or(own, |(from, pct)| (from.length(size as f32, start as f32, end as f32, down, false) as i64 * pct as i64 + 50_000) / 100_000 * 635)
     };
     (share(a.rel_size[0], cx, s.page_w, left, right, false), share(a.rel_size[1], cy, s.page_h, top, bottom, true))
 }

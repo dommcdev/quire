@@ -112,6 +112,30 @@ impl ParaPlace {
         parts.highlight(top, parts.baseline(top, after), after)
     }
 
+    /// Where the in-line picture `o` is drawn (x, y, width, height), and the top and bottom of its
+    /// line's printed box, which cut it off.
+    ///
+    /// Measured in Word on real documents: the cut is on whole dots, and right for 470 of 488
+    /// pictures. A VML picture isn't cut. It stands on the printed baseline, a whole number of
+    /// dots wide and high, written in twips (right for 1,212 of 1,279 tops and bottoms).
+    pub fn inline_picture(&self, o: &para::ObjPlace) -> Option<([f32; 4], Option<[f32; 2]>)> {
+        let &shape::ObjBox::Image { h, dx, dy, dw, dh, ref adjust, floating: false, .. } = self.layout.shaped.objects.get(o.index as usize)? else { return None };
+        let li = o.line as usize;
+        let l = &self.layout.lines[li];
+        let dots = |v: f32| (f64::from(v) / quire_place::DOT).round();
+        if adjust.vml && adjust.rot == 0.0 {
+            let twips = |d: f64| ((d * 2.4).round() / 20.0) as f32;
+            let (left, bottom) = (dots(self.x + o.x + dx), dots(self.baseline(li) - o.rise - (h - dy - dh)));
+            let (x, y) = (twips(left), twips(bottom - dots(dh)));
+            return Some(([x, y, twips(left + dots(dw)) - x, twips(bottom) - y], None));
+        }
+        let y = self.line_top(li) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy;
+        let (top, bottom) = self.highlight(li);
+        let bottom = f64::from(bottom).max(dots(self.line_top(li) + l.height));
+        let cut = [f64::from(top), bottom].map(|d| (d * quire_place::DOT) as f32);
+        Some(([self.x + o.x + dx, y, dw, dh], Some(cut)))
+    }
+
     /// Line `i`'s parts and top with its share of the space before, and that of the space after.
     fn printed_box(&self, i: usize) -> (quire_place::LineBox, f64, f64) {
         let pl = &self.layout;
@@ -763,9 +787,9 @@ impl DocLayout {
                 if !pp.lines.contains(&o.line) {
                     continue;
                 }
-                let Some(shape::ObjBox::Image { h, dx, dy, dw, dh, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
-                let l = &pp.layout.lines[o.line as usize];
-                let b = ImageBox { page, x: pp.x + o.x + dx, y: pp.line_top(o.line as usize) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy, w: *dw, h: *dh, floating: false };
+                let Some(shape::ObjBox::Image { adjust, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
+                let Some(([x, y, w, h], _)) = pp.inline_picture(o) else { continue };
+                let b = ImageBox { page, x, y, w, h, floating: false };
                 if inside(b, adjust.rot) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
                     return Some((pp.source_pos(off), b));
@@ -929,10 +953,10 @@ fn normal_chars(doc: &Document) -> CharProps {
 
 /// The properties of `para` with its indents in twips; the document's grid makes each character
 /// `char_space` points wider, for those in characters too.
-pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line_pitch: f32) -> ParaProps {
+pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line_pitch: units::Twips) -> ParaProps {
     let mut props = doc.styles.resolve_para(&para.props, &doc.numbering);
-    if line_pitch > 0.0 {
-        props.space_from_lines(line_pitch * 20.0);
+    if line_pitch > 0 {
+        props.space_from_lines(line_pitch);
     }
     if props.has_char_indents() {
         let first = para.runs.first().map_or(&para.mark, |r| &r.props);
@@ -945,13 +969,24 @@ pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line
     props
 }
 
-/// Section document grid settings resolved to points (`w:docGrid`).
+/// Active vertical line grid (`w:docGrid`, `word-pages.md` Part 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineGrid {
+    #[default]
+    None,
+    /// Active vertical grid with missing/0 `w:linePitch`: snaps each line to its natural dot height.
+    Natural,
+    /// Active vertical grid with positive `w:linePitch` in twips.
+    Pitch(units::Twips),
+}
+
+/// Section document grid settings (`w:docGrid`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DocGrid {
-    /// Line pitch (`w:linePitch`); 0 = no line grid.
-    pub line: f32,
-    /// The line pitch also where lines don't snap to it, for space in lines (`w:beforeLines`).
-    pub pitch: f32,
+    /// Active vertical line grid.
+    pub line: LineGrid,
+    /// Active `w:linePitch` in twips for `beforeLines`/`afterLines` (0 = use 240-twip default).
+    pub pitch: units::Twips,
     /// Extra horizontal character spacing (`w:charSpace / 4096`) for `linesAndChars`.
     pub char_space: f32,
     /// Horizontal character grid pitch (`Normal` font size + `char_space`) for `linesAndChars`; 0 = none.
@@ -960,14 +995,18 @@ pub(crate) struct DocGrid {
 
 impl DocGrid {
     pub(crate) fn for_section(doc: &Document, sect: &Section) -> Self {
-        let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
+        let (line, pitch) = match sect.line_grid() {
+            Some(Some(tw)) => (LineGrid::Pitch(tw), tw),
+            Some(None) => (LineGrid::Natural, 0),
+            None => (LineGrid::None, 0),
+        };
         let (char_space, char_pitch) = match sect.char_grid_space() {
             Some(cs) => {
                 (cs, (normal_chars(doc).size.unwrap_or(20) as f32 / 2.0 + cs).max(0.0))
             }
             None => (0.0, 0.0),
         };
-        Self { line, pitch: line, char_space, char_pitch }
+        Self { line, pitch, char_space, char_pitch }
     }
 }
 
@@ -978,7 +1017,8 @@ struct BreakKey {
     decimal_room: u32,
     label: u64,
     bands: u64,
-    grid: [u32; 4],
+    grid_line: LineGrid,
+    grid: [u32; 3],
     div_edges: Option<divs::Edges>,
 }
 
@@ -1231,7 +1271,8 @@ impl Engine {
             decimal_room: self.decimal_room.to_bits(),
             label: label_hash,
             bands: bands_hash,
-            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch.to_bits()],
+            grid_line: grid.line,
+            grid: [grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch as u32],
             div_edges,
         };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {

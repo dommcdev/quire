@@ -1,0 +1,21 @@
+# What we measured in Word, and what is built
+
+Each file holds rules measured in Word under the [reference environment](../reference-environment.md), with the experiments behind them. **Blind** means the rules predicted new documents before Word printed them. Update this table when a rule is built.
+
+| Rules | Evidence | In Quire |
+| --- | --- | --- |
+| [Plain text](word-text.md): sizes, letters, lines, page ends | Blind | Built. The four plain pages are exact |
+| [Pages](word-pages.md): paper, headers, footers, sections, notes, document grid | Blind, 61 of 62 typical documents on text and pages | Page scale, the document grid, most note rules and left-aligned field results are built. Vertical alignment, right and centred field results and how notes split aren't |
+| [Pictures](word-images.md): size, position, wrapping, pixels | Blind, 59 of 64 on placement | Size, position, crops, JPEG and transparency are built. Shrinking large pictures, palettes and GIF masks are built too. Wrapping, text boxes, shrinking small or cropped pictures, and recolouring aren't |
+| [Rows split across pages](word-row-splits.md) | Blind, 44 of 60 on lines. Each rule says whether it is confirmed | Not built |
+| [Lists, tabs, indents, paragraph borders](word-lists.md) | Mostly blind | Labels, tabs, leaders, paragraph borders and shading are built |
+| [Table widths](word-table-widths.md) | Partly blind | Autofit widths are built. Nested tables are unmeasured |
+| [Table rows](word-table-rows.md) | Partly blind, 790 of 828 baselines | Row heights, solid borders and cell shading are mostly built |
+| [Mixed text](word-scripts.md): bold, italic, accents, fallback | Partly blind | Partly built. East Asian and right-to-left lines are unmeasured |
+| [Shapes](word-objects.md) | Replaced by Pictures, except its earlier notes | See Pictures |
+
+[Architecture audit](architecture-audit.md) and [placement plan](placement-plan.md) explain how the layout code came to be as it is.
+
+## Telling old rules from measured ones
+
+Most layout code is from before the restart of 28 December 2026 (`e9b7d677` is the last commit before it). Many of its comments say "measured in Word" too, but that often meant one document or a few experiments scored with loose tolerances. `git blame` shows the age of a rule. **Treat an older rule as unproven unless a file above covers it**, and replace it rather than adding to it when a measured rule contradicts it.

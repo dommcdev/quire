@@ -989,8 +989,8 @@ pub(crate) struct TextFrame {
     w: f32,
     h: f32,
     h_rule: HeightRule,
-    x: f32,
-    y: f32,
+    x: Option<f32>,
+    y: Option<f32>,
     x_align: String,
     y_align: String,
     h_anchor: String,
@@ -1050,6 +1050,7 @@ impl TextFrame {
             return None;
         }
         let tw = |name: &str| attr(name).and_then(|v| v.parse::<i32>().ok()).map_or(0.0, units::twips_to_pt);
+        let at = |name: &str, below_text: bool| attr(name).and_then(|v| v.parse::<i32>().ok()).filter(|v| *v != 0).map(|v| units::placed_to_pt(v, below_text));
         let s = |name: &str| attr(name).unwrap_or("").to_owned();
         Some(TextFrame {
             attrs: attrs.clone(),
@@ -1062,8 +1063,8 @@ impl TextFrame {
                 _ if attr("w:h").is_some() => HeightRule::AtLeast,
                 _ => HeightRule::Auto,
             },
-            x: tw("w:x"),
-            y: tw("w:y"),
+            x: at("w:x", false),
+            y: at("w:y", attr("w:vAnchor") == Some("text")),
             x_align: s("w:xAlign"),
             y_align: s("w:yAlign"),
             h_anchor: attr("w:hAnchor").unwrap_or("text").to_owned(),
@@ -1082,7 +1083,7 @@ impl TextFrame {
 
     /// Whether the frame goes where the text has got to.
     fn in_line(&self) -> bool {
-        self.y == 0.0 && self.y_align.is_empty() && (self.legacy || self.v_anchor == "text")
+        self.y.is_none() && self.y_align.is_empty() && (self.legacy || self.v_anchor == "text")
     }
 
     /// The frame `block` is in: a table's when all its paragraphs are in the same one.
@@ -1233,8 +1234,8 @@ impl TextFrame {
             // beside the text if there's room (measured in Word).
             "right" if self.h_anchor == "page" => (fr.w - fr.mr + self.h_space).min(hi - w),
             "right" => hi - w,
-            _ if self.h_anchor == "page" && self.x == 0.0 => (fr.ml - w - self.h_space).max(0.0),
-            _ => lo + self.x,
+            _ if self.h_anchor == "page" && self.x.is_none() => (fr.ml - w - self.h_space).max(0.0),
+            _ => lo + self.x.unwrap_or(0.0),
         };
         let (lo, hi) = match self.v_anchor.as_str() {
             "margin" => (fr.mt, fr.h - fr.mb),
@@ -1243,7 +1244,7 @@ impl TextFrame {
         };
         let inset = if self.v_anchor == "page" { INSIDE_PAGE } else { 0.0 };
         let y = match self.y_align.as_str() {
-            _ if self.y != 0.0 => lo + self.y,
+            _ if self.y.is_some() => lo + self.y.unwrap_or(0.0),
             // With a text anchor Word treats the legacy alignment codes as signed twip offsets from
             // the next line (measured in Word, 0.2 pt per code).
             align if self.v_anchor == "text" => {
@@ -1326,7 +1327,7 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
     {
         return None;
     }
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, d.is_vml(), w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
     let max = (room - ins).max(4.0);
     let mut probe = Vec::new();
@@ -1432,12 +1433,13 @@ fn rel_sized(eng: &mut Engine, doc: &Document, obj: &Inline, a: &Anchor, fr: &Fr
         Inline::Image(i) => (i.cx, i.cy, i.effect_pad()),
         Inline::Shape(d) => {
             let drawn = a.rel_size != [None, None] && a.wrap == Wrap::None;
-            let drawn = drawn.then(|| drawn_room(eng, doc, d, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy))).flatten();
+            let (w, h) = d.size();
+            let drawn = drawn.then(|| drawn_room(eng, doc, d, w, h)).flatten();
             (d.cx, d.cy, drawn.unwrap_or(d.pad))
         }
         _ => return None,
     };
-    let inner = |rel: Option<_>, outer: units::Emu, pad: f32| if rel.is_some() { (outer - units::pt_to_emu(pad)).max(1) } else { outer };
+    let inner = |rel: Option<_>, outer: units::Emu, pad: f32| if rel.is_some() { units::pt_to_emu(((units::emu_to_pt(outer) - pad) * 20.0).round().max(1.0) / 20.0) } else { outer };
     let w = inner(a.rel_size[0], on_page(a.rel_size[0], cx, fr.w, fr.ml, fr.mr, false).unwrap_or(cx), pad[0] + pad[2]);
     let h = inner(a.rel_size[1], on_page(a.rel_size[1], cy, fr.h, fr.mt, fr.mb, true).unwrap_or(cy), pad[1] + pad[3]);
     if (w, h) == (cx, cy) {
@@ -1538,8 +1540,10 @@ fn floating_images(
         };
         let (mut w, mut h) = match &fp {
             Some(p) => (p.w, p.h),
-            None => (units::emu_to_pt(cx), units::emu_to_pt(cy)),
+            None => ((cx / 635) as f32 / 20.0, (cy / 635) as f32 / 20.0),
         };
+        // A box fitted to its text is whole twips large too, to the nearest (measured in Word).
+        let whole = |v: f32| (v * 20.0).round() / 20.0;
         let mut fitted: Option<Arc<Drawing>> = None;
         // A text box whose lines don't wrap (`bodyPr wrap="none"`) is as wide as its text whatever
         // its stored width. Text of several lines, by a break or because it's wider than the page
@@ -1554,7 +1558,7 @@ fn floating_images(
             if (d.parts[0].rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
                 turned = ((w - fit) / 2.0, (fit - w) / 2.0);
             }
-            w = fit;
+            w = whole(fit);
             let mut g = (**d).clone();
             g.cx = units::pt_to_emu(w);
             g.parts[0].no_wrap = false;
@@ -1659,8 +1663,8 @@ fn floating_images(
                 }
                 h
             };
-            w = w_new;
-            h = h_new;
+            w = whole(w_new);
+            h = whole(h_new);
             g.cx = units::pt_to_emu(w);
             g.cy = units::pt_to_emu(h);
             fitted = Some(Arc::new(g));
@@ -1675,7 +1679,7 @@ fn floating_images(
             let ins = part.insets.map(|i| i + half);
             let lw = (h - ins[1] - ins[3]).max(4.0);
             eng.shaper.vertical = true;
-            w = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2];
+            w = whole(layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2]);
             eng.shaper.vertical = false;
             let mut g = fitted.as_deref().unwrap_or(d).clone();
             g.cx = units::pt_to_emu(w);
@@ -1700,7 +1704,7 @@ fn floating_images(
                     // The only shape of a group bigger than it.
                     g.parts[0].rect[3] = need / h;
                 } else {
-                    h = need;
+                    h = whole(need);
                 }
                 g.cy = units::pt_to_emu(h);
                 fitted = Some(Arc::new(g));
@@ -1794,7 +1798,7 @@ fn floating_images(
         // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
         // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
         if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(raw_align_x, Some(PosAlign::Start | PosAlign::End)) {
-            let ppr = crate::para_props(doc, para, 0.0, 0.0);
+            let ppr = crate::para_props(doc, para, 0.0, 0);
             rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
             rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
         }
@@ -1802,8 +1806,8 @@ fn floating_images(
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
-            // Floating pictures' numeric offsets are whole twips by truncation toward zero (measured in Word).
-            None => lo + if fp.is_some() { ((off / 635) as f32) / 20.0 } else { units::emu_to_pt(off) },
+            // Numeric offsets are whole twips by truncation toward zero (measured in Word).
+            None => lo + ((off / 635) as f32) / 20.0,
         };
         // Word has no alignment to a paragraph, nor to anything in a cell: the object, in a cell
         // with its effects, starts at its top (measured in Word).
@@ -1903,11 +1907,13 @@ fn floating_images(
             }
         }
         // An object that may not overlap (`allowOverlap="0"`), or one meeting it, moves beside the
-        // earlier one or below it. Text wraps around both or neither (measured in Word).
+        // earlier one or below it. Text wraps around both or neither. Before Word 2013 their boxes are
+        // a twip smaller for this (measured in Word).
         let wrapped = a.wrap != Wrap::None;
         let by_para = a.rel_y == AnchorRel::Paragraph && in_cell_box.is_none();
+        let less = if legacy { 0.05 } else { 0.0 };
         for _ in 0..16 {
-            let (x0, y0, w, h) = (x - pad[0], y - pad[1], w + pad[0] + pad[2], h + pad[1] + pad[3]);
+            let (x0, y0, w, h) = (x - pad[0], y - pad[1], w + pad[0] + pad[2] - less, h + pad[1] + pad[3] - less);
             let hit = placed.iter().find(|pf| {
                 !(a.allow_overlap && pf.allow_overlap) && pf.wrapped == wrapped && x0 < pf.x1 - EPS && x0 + w > pf.x0 + EPS && y0 < pf.y1 - EPS && y0 + h > pf.y0 + EPS
             });
@@ -1942,15 +1948,15 @@ fn floating_images(
             };
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
-        placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2], y1: y + h + pad[3], allow_overlap: a.allow_overlap, wrapped });
-        // Wrapping uses the raw offset, while the picture's drawn matrix truncates it to twips
-        // (measured in Word, as in header/footer banner pictures).
-        let raw_off_x = if fp.is_some() && a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
+        placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2] - less, y1: y + h + pad[3] - less, allow_overlap: a.allow_overlap, wrapped });
+        // Wrapping uses the raw offset, while the object is drawn at whole twips (measured in Word,
+        // as in header/footer banner pictures).
+        let raw_off_x = if a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
             units::emu_to_pt(a.x) - ((a.x / 635) as f32) / 20.0
         } else {
             0.0
         };
-        let raw_off_y = if fp.is_some() && a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
+        let raw_off_y = if a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
             units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
         } else {
             0.0
@@ -2178,7 +2184,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
 /// A locked canvas: Word draws it at its own size and stretches the picture, bounded by what's
 /// painted, over the drawing's box, with its text, outlines and effects (measured in Word).
 fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x, y): (f32, f32), src: Option<Pos>, layer: (bool, u32)) -> Item {
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let mut own = d.clone();
     (own.cx, own.cy) = (units::pt_to_emu(size[0]), units::pt_to_emu(size[1]));
     own.parts[0].effects.canvas = None;
@@ -2254,7 +2260,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
     if let Some(size) = d.parts.first().and_then(|p| p.effects.canvas) {
         return canvas_item(eng, doc, d, size, (x, y), src, layer);
     }
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;
     let mut bent = Vec::new();
@@ -2523,7 +2529,7 @@ fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
 
 /// Adds the hairlines that make a shaded horizontal rule look sunken (measured in Word).
 fn rule_edges(d: &mut Drawing, rule: HorizontalRule) {
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     if !rule.shaded || w <= 0.0 || h <= 0.0 {
         return;
     }
@@ -2571,9 +2577,9 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             }
             rule_edges(&mut d, rule);
             // It goes by where its line starts, a first-line indent moving it whole.
-            let y = baseline - units::emu_to_pt(d.cy) - d.pad[3];
+            let y = baseline - d.size().1 - d.pad[3];
             let first = if o.line as usize == pl.lead { g.first } else { 0.0 };
-            let free = pl.width - g.left - g.right - units::emu_to_pt(d.cx);
+            let free = pl.width - g.left - g.right - d.size().0;
             let dx = g.left + if g.bidi { -first } else { first } + free * match rule.align {
                 Align::Center => 0.5,
                 Align::Right => 1.0,
@@ -2590,7 +2596,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             dx += pad[0];
             dy += pad[1];
         }
-        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - units::emu_to_pt(d.cy) + dy, Some(src), INLINE));
+        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - d.size().1 + dy, Some(src), INLINE));
     }
 }
 
@@ -2971,7 +2977,8 @@ fn layout_unpaged_pass(
                 let p = &shown;
                 let label = label_for(eng, doc, p, counter);
                 let grid = if in_cell {
-                    crate::DocGrid { line: if doc.settings.grid_in_tables { fr.grid.pitch } else { 0.0 }, char_pitch: 0.0, ..fr.grid }
+                    let line = if doc.settings.grid_in_tables && fr.grid.pitch > 0 { crate::LineGrid::Pitch(fr.grid.pitch) } else { crate::LineGrid::None };
+                    crate::DocGrid { line, char_pitch: 0.0, ..fr.grid }
                 } else {
                     fr.grid
                 };
@@ -3122,7 +3129,7 @@ fn layout_unpaged_pass(
                     }
                 };
                 let (y_align, inset) = float_table_y_align(f, fr.even);
-                let y0 = place(v0 + inset, v1 - inset, th, y_align, pt(f.y)).max(0.0);
+                let y0 = place(v0 + inset, v1 - inset, th, y_align, units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph)).max(0.0);
                 let mut ry = y0 - fr.oy;
                 for row in &tl.rows {
                     for it in &row.items {
@@ -3162,13 +3169,13 @@ fn layout_unpaged_pass(
                     Some(PosAlign::Start) => lo,
                     Some(PosAlign::Center) => (lo + hi - tw) / 2.0,
                     Some(_) => hi - tw,
-                    None => lo + pt(f.x),
+                    None => lo + units::placed_to_pt(f.x, false),
                 };
                 let x = if tl.rtl { x + tl.float_shift } else { x.min(cw - ml - tw).max(-ml) };
                 // It never starts above the cell's text area, whatever its anchor (measured in Word).
                 let y0 = snap_points(if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
-                    None => pt(f.y),
+                    None => units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph),
                 }).max(0.0);
                 let dst: &mut Vec<Item> = if f.v_anchor != AnchorRel::Paragraph
                     && let Some(out) = fixed_items.as_deref_mut()
@@ -4315,7 +4322,7 @@ impl<'a> Paginator<'a> {
     /// Whether `block` may be, or have, a float that reaches above its anchor.
     fn may_rise(&self, block: &Block) -> bool {
         if let Some(tf) = TextFrame::of_block(self.doc, block, self.styles_have_frames) {
-            return tf.wrap != "none" && !(tf.in_line() && tf.legacy) && (tf.v_anchor != "text" || tf.y < tf.v_space);
+            return tf.wrap != "none" && !(tf.in_line() && tf.legacy) && (tf.v_anchor != "text" || tf.y.unwrap_or(0.0) < tf.v_space);
         }
         match block {
             Block::Para(p) => p.objects.iter().any(|o| {
@@ -4948,7 +4955,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        let grid = crate::DocGrid { line: 0.0, char_pitch: 0.0, ..self.grid };
+        let grid = crate::DocGrid { line: crate::LineGrid::None, char_pitch: 0.0, ..self.grid };
         // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
         // going on on it (measured in Word).
         let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
@@ -6112,7 +6119,7 @@ impl<'a> Paginator<'a> {
             let runs_over = para.objects.iter().any(|o| {
                 // (Pictures stay with the page; Word moves them up instead.)
                 let (a, h) = match o {
-                    Inline::Shape(d) => (d.anchor.as_ref(), units::emu_to_pt(d.cy)),
+                    Inline::Shape(d) => (d.anchor.as_ref(), d.size().1),
                     _ => (None, 0.0),
                 };
                 a.is_some_and(|a| a.rel_y == AnchorRel::Paragraph && a.align_y.is_none() && a.wrap != Wrap::None && !a.behind && h < room && top + units::emu_to_pt(a.y) + h > self.bottom + EPS)
@@ -6228,7 +6235,16 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
-        let own_before = kept_before.unwrap_or_else(|| space_left(g.before, self.above_after));
+        let own_before = if lead > 0 {
+            0.0
+        } else if let Some(b) = kept_before {
+            b
+        } else if !self.explicit_top || (self.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk) {
+            // Rule 16 (`word-text.md`): space before dropped at a page break still rounds in rule 14.
+            if g.cumulative_spacing { g.before } else { space_left(g.before, self.above_after) }
+        } else {
+            before
+        };
         let above_gap = self.y;
         self.y += before;
         let chain_y = self.y;
@@ -7489,7 +7505,7 @@ impl<'a> Paginator<'a> {
         }
         let height = tl.rows.iter().map(|r| r.height).sum::<f32>();
         let over = |y: f32| y + height > self.bottom + EPS;
-        let y = units::twips_to_pt(f.y);
+        let y = units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph);
         match f.v_anchor {
             AnchorRel::Paragraph => over(self.y + y),
             _ if over(self.y) => true,
@@ -7536,7 +7552,7 @@ impl<'a> Paginator<'a> {
             Some(PosAlign::Start) => v0 + inset,
             Some(PosAlign::Center) => (v0 + v1 - h) / 2.0,
             Some(_) => v1 - inset - h,
-            None => v0 + pt(f.y),
+            None => v0 + units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph),
         };
         let y = snap_points(y.min(page.h - h).max(0.0));
         // Before Word 2013 the text before it goes around it, and it may reach below the margin.
@@ -7858,7 +7874,7 @@ impl<'a> Paginator<'a> {
         // the next page when they don't fit on the current page.
         let first_h = tl.rows.first().map_or(height, |r| r.height);
         let need_h = if dont_break || tl.rows.len() <= 1 { height } else { first_h };
-        if (f.v_anchor == AnchorRel::Paragraph || (dont_break && f.v_anchor != AnchorRel::Page)) && !self.at_top && self.y + pt(f.y) + need_h > self.bottom + EPS {
+        if (f.v_anchor == AnchorRel::Paragraph || (dont_break && f.v_anchor != AnchorRel::Page)) && !self.at_top && self.y + units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph) + need_h > self.bottom + EPS {
             self.advance(eng, false);
         }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: f32| match al {
@@ -7874,7 +7890,7 @@ impl<'a> Paginator<'a> {
                 _ => (s.y, s.y),
             };
             let (y_align, inset) = float_table_y_align(f, s.frame().even);
-            let mut y0 = place(v0 + inset, v1 - inset, height, y_align, pt(f.y)).max(0.0);
+            let mut y0 = place(v0 + inset, v1 - inset, height, y_align, units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph)).max(0.0);
             // First-page chunk: all rows when unbroken, or the prefix of rows (at least one)
             // fitting in the remaining body height `bottom - y` (or `bottom - y0` for text-anchored
             // tables). Word clamps `y0` up so this chunk doesn't run past the page's bottom edge
@@ -8356,7 +8372,7 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
         Some(PosAlign::Start) => h0,
         Some(PosAlign::Center) => h0 + (h1 - h0 - tw) / 2.0,
         Some(_) => h1 - tw,
-        None => h0 + pt(f.x),
+        None => h0 + units::placed_to_pt(f.x, false),
     } + float_shift;
     if f.h_anchor == AnchorRel::Page {
         match x_align {

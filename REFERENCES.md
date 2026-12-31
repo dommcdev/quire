@@ -110,4 +110,6 @@ Each crate's tests are one program, listed in `tests/main.rs`; a test fails if a
 4. Commit, then run `tools/gate.py submit -m "Measured Word rule" --rule NAME`. [docs/gate.md](docs/gate.md) says what it checks and how to list leftovers.
 5. Report the rule, commit, paired results, remaining exceptions and exact generator and output stem. Preserve 300–500 representative cases per area. Use `archive.py NAME STEM [GEN.py]` for a single set and preserve any generator dependencies.
 
+[Rules measured in Word](docs/research/README.md), and which are built.
+
 Earlier research notes and the former document-by-document workflow are available in Git at `9014361` under `docs/`, `office-compatibility.md` and `todo.txt`.

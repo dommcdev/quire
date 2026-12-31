@@ -37,6 +37,11 @@ pub fn snap(v: f64) -> f64 {
     fine(v) as f64 / FINE
 }
 
+/// Floors dots to 1/4096 pt (used for document grid line advances).
+fn floor_fine(v: f64) -> f64 {
+    (v * FINE + 1e-7).floor() / FINE
+}
+
 /// An exact position or height in points, as a whole number of 1/4096 pt. `f32` holds those exactly up
 /// to 4096 pt, and their sums.
 pub fn points(v: f64) -> f32 {
@@ -332,6 +337,8 @@ pub struct LineBox {
     pub descent: f64,
     /// What multiple spacing adds below.
     pub extra: f64,
+    /// Document grid line advance snaps down (`floor`) to 1/4096 pt instead of nearest.
+    pub snap_down: bool,
 }
 
 impl LineBox {
@@ -345,6 +352,7 @@ impl LineBox {
             lead: 0.0,
             descent,
             extra: 0.0,
+            snap_down: false,
         };
         match spacing {
             Spacing::Exact(line) => {
@@ -375,9 +383,59 @@ impl LineBox {
         }
     }
 
+    /// Line box on an active vertical document grid (`w:docGrid`, `word-pages.md` Part 3).
+    /// `pitch` is `Some(twips)` for a positive `w:linePitch` (lowered to 1/4096 pt), or `None`
+    /// when `w:linePitch` is omitted/0 (per-line natural whole-dot pitch). `Exact` ignores the grid.
+    pub fn grid(
+        ascent: f64,
+        descent: f64,
+        pitch: Option<i32>,
+        spacing: Spacing,
+        before: f64,
+    ) -> Self {
+        if matches!(spacing, Spacing::Exact(_)) {
+            return Self::new(ascent, descent, ascent + descent, spacing, before);
+        }
+        let natural = ascent + descent;
+        let p = match pitch {
+            Some(tw) => (f64::from(tw) * 204.8 + 1e-9).floor() / FINE,
+            None => f64::from(dots(ascent) + dots(descent)),
+        };
+        if p <= 0.0 {
+            return Self::new(ascent, descent, natural, spacing, before);
+        }
+        let k = (snap(natural) / snap(p) - 1e-9).ceil().max(1.0);
+        let base = k * p;
+        let (h, baseline) = match spacing {
+            Spacing::AtLeast(line) => {
+                // `atLeast 0` turns the grid's extra space off (`web/dc066d4d7ec5.doc`).
+                let base = if line == 0.0 { natural } else { base };
+                let h = base.max(line / TWIPS);
+                // Extra space beyond the grid multiple goes above the baseline.
+                (h, ascent + (base - natural) / 2.0 + (h - base))
+            }
+            Spacing::Multiple(line) => {
+                let h = base.max(p * (line / 240.0));
+                (h, ascent + (h - natural) / 2.0)
+            }
+            Spacing::Exact(_) => unreachable!(),
+        };
+        let desc = descent.min(h - baseline);
+        let extra = (h - baseline - desc).max(0.0);
+        Self {
+            before: snap(before),
+            ascent: baseline,
+            lead: baseline - ascent,
+            descent: desc,
+            extra,
+            snap_down: true,
+        }
+    }
+
     /// The next line's top is this one's plus `height()` and `snap(space after)`.
     pub fn height(&self) -> f64 {
-        self.before + snap(self.ascent + self.descent + self.extra)
+        let total = self.ascent + self.descent + self.extra;
+        self.before + if self.snap_down { floor_fine(total) } else { snap(total) }
     }
 
     /// What has to fit on the page: neither extra nor space after (rule 15).
@@ -580,6 +638,9 @@ mod tests {
         // A space that starts a run stands alone, and so does a hyphen that doesn't break.
         assert_eq!(cut("two runs", 0..8, &[0, 3]), [0, 3, 4]);
         assert_eq!(cut("a\u{2011}b\u{AD}c", 0..5, &[0]), [0, 1, 2, 4]);
+        // Word's separator probes split consecutive backslashes and trademark signs,
+        // and the following space, but leave forward slashes in their text.
+        assert_eq!(cut(r"a\\ b/c™™d", 0..10, &[0]), [0, 1, 2, 3, 4, 7, 8, 9]);
         // Before mode 15, a line that starts at character 511 counts as a run's start.
         assert!(pdf::restarts(0, 511) && pdf::restarts(511, 1022) && !pdf::restarts(0, 512) && !pdf::restarts(0, 0));
     }
@@ -597,5 +658,26 @@ mod tests {
             ],
             ["0", "72.024", "545.95", "10", "100"]
         );
+    }
+
+    #[test]
+    fn doc_grid_line_boxes_match_word() {
+        // Arial 10 pt (usWinAscent 1854 + gap 67, usWinDescent 434, upm 2048), Word probes
+        // `r5b_a10_lp312_l300_20`, `g2_al_a10_480`, `g5_lines_nopitch`, `g1_exact300_lp360`.
+        let asc = (1854.0 + 67.0) * 10.0 / 2048.0 / DOT;
+        let desc = 434.0 * 10.0 / 2048.0 / DOT;
+        // linePitch=312 lowers to 63897/4096 pt; auto 300 snaps down to 79871/4096 pt.
+        let g300 = LineBox::grid(asc, desc, Some(312), Spacing::Multiple(300.0), 0.0);
+        assert_eq!((g300.height() * FINE).round() as i32, 79871);
+        // atLeast 480 (200 dots) on linePitch=360 (150 dots): extra 50 dots goes above baseline
+        // (`g2_al_a10_480`: 600 + round(78.17 + (150 - 95.83)/2 + 50) = 755 dots).
+        let al = LineBox::grid(asc, desc, Some(360), Spacing::AtLeast(480.0), 0.0);
+        assert_eq!(al.baseline(600.0, 0.0), 755);
+        // Active grid without linePitch snaps to whole-dot natural height (dots(asc)+dots(desc)=96).
+        let nat = LineBox::grid(asc, desc, None, Spacing::Multiple(240.0), 0.0);
+        assert_eq!(dots(nat.height()), dots(asc) + dots(desc));
+        // Exact bypasses the grid entirely.
+        let ex = LineBox::grid(asc, desc, Some(360), Spacing::Exact(300.0), 0.0);
+        assert_eq!(ex, LineBox::new(asc, desc, asc + desc, Spacing::Exact(300.0), 0.0));
     }
 }

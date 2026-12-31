@@ -10,6 +10,7 @@ mod old_kern_tables;
 mod own_width;
 mod page_ends;
 mod paragraph_decor;
+mod placed_objects;
 mod tab_leaders;
 mod table_ink;
 

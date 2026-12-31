@@ -89,3 +89,39 @@ fn floating_picture_fits_xfrm_and_rounds_signed_effects() {
     assert!((p.outer_w - 104.1).abs() < 1e-4);
     assert!((p.outer_h - 32.85).abs() < 1e-4);
 }
+
+/// The drawn frame (left, top, right, bottom) of a picture alone in the first line, and its cut.
+fn drawn_alone(img: Image, margin: [i32; 2]) -> ([f32; 4], Option<[f32; 2]>) {
+    let mut p = Paragraph::new("", Default::default());
+    (p.props.space_before, p.props.space_after) = (Some(0), Some(0));
+    p.insert_object(0, Inline::Image(img), &Default::default());
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(p)];
+    let section = Arc::make_mut(&mut doc.final_section);
+    (section.margin_left, section.margin_top) = (margin[0], margin[1]);
+    let layout = Engine::new().layout(&doc);
+    let Item::Para(pp) = &layout.pages[0].items[0] else { panic!("expected paragraph") };
+    let ([x, y, w, h], cut) = pp.inline_picture(&pp.layout.objs[0]).unwrap();
+    ([x, y, x + w, y + h], cut)
+}
+
+fn near(a: &[f32], b: &[f32]) {
+    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.006), "{a:?} instead of {b:?}");
+}
+
+#[test]
+fn old_pictures_are_printed_on_whole_dots() {
+    // Word prints an 85.5 × 94.5 pt VML picture (712.5 × 787.5 dots) at 167.05, 120 pt like this.
+    let mut img = base_image(1_085_850, 1_200_150, [0; 2], [0; 4]);
+    img.adjust.vml = true;
+    let (frame, cut) = drawn_alone(img, [3341, 2400]);
+    near(&frame, &[167.05, 120.0, 252.6, 214.55]);
+    assert_eq!(cut, None);
+}
+
+#[test]
+fn line_cuts_a_picture_at_whole_dots() {
+    // A real document: Word cuts a picture that starts at about 76.29 pt off at 76.32 pt.
+    let (_, cut) = drawn_alone(base_image(1140460, 824089, [1146258, 828279], [0, 0, 2540, 0]), [1417, 1526]);
+    near(&cut.unwrap()[..1], &[76.32]);
+}

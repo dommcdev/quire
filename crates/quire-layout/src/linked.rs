@@ -62,7 +62,8 @@ impl Chains {
                             if let Some(link) = &part.effects.link
                                 && !self.0.contains_key(&link.id)
                             {
-                                let (_, _, w, h) = text_box(part, d.is_vml(), 0.0, 0.0, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+                                let (w, h) = d.size();
+                                let (_, _, w, h) = text_box(part, d.is_vml(), 0.0, 0.0, w, h);
                                 let room = if turned(part) { [h.max(4.0), w] } else { [w.max(4.0), h] };
                                 self.0.insert(link.id.clone(), LinkedBox { part: part.clone(), room, next: Some(link.next.clone()), prev: None });
                                 order.push(link.id.clone());
@@ -151,7 +152,7 @@ impl Cut {
         blocks.drain(..self.block);
         match blocks.first_mut() {
             Some(Block::Para(p)) if self.at > 0 => {
-                let left = crate::para_props(doc, p, 0.0, 0.0).indent_left;
+                let left = crate::para_props(doc, p, 0.0, 0).indent_left;
                 let mut tail = Arc::make_mut(p).split_off(self.at);
                 tail.props.indent_left = left.or(tail.props.indent_left);
                 tail.props.indent_first = Some(0);

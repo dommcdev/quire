@@ -3044,18 +3044,18 @@ fn patch_drawing_tree(el: &mut El, d: &Drawing, old_ext: &mut Option<(i64, i64)>
         });
         if let Some(a) = &d.anchor {
             el.name = "wp:anchor".into();
-            el.attrs = vec![
-                ("distT".into(), a.dist[2].to_string()),
-                ("distB".into(), a.dist[3].to_string()),
-                ("distL".into(), a.dist[0].to_string()),
-                ("distR".into(), a.dist[1].to_string()),
-                ("simplePos".into(), "0".into()),
-                ("relativeHeight".into(), "251658240".into()),
-                ("behindDoc".into(), if a.behind { "1" } else { "0" }.into()),
-                ("locked".into(), "0".into()),
-                ("layoutInCell".into(), if a.layout_in_cell { "1" } else { "0" }.into()),
-                ("allowOverlap".into(), if a.allow_overlap { "1" } else { "0" }.into()),
-            ];
+            for (name, dist) in ["distT", "distB", "distL", "distR"].into_iter().zip(a.dist) {
+                set_attr(el, name, dist.to_string());
+            }
+            let flag = |on: bool| if on { "1" } else { "0" }.to_owned();
+            set_attr(el, "simplePos", flag(false));
+            set_attr(el, "relativeHeight", a.relative_height().to_string());
+            set_attr(el, "behindDoc", flag(a.behind));
+            if el.attr("locked").is_none() {
+                set_attr(el, "locked", flag(false));
+            }
+            set_attr(el, "layoutInCell", flag(a.layout_in_cell));
+            set_attr(el, "allowOverlap", flag(a.allow_overlap));
             let mut sp = El::new("wp:simplePos");
             sp.attrs.push(("x".into(), "0".into()));
             sp.attrs.push(("y".into(), "0".into()));
