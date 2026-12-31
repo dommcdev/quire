@@ -103,7 +103,7 @@ fn nearest_form(w: f64, h: f64, tolerance: f64) -> Option<(f64, f64, i32, i32, i
 /// An orientation that contradicts the page dimensions picks Letter turned to it, for standard paper.
 fn select_form(width_twips: f64, height_twips: f64, landscape: bool) -> Option<((i32, i32), (i32, i32))> {
     let actual = width_twips > height_twips;
-    let wanted = if landscape { true } else if actual { true } else { false };
+    let wanted = landscape || actual;
     if wanted != actual {
         nearest_form(width_twips.min(height_twips), width_twips.max(height_twips), 10.0)?;
         return Some(if wanted { ((6600, 279), (5100, 216)) } else { ((5100, 216), (6600, 279)) });
