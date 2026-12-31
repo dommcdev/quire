@@ -106,3 +106,13 @@ Repeat the cycle for less common features: Cyrillic and other scripts, binary DO
 ### 5. Derive the spec
 
 Once Quire works, turn its code, tests and measurements into a detailed spec of Word's layout, so that someone else could build a compatible engine much faster than we did. Until then, the only spec work is keeping each rule's evidence with its code and test.
+
+## Approved, not started
+
+**Offer to install missing fonts** (approved by Dominic, 31 December 2026, for later).
+
+- When a document uses fonts that aren't installed, a slim bar above the page names them: **Install**, **Details**, ✕. Not a pop-up. ✕ hides it for those fonts for good.
+- Details lists each missing font, what Quire shows instead and whether it can be installed.
+- Quire goes online only after a click, and downloads straight from the font's publisher. It never ships or hosts the files.
+- Fonts go into the user's own font folder, without a password, and the page redraws at once.
+- Sources: Aptos from [Microsoft's download page](https://www.microsoft.com/en-us/download/details.aspx?id=106087), open fonts from Google Fonts. Arial, Times New Roman, Verdana and Georgia perhaps from Microsoft's old free font packs: check the licence first. Calibri and Cambria only come with Microsoft products, so for them offer **Choose font files…** and keep the substitutes.
