@@ -297,6 +297,9 @@ pub struct ShapeEffects {
     pub text_rect: Option<[f32; 4]>,
     /// The colour of its automatic text (the style's `a:fontRef`).
     pub ink: Option<Rgb>,
+    /// It's a DrawingML text box in a group or canvas, with half the width of an outline it has but
+    /// doesn't draw, in points. Word's PDF has an empty picture behind its text.
+    pub grouped_text: Option<f32>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).

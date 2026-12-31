@@ -2,6 +2,7 @@
 //! Add a `mod` line for a new file. Run one file with `cargo test -p quire-pdf NAME::`.
 
 mod expanded_text;
+mod grouped_text_box;
 mod glyphs_a_font_lacks;
 mod picture_smoothing;
 mod placed_text;

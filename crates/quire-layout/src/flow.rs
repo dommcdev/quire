@@ -2198,7 +2198,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         baseline += 12.07 * PX;
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
-    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false, bottom: None, sides: None }];
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false, bottom: None, backdrop: None, sides: None }];
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front: layer.0, height: layer.1 })
 }
 
@@ -2422,7 +2422,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
                 let scale = [iw.max(1.0) / tw, vert];
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false, bottom: None, sides: None });
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false, bottom: None, backdrop: None, sides: None });
             }
             continue;
         }
@@ -2503,7 +2503,12 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         } else {
             None
         };
-        text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
+        // The insets at the sides don't count, only the outline (measured in Word).
+        let backdrop = part.effects.grouped_text.filter(|_| rot == 0.0).map(|hidden| {
+            let side = half + hidden;
+            [px + side, py + ins[1], px + pw - side, py + ph - ins[3]]
+        });
+        text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, backdrop, sides });
     }
     eng.shaper.ink = ink;
     // Bent text goes right over its shape.
@@ -2525,7 +2530,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, (px, py, pw, 
             let (dx, dy) = (px + l.x - cx, py + l.y - cy);
             let (x, y) = (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs);
             let items = vec![Item::Label { x: x - l.width / 2.0, baseline: y, text: l.text, style: l.style }];
-            ShapeText { items, cx: x, cy: y, rot: part.rot + l.rot.to_degrees(), scale: [1.0, 1.0], clip: false, bottom: None, sides: None }
+            ShapeText { items, cx: x, cy: y, rot: part.rot + l.rot.to_degrees(), scale: [1.0, 1.0], clip: false, bottom: None, backdrop: None, sides: None }
         })
         .collect()
 }
@@ -3349,7 +3354,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip, bottom: t.bottom.map(|b| b + dy), sides: t.sides.map(|s| s.map(|x| x + dx)) }).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip, bottom: t.bottom.map(|b| b + dy), backdrop: t.backdrop.map(|[l, t, r, b]| [l + dx, t + dy, r + dx, b + dy]), sides: t.sides.map(|s| s.map(|x| x + dx)) }).collect(),
             src: src.clone(),
             front: *front,
             height: *height,

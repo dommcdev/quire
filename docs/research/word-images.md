@@ -229,6 +229,11 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
      - **Mode 15:** `free = max(0, inner_tw / 2.4 - C)` dots; vertical anchor offset `0` (`t`), `free / 2` (`ctr`), `free` (`b`). Pass the entire `free` (in twips) as extra `after` spacing on the last paragraph's last line (triggers the `below > 0` baseline branch of `word-text.md` rule 14).
      - **Modes 14/12/11:** content height acts **1 twip taller**: `old_free = max(0, (inner_tw - (C * 2.4 + 1)) / 2.4)` dots; unquantized offset `0` / `old_free / 2` / `old_free`; pass `old_free` as trailing `after` on the last line.
 
+- **Text boxes in DrawingML groups and canvases** · *built, but for one pixel* (31 December, 234 boxes in the real documents; `build-objects/tools/gt.py`, `gtfit.py`). None of this holds for single boxes, VML groups or DOC files.
+  - Behind the text of each, Word's PDF has a picture that is empty: every pixel is see-through, also when the text is underlined or highlighted. The outline's inside, less the top and bottom insets but not those at the sides, is rounded to whole twips, then to dots (229 of 234). At least a dot is left. A pixel is three dots, a part of one is dropped, and sometimes the last pixel of a multiple of three is lost too. When is unknown: 92 of 136 sides are right.
+  - Underlines, strikethrough and highlights are on exact dots in the PDF, without the page's scaling (word-text.md, PDF numbers). The letters have it.
+  - Not measured: turned boxes, and boxes narrower than their insets (`tdf103975_notPageBreakD`: 25 pt wide).
+
 ### 3.8 Outlines: ends, corners and dashes · *built*
 Measured on 31 December 2026 in mode 15 with every combination (`build-objects/tools/pens_lab.py`: `pen_dml`, `pen_vml`, `dash_dml`, `dash_vml`, `presets_*`), all as predicted except the list of presets.
 - **DrawingML:** ends (`cap`) and corners as written, else from the theme's line style. Without a word the ends are flat (`0 J`) and the corners round (`1 j`).
