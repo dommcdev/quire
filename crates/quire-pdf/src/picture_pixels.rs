@@ -15,6 +15,120 @@ const TINY_INDEXED_MAX_PIXELS: u64 = 265;
 /// (`r2x_thr418..421` probes).
 pub(super) const LARGE_REGIME_MIN: u32 = 420;
 
+/// Source pixel slice kept for an `a:srcRect` crop (`r3_p7_*` Word probes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CropRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl CropRect {
+    pub(super) fn size(self) -> (u32, u32) {
+        (self.w, self.h)
+    }
+
+    pub(super) fn is_full(self, src: (u32, u32)) -> bool {
+        self.x0 == 0 && self.y0 == 0 && self.w == src.0 && self.h == src.1
+    }
+
+    pub(super) fn hash_tag(self) -> u64 {
+        (u64::from(self.x0) << 48)
+            | (u64::from(self.y0) << 32)
+            | (u64::from(self.w) << 16)
+            | u64::from(self.h)
+    }
+}
+
+/// Word's P7 crop rounding on one axis (`a`, `b` are start/end crop fractions):
+/// `start = round_half_up(max(a, 0) * N)` and
+/// `visible = round_half_up(N * (1 - max(a, 0) - max(b, 0)))`.
+/// Recovers exact DrawingML `1/100_000` integers so half-pixel ties match Word
+/// (`lo/ooxmlexport__tdf107020.docx`, `web/23d7a0d6ece9.docx`).
+fn crop_axis(n: u32, a: f32, b: f32) -> Option<(u32, u32)> {
+    if n == 0 {
+        return None;
+    }
+    let la = f64::from(a).max(0.0);
+    let rb = f64::from(b).max(0.0);
+    let to_unit = |v: f64| -> Option<u64> {
+        let scaled = v * 100_000.0;
+        let rounded = scaled.round();
+        ((scaled - rounded).abs() < 1e-3 && rounded >= 0.0).then_some(rounded as u64)
+    };
+    let (start, vis) = if let (Some(lu), Some(ru)) = (to_unit(la), to_unit(rb)) {
+        let kept_u = 100_000u64.checked_sub(lu.saturating_add(ru))?;
+        let start = ((lu * u64::from(n) + 50_000) / 100_000) as u32;
+        let vis = ((kept_u * u64::from(n) + 50_000) / 100_000) as u32;
+        (start, vis)
+    } else {
+        let span = 1.0 - la - rb;
+        if span <= 0.0 {
+            return None;
+        }
+        let start = (la * f64::from(n) + 0.5).floor() as u32;
+        let vis = (span * f64::from(n) + 0.5).floor() as u32;
+        (start, vis)
+    };
+    let vis = vis.min(n);
+    if vis == 0 {
+        return None;
+    }
+    let start = start.min(n - vis);
+    Some((start, vis))
+}
+
+/// Source pixel rectangle kept by Word for `crop = [l, t, r, b]`.
+pub(super) fn crop_rect(src: (u32, u32), crop: [f32; 4]) -> Option<CropRect> {
+    let (x0, w) = crop_axis(src.0, crop[0], crop[2])?;
+    let (y0, h) = crop_axis(src.1, crop[1], crop[3])?;
+    Some(CropRect { x0, y0, w, h })
+}
+
+/// Slice a tightly packed byte-per-pixel buffer with `bpp` bytes per pixel.
+fn slice_bytes(src: &[u8], src_w: usize, rect: CropRect, bpp: usize) -> Vec<u8> {
+    let cw = rect.w as usize;
+    let ch = rect.h as usize;
+    let x0 = rect.x0 as usize;
+    let y0 = rect.y0 as usize;
+    let mut out = Vec::with_capacity(cw * ch * bpp);
+    for y in y0..y0 + ch {
+        let start = (y * src_w + x0) * bpp;
+        out.extend_from_slice(&src[start..start + cw * bpp]);
+    }
+    out
+}
+
+/// Slice an MSB-first packed 1-bit or 4-bit scanline buffer (PNG/PDF row padding).
+fn slice_packed_bits(src: &[u8], src_w: usize, rect: CropRect, bpc: u8) -> Vec<u8> {
+    if bpc == 8 {
+        return slice_bytes(src, src_w, rect, 1);
+    }
+    let cw = rect.w as usize;
+    let ch = rect.h as usize;
+    let x0 = rect.x0 as usize;
+    let y0 = rect.y0 as usize;
+    let bpc_usize = usize::from(bpc);
+    let src_stride = (src_w * bpc_usize).div_ceil(8);
+    let dst_stride = (cw * bpc_usize).div_ceil(8);
+    let per_byte = 8 / bpc_usize;
+    let mask = (1u8 << bpc) - 1;
+    let mut out = vec![0u8; ch * dst_stride];
+    for dy in 0..ch {
+        let srow = &src[(y0 + dy) * src_stride..(y0 + dy + 1) * src_stride];
+        let drow = &mut out[dy * dst_stride..(dy + 1) * dst_stride];
+        for dx in 0..cw {
+            let sx = x0 + dx;
+            let sshift = 8 - bpc_usize * ((sx % per_byte) + 1);
+            let val = (srow[sx / per_byte] >> sshift) & mask;
+            let dshift = 8 - bpc_usize * ((dx % per_byte) + 1);
+            drow[dx / per_byte] |= val << dshift;
+        }
+    }
+    out
+}
+
 /// Word's per-axis downsampling trigger and target pixel count.
 /// Triggers iff source resolution is at least 275 ppi (`1440 * src >= 275 * tw`),
 /// targeting `max(1, (5 * tw - 1) / 36)` without upscaling (`p4a`, `r2x_eq288`, `r2x_gt289`).
@@ -273,16 +387,49 @@ pub(super) fn jpeg_resized(source: &[u8], dst: (u32, u32)) -> Option<Vec<u8>> {
     compress(&resized, dst.0 as usize, dst.1 as usize, format, 75, subsampling).ok()
 }
 
+/// Decode a JPEG, slice to `rect`, and re-encode baseline quality 75
+/// (`lo/ooxmlexport__ImageCrop.docx`, `web/23d7a0d6ece9.docx`).
+pub(super) fn jpeg_cropped(source: &[u8], rect: CropRect) -> Option<Vec<u8>> {
+    let decoder = Decoder::new(source).ok()?;
+    if decoder.exif_orientation().is_some_and(|o| o != 1) {
+        return None;
+    }
+    let (format, subsampling, bpp) = match decoder.jpeg_color_space() {
+        ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
+        ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
+        _ => return None,
+    };
+    let image = decoder.with_output_format(format).decode_image().ok()?;
+    if image.precision != 8 || !image.warnings.is_empty() {
+        return None;
+    }
+    let sliced = slice_bytes(&image.data, image.width, rect, bpp);
+    compress(&sliced, rect.w as usize, rect.h as usize, format, 75, subsampling).ok()
+}
+
 /// Decode a PNG, downsample with Word's large-regime Fant box filter, and return
-/// `(rgb, Option<alpha>)` ready for PDF export (black-matte floor-premultiplied
-/// when alpha is present).
+/// a `WordLossless` ready for PDF export (black-matte floor-premultiplied when
+/// alpha is present).
 ///
 /// Word's resampled RGBA chain (`r2x_fl`, `r2x_aconst`, real Word PDFs):
 /// 1. Half-up premultiply `p = (rgb * a + 127) / 255`.
 /// 2. Resample `p` and `a` independently with H-then-V Fant box filter.
 /// 3. Unpremultiply with 16.16 reciprocal `u = min(255, (q * ((255 << 16) / a)) >> 16)`.
 /// 4. Floor-premultiply for PDF `/Matte [0 0 0]`: `main = (u * a) / 255`.
-pub(super) fn png_resized(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+pub(super) fn png_resized(source: &[u8], dst: (u32, u32)) -> Result<WordLossless, String> {
+    let (color, alpha) = png_resized_samples(source, dst)?;
+    let black_matte = alpha.is_some();
+    Ok(WordLossless {
+        color,
+        bpc: 8,
+        palette: None,
+        alpha,
+        alpha_bpc: 8,
+        black_matte,
+    })
+}
+
+fn png_resized_samples(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
     let mut decoder = png::Decoder::new(Cursor::new(source));
     decoder.set_transformations(Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -370,13 +517,38 @@ pub(super) fn png_lossless_info(source: &[u8]) -> Option<((u32, u32), ImageColor
     Some(((info.width, info.height), ImageColorspace::Rgb, has_alpha))
 }
 
-/// Decode a non-resampled PNG following Word's confirmed P3/P6 rules:
+/// Convert raw RGBA8 pixels to Word's floor-premultiplied RGB + optional
+/// 8-bit `/Matte [0 0 0]` `/SMask`.
+pub(super) fn rgba_black_matte(rgba: &[u8]) -> Result<WordLossless, String> {
+    let px_count = rgba.len() / 4;
+    let mut rgb = Vec::with_capacity(px_count * 3);
+    let mut alpha = Vec::with_capacity(px_count);
+    for p in rgba.chunks_exact(4) {
+        let a = p[3];
+        rgb.push((u16::from(p[0]) * u16::from(a) / 255) as u8);
+        rgb.push((u16::from(p[1]) * u16::from(a) / 255) as u8);
+        rgb.push((u16::from(p[2]) * u16::from(a) / 255) as u8);
+        alpha.push(a);
+    }
+    let alpha = alpha.iter().any(|&a| a != 255).then_some(alpha);
+    let black_matte = alpha.is_some();
+    Ok(WordLossless {
+        color: rgb,
+        bpc: 8,
+        palette: None,
+        alpha,
+        alpha_bpc: 8,
+        black_matte,
+    })
+}
+
+/// Decode a non-resampled (optionally cropped) PNG following Word's confirmed P3/P6/P7 rules:
 /// - 1-bit opaque greyscale stays `/DeviceGray` 1 bpc MSB-first packed bits.
 /// - Palette PNGs without `tRNS` (`w * h > 265`, bit depth 1/4/8) stay `/Indexed /DeviceRGB`.
 /// - 2-bit palettes, tiny palettes (`<= 265 px`), and 8-bit `L` expand to `/DeviceRGB` 8 bpc.
 /// - RGBA, LA, and `tRNS` PNGs floor-premultiply RGB with an 8-bit `/Matte [0 0 0]` `/SMask`
 ///   (omitted if all alpha == 255). ICC/gAMA/sRGB profiles are ignored.
-pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
+pub(super) fn png_lossless(source: &[u8], crop: Option<CropRect>) -> Result<WordLossless, String> {
     let mut probe_dec = png::Decoder::new(Cursor::new(source));
     probe_dec.set_transformations(Transformations::IDENTITY);
     let mut reader = probe_dec.read_info().map_err(|e| e.to_string())?;
@@ -385,13 +557,19 @@ pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
     let raw_ct = info.color_type;
     let raw_bd = info.bit_depth;
     let has_trns = info.trns.is_some();
-    let pixels = u64::from(w) * u64::from(h);
+    let out_dim = crop.map_or((w, h), CropRect::size);
+    let pixels = u64::from(out_dim.0) * u64::from(out_dim.1);
 
     if raw_ct == ColorType::Grayscale && raw_bd == BitDepth::One && !has_trns {
         let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
         let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        let raw = &buf[..frame.buffer_size()];
+        let color = match crop {
+            Some(r) if !r.is_full((w, h)) => slice_packed_bits(raw, w as usize, r, 1),
+            _ => raw.to_vec(),
+        };
         return Ok(WordLossless {
-            color: buf[..frame.buffer_size()].to_vec(),
+            color,
             bpc: 1,
             palette: None,
             alpha: None,
@@ -413,8 +591,13 @@ pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
         let bpc = raw_bd as u8;
         let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
         let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        let raw = &buf[..frame.buffer_size()];
+        let color = match crop {
+            Some(r) if !r.is_full((w, h)) => slice_packed_bits(raw, w as usize, r, bpc),
+            _ => raw.to_vec(),
+        };
         return Ok(WordLossless {
-            color: buf[..frame.buffer_size()].to_vec(),
+            color,
             bpc,
             palette: Some(palette),
             alpha: None,
@@ -429,10 +612,16 @@ pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
     let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
     let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
     let data = &buf[..frame.buffer_size()];
+    let sliced = |bpp: usize| -> Vec<u8> {
+        match crop {
+            Some(r) if !r.is_full((w, h)) => slice_bytes(data, w as usize, r, bpp),
+            _ => data.to_vec(),
+        }
+    };
 
     match frame.color_type {
         ColorType::Rgb => Ok(WordLossless {
-            color: data.to_vec(),
+            color: sliced(3),
             bpc: 8,
             palette: None,
             alpha: None,
@@ -440,8 +629,9 @@ pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
             black_matte: false,
         }),
         ColorType::Grayscale => {
-            let mut rgb = Vec::with_capacity(data.len() * 3);
-            for &g in data {
+            let gray = sliced(1);
+            let mut rgb = Vec::with_capacity(gray.len() * 3);
+            for &g in &gray {
                 rgb.extend_from_slice(&[g, g, g]);
             }
             Ok(WordLossless {
@@ -455,10 +645,11 @@ pub(super) fn png_lossless(source: &[u8]) -> Result<WordLossless, String> {
         }
         ColorType::Rgba | ColorType::GrayscaleAlpha => {
             let comps = if frame.color_type == ColorType::Rgba { 4 } else { 2 };
-            let px_count = data.len() / comps;
+            let src = sliced(comps);
+            let px_count = src.len() / comps;
             let mut rgb = Vec::with_capacity(px_count * 3);
             let mut alpha = Vec::with_capacity(px_count);
-            for p in data.chunks_exact(comps) {
+            for p in src.chunks_exact(comps) {
                 let a = p[comps - 1];
                 let c = if comps == 2 { [p[0]; 3] } else { [p[0], p[1], p[2]] };
                 rgb.extend(c.map(|v| (u16::from(v) * u16::from(a) / 255) as u8));
@@ -489,13 +680,13 @@ pub(super) fn gif_lossless_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     Some(((w, h), true))
 }
 
-/// Decode a single-frame GIF following Word's confirmed P3/P6 rules:
+/// Decode a single-frame (optionally cropped) GIF following Word's confirmed P3/P6/P7 rules:
 /// - `w * h > 265`: `/Indexed /DeviceRGB` 8 bpc, palette padded to `>= 4` entries;
 ///   when `tRNS` is present, transparent entry becomes `FFFFFF` and a 1-bit `/DeviceGray`
 ///   `/SMask` (MSB-first packed rows, no `/Matte`) is emitted even if unused.
 /// - `w * h <= 265`: expanded `/DeviceRGB` 8 bpc with 8-bit `/Matte [0 0 0]` `/SMask`
 ///   when any pixel is transparent.
-pub(super) fn gif_lossless(source: &[u8]) -> Result<WordLossless, String> {
+pub(super) fn gif_lossless(source: &[u8], crop: Option<CropRect>) -> Result<WordLossless, String> {
     let mut opts = gif::DecodeOptions::new();
     opts.set_color_output(gif::ColorOutput::Indexed);
     let mut decoder = opts.read_info(source).map_err(|e| e.to_string())?;
@@ -515,7 +706,7 @@ pub(super) fn gif_lossless(source: &[u8]) -> Result<WordLossless, String> {
     if pal_src.len() < 3 || pal_src.len() % 3 != 0 {
         return Err("GIF palette is invalid".to_string());
     }
-    let indices: Vec<u8> = if frame.left == 0
+    let full_indices: Vec<u8> = if frame.left == 0
         && frame.top == 0
         && usize::from(frame.width) == screen_w
         && usize::from(frame.height) == screen_h
@@ -548,8 +739,14 @@ pub(super) fn gif_lossless(source: &[u8]) -> Result<WordLossless, String> {
         }
         out
     };
+    let (out_w, out_h, indices) = match crop {
+        Some(r) if !r.is_full((screen_w as u32, screen_h as u32)) => {
+            (r.w as usize, r.h as usize, slice_bytes(&full_indices, screen_w, r, 1))
+        }
+        _ => (screen_w, screen_h, full_indices),
+    };
 
-    let pixels = (screen_w as u64) * (screen_h as u64);
+    let pixels = (out_w as u64) * (out_h as u64);
     if pixels > TINY_INDEXED_MAX_PIXELS {
         let max_idx = indices.iter().copied().max().unwrap_or(0) as usize;
         let need_entries = (max_idx + 1)
@@ -565,10 +762,10 @@ pub(super) fn gif_lossless(source: &[u8]) -> Result<WordLossless, String> {
             if off + 3 <= pal.len() {
                 pal[off..off + 3].copy_from_slice(&[0xFF, 0xFF, 0xFF]);
             }
-            let row_bytes = screen_w.div_ceil(8);
-            let mut mask = vec![0u8; screen_h * row_bytes];
-            for y in 0..screen_h {
-                let srow = &indices[y * screen_w..(y + 1) * screen_w];
+            let row_bytes = out_w.div_ceil(8);
+            let mut mask = vec![0u8; out_h * row_bytes];
+            for y in 0..out_h {
+                let srow = &indices[y * out_w..(y + 1) * out_w];
                 let mrow = &mut mask[y * row_bytes..(y + 1) * row_bytes];
                 for (x, &idx) in srow.iter().enumerate() {
                     if idx != t_idx {
@@ -632,8 +829,8 @@ mod tests {
         let dst = target_size(orig, 1_522_730.0 / 12700.0, 114_300.0 / 12700.0);
         assert_eq!(dst, (333, 12));
 
-        let (rgb, alpha) = png_resized(src, dst).unwrap();
-        let alpha = alpha.unwrap();
+        let out = png_resized(src, dst).unwrap();
+        let (rgb, alpha) = (out.color, out.alpha.unwrap());
         assert_eq!(rgb.len(), 333 * 12 * 3);
         assert_eq!(alpha.len(), 333 * 12);
 

@@ -249,7 +249,7 @@ impl Image {
         })))
     }
 
-    /// Encode a lossless PNG or GIF on krilla's deferred workers using Word's
+    /// Encode a lossless image on krilla's deferred workers using Word's
     /// colour space, palette, 1-bit greyscale, and soft mask rules.
     #[doc(hidden)]
     pub fn from_word_lossless(
@@ -257,9 +257,10 @@ impl Image {
         size: (u32, u32),
         color_space: ImageColorspace,
         has_alpha: bool,
-        encode: fn(&[u8]) -> Result<WordLossless, String>,
+        hash_tag: u64,
+        encode: impl FnOnce(&[u8]) -> Result<WordLossless, String> + Send + Sync + 'static,
     ) -> Image {
-        let hash = (data.as_ref().sip_hash(), encode as usize, 0x574C_4F53u32).sip_hash();
+        let hash = (data.as_ref().sip_hash(), size, color_space, hash_tag, 0x574C_4F53u32).sip_hash();
         let metadata = ImageMetadata {
             size,
             color_space,
@@ -330,17 +331,18 @@ impl Image {
         })))
     }
 
-    /// Re-encode a JPEG at a target pixel size on krilla's deferred workers.
+    /// Re-encode a JPEG (cropped and/or resized) on krilla's deferred workers.
     /// Returning `None` keeps the original JPEG bytes and dimensions.
     #[doc(hidden)]
-    pub fn from_jpeg_resized(
+    pub fn from_word_jpeg(
         data: Data,
         orig_size: (u32, u32),
         target_size: (u32, u32),
         color_space: ImageColorspace,
-        encode: fn(&[u8], (u32, u32)) -> Option<Vec<u8>>,
+        hash_tag: u64,
+        encode: impl FnOnce(&[u8]) -> Option<Vec<u8>> + Send + Sync + 'static,
     ) -> Image {
-        let hash = (data.as_ref().sip_hash(), target_size, 0x4A50_4752u32).sip_hash();
+        let hash = (data.as_ref().sip_hash(), target_size, color_space, hash_tag, 0x4A50_4752u32).sip_hash();
         let metadata = ImageMetadata {
             size: target_size,
             color_space,
@@ -349,7 +351,7 @@ impl Image {
             icc: None,
         };
         let inner = Deferred::new(move || {
-            let (data, size) = match encode(data.as_ref(), target_size) {
+            let (data, size) = match encode(data.as_ref()) {
                 Some(bytes) => (Data::from(bytes), Some(target_size)),
                 None => (data, Some(orig_size)),
             };
@@ -365,44 +367,6 @@ impl Image {
             metadata,
             sip: hash,
             interpolate: true,
-        }))
-    }
-
-    /// Resample an 8-bit lossless RGB(A) image on krilla's deferred workers,
-    /// using black-matte soft masks and raw-if-smaller/tied stream encoding.
-    #[doc(hidden)]
-    pub fn from_png_resized(
-        data: Data,
-        target_size: (u32, u32),
-        has_alpha: bool,
-        encode: fn(&[u8], (u32, u32)) -> Result<(Vec<u8>, Option<Vec<u8>>), String>,
-    ) -> Image {
-        let hash = (data.as_ref().sip_hash(), target_size, 0x504E_4752u32).sip_hash();
-        let metadata = ImageMetadata {
-            size: target_size,
-            color_space: ImageColorspace::Rgb,
-            has_alpha,
-            bits_per_component: BitsPerComponent::Eight,
-            icc: None,
-        };
-        let inner = Deferred::new(move || {
-            let (rgb, alpha) = encode(data.as_ref(), target_size)?;
-            let black_matte = alpha.is_some();
-            Ok(Repr::Sampled(SampledRepr {
-                color_channel: SampleBytes::compress_if_smaller(rgb),
-                alpha_channel: alpha.map(SampleBytes::compress_if_smaller),
-                bits_per_component: BitsPerComponent::Eight,
-                black_matte,
-                bpc_override: None,
-                alpha_bpc: 8,
-                palette: None,
-            }))
-        });
-        Self(Arc::new(ImageRepr {
-            inner,
-            metadata,
-            sip: hash,
-            interpolate: false,
         }))
     }
 

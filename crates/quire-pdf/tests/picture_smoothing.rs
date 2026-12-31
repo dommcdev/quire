@@ -159,6 +159,83 @@ fn palettes_gif_masks_and_one_bit_grey_match_word() {
 }
 
 #[test]
+fn cropped_pictures_keep_words_slice_and_format() {
+    let export_cropped = |data: &[u8], crop: [f32; 4]| {
+        let media = Media {
+            name: "a".into(),
+            mime: "image/png".into(),
+            data: data.into(),
+        };
+        let mut doc = Document {
+            media: vec![media].into(),
+            ..Default::default()
+        };
+        let picture = Image {
+            media: "a".into(),
+            cx: 2_540_000,
+            cy: 2_540_000,
+            xfrm: [0, 0],
+            effect: [0, 0, 0, 0],
+            alt: None,
+            crop,
+            adjust: Default::default(),
+            anchor: None,
+            source_xml: None,
+        };
+        let mut p = Paragraph::default();
+        p.insert_object(0, Inline::Image(picture), &Default::default());
+        doc.body = vec![Block::para(p)];
+        let mut engine = Engine::new();
+        let layout = engine.layout(&doc);
+        quire_pdf::export(&doc, &layout, &mut engine).unwrap()
+    };
+    let has = |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+
+    // Cropped JPEG stays Q75 /DCTDecode with /Interpolate true (lo/ooxmlexport__ImageCrop.docx).
+    let cropped_jpg = export_cropped(
+        include_bytes!("fixtures/word-gradient.jpg"),
+        [0.125, 0.25, 0.125, 0.0],
+    );
+    assert!(has(&cropped_jpg, b"/Width 12"));
+    assert!(has(&cropped_jpg, b"/Height 12"));
+    assert!(has(&cropped_jpg, b"/DCTDecode"));
+    assert!(has(&cropped_jpg, b"/Interpolate true"));
+
+    // Cropped RGBA PNG uses black-matte floor premultiplication (r3_p7_*).
+    let cropped_rgba = export_cropped(
+        include_bytes!("fixtures/word-alpha.png"),
+        [0.25, 0.25, 0.25, 0.25],
+    );
+    assert!(has(&cropped_rgba, b"/Width 2"));
+    assert!(has(&cropped_rgba, b"/Height 2"));
+    assert!(has(&cropped_rgba, b"/Matte[0 0 0]"));
+
+    // Cropped GIF (>265 cropped px) keeps /Indexed /DeviceRGB and 1-bit /SMask (test_GIF_ImageCrop).
+    let cropped_gif = export_cropped(
+        include_bytes!("fixtures/word-gif-trns.gif"),
+        [0.1, 0.1, 0.1, 0.1],
+    );
+    assert!(has(&cropped_gif, b"/Width 32"));
+    assert!(has(&cropped_gif, b"/Height 24"));
+    assert!(has(&cropped_gif, b"/Indexed/DeviceRGB 3") || has(&cropped_gif, b"/Indexed /DeviceRGB 3"));
+    assert!(has(&cropped_gif, b"/BitsPerComponent 1"));
+    assert!(!has(&cropped_gif, b"/Matte"));
+
+    // Half-up tie recovery on P7 crop width: 3040*(1 - 0.04912 - 0.57646) = 1138.2368 -> 1138
+    // (lo/ooxmlexport__tdf107020.docx); 2000*(1 - 0.21806 - 0.58269) = 398.5 -> 399 (web/23d7a0d6ece9).
+    let mut wide_png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut wide_png, 2000, 1);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&vec![128u8; 2000 * 3]).unwrap();
+    }
+    let tie_pdf = export_cropped(&wide_png, [0.21806, 0.0, 0.58269, 0.0]);
+    assert!(has(&tie_pdf, b"/Width 399"));
+}
+
+#[test]
 fn stroke_only_shape_does_not_show_a_rectangular_picture() {
     let embeds_image = |fill| {
         let part = ShapePart {

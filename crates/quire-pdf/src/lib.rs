@@ -411,11 +411,20 @@ impl Ctx<'_> {
         let data: krilla::Data = bytes.to_vec().into();
         let img = if bytes.starts_with(&[0xFF, 0xD8]) {
             picture_pixels::jpeg_resample_info(bytes).map(|(orig, cs)| {
-                Image::from_jpeg_resized(data, orig, target, cs, picture_pixels::jpeg_resized)
+                Image::from_word_jpeg(data, orig, target, cs, 1, move |src| {
+                    picture_pixels::jpeg_resized(src, target)
+                })
             })
         } else if bytes.starts_with(b"\x89PNG") {
             picture_pixels::png_resample_info(bytes).map(|(_, has_alpha)| {
-                Image::from_png_resized(data, target, has_alpha, picture_pixels::png_resized)
+                Image::from_word_lossless(
+                    data,
+                    target,
+                    krilla::image::ImageColorspace::Rgb,
+                    has_alpha,
+                    1,
+                    move |src| picture_pixels::png_resized(src, target),
+                )
             })
         } else {
             None
@@ -459,7 +468,9 @@ impl Ctx<'_> {
             // with black-matte soft mask, and stripped profiles (P3/P6 probes).
             picture_pixels::png_lossless_info(bytes)
                 .map(|(sz, cs, alpha)| {
-                    Image::from_word_lossless(data(), sz, cs, alpha, picture_pixels::png_lossless)
+                    Image::from_word_lossless(data(), sz, cs, alpha, 0, |src| {
+                        picture_pixels::png_lossless(src, None)
+                    })
                 })
                 .or_else(|| Image::from_png(data(), false).ok())
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
@@ -474,7 +485,8 @@ impl Ctx<'_> {
                         sz,
                         krilla::image::ImageColorspace::Rgb,
                         alpha,
-                        picture_pixels::gif_lossless,
+                        0,
+                        |src| picture_pixels::gif_lossless(src, None),
                     )
                 })
                 .or_else(|| Image::from_gif(data(), false).ok())
@@ -1129,34 +1141,101 @@ impl Ctx<'_> {
         s.pop();
     }
 
-    /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`.
+    /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`,
+    /// preserving Word's data format (Q75 JPEG, lossless/black-matted PNG, `/Indexed` GIF).
     fn cropped_raster(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, crop: [f32; 4]) -> Option<Image> {
         let key: Arc<str> = format!("{}\u{1f}crop{:.6},{:.6},{:.6},{:.6}|{}", media, crop[0], crop[1], crop[2], crop[3], adjust.key()).into();
         if let Some(img) = self.images.get(&key) {
             return img.clone();
         }
-        let made = self.decode_media(media).and_then(|(w, h, px)| {
-            let f = |v: f32| f32::from(v).max(0.0);
-            let x0 = (f(crop[0]) * w as f32).round() as u32;
-            let x1 = (w as f32 - (f(crop[2]) * w as f32).round()).clamp(x0 as f32 + 1.0, w as f32) as u32;
-            let y0 = (f(crop[1]) * h as f32).round() as u32;
-            let y1 = (h as f32 - (f(crop[3]) * h as f32).round()).clamp(y0 as f32 + 1.0, h as f32) as u32;
-            let (cw, ch) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
-            let mut crop_px = Vec::with_capacity((cw * ch * 4) as usize);
-            for row in y0.min(h.saturating_sub(1))..y0.min(h.saturating_sub(1)) + ch {
-                let start = ((row * w + x0.min(w.saturating_sub(1))) * 4) as usize;
-                let end = (start + cw as usize * 4).min(px.len());
-                if start < end {
-                    crop_px.extend_from_slice(&px[start..end]);
-                }
+        let made = if adjust.is_identity() {
+            let bytes = &self.doc.media(media)?.data;
+            let native = if bytes.starts_with(&[0xFF, 0xD8]) {
+                picture_pixels::jpeg_resample_info(bytes).and_then(|(src, cs)| {
+                    let rect = picture_pixels::crop_rect(src, crop)?;
+                    if rect.is_full(src) {
+                        return Some(None);
+                    }
+                    let data: krilla::Data = bytes.to_vec().into();
+                    Some(Some(Image::from_word_jpeg(
+                        data,
+                        src,
+                        rect.size(),
+                        cs,
+                        rect.hash_tag(),
+                        move |b| picture_pixels::jpeg_cropped(b, rect),
+                    )))
+                })
+            } else if bytes.starts_with(b"\x89PNG") {
+                picture_pixels::png_lossless_info(bytes).and_then(|(src, cs, has_alpha)| {
+                    let rect = picture_pixels::crop_rect(src, crop)?;
+                    if rect.is_full(src) {
+                        return Some(None);
+                    }
+                    let data: krilla::Data = bytes.to_vec().into();
+                    Some(Some(Image::from_word_lossless(
+                        data,
+                        rect.size(),
+                        cs,
+                        has_alpha,
+                        rect.hash_tag(),
+                        move |b| picture_pixels::png_lossless(b, Some(rect)),
+                    )))
+                })
+            } else if bytes.starts_with(b"GIF8") {
+                picture_pixels::gif_lossless_info(bytes).and_then(|(src, has_alpha)| {
+                    let rect = picture_pixels::crop_rect(src, crop)?;
+                    if rect.is_full(src) {
+                        return Some(None);
+                    }
+                    let data: krilla::Data = bytes.to_vec().into();
+                    Some(Some(Image::from_word_lossless(
+                        data,
+                        rect.size(),
+                        krilla::image::ImageColorspace::Rgb,
+                        has_alpha,
+                        rect.hash_tag(),
+                        move |b| picture_pixels::gif_lossless(b, Some(rect)),
+                    )))
+                })
+            } else {
+                None
+            };
+            match native {
+                Some(Some(img)) => Some(img),
+                Some(None) => self.image(media),
+                None => self.cropped_raster_fallback(media, adjust, crop),
             }
-            if !adjust.is_identity() {
-                adjust.apply(&mut crop_px, true);
-            }
-            Some(Image::from_rgba8(crop_px, cw, ch))
-        });
+        } else {
+            self.cropped_raster_fallback(media, adjust, crop)
+        };
         self.images.insert(key, made.clone());
         made
+    }
+
+    fn cropped_raster_fallback(&self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, crop: [f32; 4]) -> Option<Image> {
+        let (w, h, px) = self.decode_media(media)?;
+        let rect = picture_pixels::crop_rect((w, h), crop)?;
+        let (cw, ch) = rect.size();
+        let mut crop_px = Vec::with_capacity((cw * ch * 4) as usize);
+        for row in rect.y0..rect.y0 + ch {
+            let start = ((row * w + rect.x0) * 4) as usize;
+            let end = (start + cw as usize * 4).min(px.len());
+            if start < end {
+                crop_px.extend_from_slice(&px[start..end]);
+            }
+        }
+        if !adjust.is_identity() {
+            adjust.apply(&mut crop_px, true);
+        }
+        Some(Image::from_word_lossless(
+            crop_px.into(),
+            (cw, ch),
+            krilla::image::ImageColorspace::Rgb,
+            true,
+            rect.hash_tag(),
+            picture_pixels::rgba_black_matte,
+        ))
     }
 
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
