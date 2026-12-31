@@ -8,4 +8,6 @@
 
 **Add few tests.** By default, check your work by running it, not by adding a test. Add layout tests only for rules measured in Word, and test whatever could lose or change part of a file. If a change breaks a test, decide whether the test or the change is wrong before editing either.
 
+**Clean up as you go.** When you add a rule measured in Word, remove any old workarounds in the same area that it replaces.
+
 Read [PLAN.md](PLAN.md) for decisions and direction. Record new decisions there as needed. Use [TODO.md](TODO.md) for current work and [REFERENCES.md](REFERENCES.md) for standards, tools, test data and submission rules.
