@@ -21,6 +21,8 @@ What produced the Word PDFs that Quire is measured against, what repeats in them
 
 Exact runs must use the same font files as Word: `FONTCONFIG_FILE=../quire-corpus/fonts/reference.conf`. Every file it adds matches Windows by hash.
 
+Since 31 December it holds exactly the 2,177 font files of the reference machine and none of this machine's own. Before, Quire could use Linux fonts that Word doesn't have (mostly Liberation, where Word took Times New Roman or Arial) and lacked fonts that Word has. The same build went from 423 to 457 exact documents through this alone, and one was lost.
+
 | Font | Version | SHA-256 | Font | Version | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
 | Arial | 7.07 | `edfbd22a3d08` | Cambria | 6.99 | `84e70ccc1664` |
