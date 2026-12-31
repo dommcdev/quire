@@ -423,6 +423,17 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     if level.symbol.is_none() && !text.is_empty() && text.chars().all(|ch| eng.shaper.takes_from_times(&style, ch)) {
         style = eng.shaper.times_style(&style);
     }
+    // The label's Chinese, Japanese and Korean characters take the East Asian font of the
+    // document too (its mixed letters are tried after the label's own font).
+    let east_style = if text.chars().any(crate::shape::is_east_asian) {
+        let c = doc.styles.resolve_char(para_style.as_deref(), &chars);
+        eng.shaper.east_asian_style(doc, &c, &style)
+    } else {
+        None
+    };
+    if let Some(east) = &east_style {
+        style.ea_family = Some(east.family);
+    }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let width = match symbol.and_then(|(f, raw)| {
         // The two default bullets, in design units (list probes 9802). Rounding to
@@ -447,12 +458,9 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
             // Its Chinese, Japanese and Korean characters count in their own font (measured in Word).
             // (A stand-in's own font doesn't.)
             let (mut asc, mut desc) = if symbol.is_some() { (eng.shaper.mark_metrics(&style).0, 0.0) } else { eng.shaper.label_metrics(&text, &style) };
-            if text.chars().any(crate::shape::is_east_asian) {
-                let c = doc.styles.resolve_char(para_style.as_deref(), &chars);
-                if let Some(east) = eng.shaper.east_asian_style(doc, &c, &style) {
-                    let (a, d) = eng.shaper.label_metrics(&text, &east);
-                    (asc, desc) = (asc.max(a), desc.max(d));
-                }
+            if let Some(east) = &east_style {
+                let (a, d) = eng.shaper.label_metrics(&text, east);
+                (asc, desc) = (asc.max(a), desc.max(d));
             }
             (asc, desc)
         }

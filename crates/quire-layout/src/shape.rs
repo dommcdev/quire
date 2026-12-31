@@ -104,6 +104,9 @@ const FILLER: char = '\u{7F}';
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawStyle {
     pub family: &'static str,
+    /// The font of the document's East Asian text, tried after `family` for letters it lacks
+    /// (for list labels, whose text isn't split into runs by script).
+    pub ea_family: Option<&'static str>,
     /// The requested font whose widths and line height `family` takes when standing in for it
     /// (see `metric_override`).
     pub metrics: Option<&'static str>,
@@ -791,6 +794,7 @@ impl Shaper {
         let width = run_width_scale(c.scale);
         let style = DrawStyle {
             family,
+            ea_family: None,
             metrics: self.fonts.metrics_key(&name, family),
             size,
             bold: c.bold.unwrap_or(false),
@@ -995,8 +999,9 @@ impl Shaper {
                 let joins = matches!(st.font_name(), "arial" | "calibri");
                 let own = has_own_symbols(&st);
                 let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
+                let symbol_family = self.fonts.resolve("Segoe UI Symbol");
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
-                    intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
+                    intern(DrawStyle { family: symbol_family, metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
                 let mut lacked = Vec::new();
                 let mut math_chars = Vec::new();
@@ -1400,7 +1405,7 @@ impl Shaper {
                 b.push(StyleProperty::FontFeatures(style_features(st)), r.clone());
                 complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
-                    StyleProperty::FontFamily(family_stack(st.family, st.metrics)),
+                    StyleProperty::FontFamily(family_stack(st.family, st.metrics, st.ea_family)),
                     r.clone(),
                 );
                 east_asian_symbols(&mut b, &shape_text, r.clone(), st);
@@ -2762,7 +2767,7 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 fn east_asian_symbols(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
     let Some(face) = st.metrics.and_then(crate::metric_override::east_asian_face) else { return };
     for (at, part) in text[range.clone()].match_indices(|c| matches!(c, '\u{2100}'..='\u{2BFF}')) {
-        b.push(StyleProperty::FontFamily(family_stack(face, None)), range.start + at..range.start + at + part.len());
+        b.push(StyleProperty::FontFamily(family_stack(face, None, None)), range.start + at..range.start + at + part.len());
     }
 }
 
@@ -2773,7 +2778,7 @@ fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));
-    b.push_default(StyleProperty::FontFamily(family_stack(st.family, st.metrics)));
+    b.push_default(StyleProperty::FontFamily(family_stack(st.family, st.metrics, st.ea_family)));
     b.push_default(StyleProperty::FontSize(st.size));
     let weight = st.font_weight();
     if weight != 400.0 {
@@ -3276,9 +3281,12 @@ fn balances_spaces(doc: &Document) -> bool {
         }
 }
 
-fn family_stack(primary: &'static str, metrics: Option<&str>) -> FontFamily<'static> {
-    let mut v = Vec::with_capacity(FALLBACK.len() + 2);
+fn family_stack(primary: &'static str, metrics: Option<&str>, east: Option<&'static str>) -> FontFamily<'static> {
+    let mut v = Vec::with_capacity(FALLBACK.len() + 3);
     v.push(FontFamilyName::named(primary));
+    if let Some(east) = east.filter(|e| !e.eq_ignore_ascii_case(primary)) {
+        v.push(FontFamilyName::named(east));
+    }
     // (Before the others, whose symbols are narrower.)
     v.extend(metrics.and_then(crate::metric_override::east_asian_face).map(FontFamilyName::named));
     // Older versions of these lack letters that Word's have (Romanian's with a comma below).
