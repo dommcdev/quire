@@ -173,6 +173,12 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   6. **Narrow lane first-word skip (`r5lane_m15/14/12/11` 36/36 each, `r5lane2_m15/14` 36/36 each):** if a lane is narrower than the full column and the first word does not fit, skip that lane (trying the next lane or pushing below — mode 15 `Square` jumps to lowest overlapping bottom; `Tight`/`Through` and old-mode `Square bothSides` step by one line height). Exception: modes 14/12/11 single-sided `Square` (`side != bothSides`) still character-splits inside the lane.
   - *Unknown:* mixed font sizes/families on a line wrapped around a `Square` float (`q5mix` 7/56 lines off by 0.12–1.32 pt).
 
+- **Built: where text beside a picture or shape starts and ends in dots** (31 December, corrects point 1 for the horizontal). Of 576 lines and paragraphs beside objects, in modes 11 to 15 and columns that start between two dots, 521 are now right in all letters, 223 before.
+  - The object's position and width are each cut to whole twips. The edge text starts at, distance included, is rounded to dots **on the page**, halves up, not as column plus distance.
+  - The edge text ends at (an object on its right, or the text's right edge) is rounded **from the column**: `dots(column) + dots(end)`. Before Word 2013, right of an object, the end is instead the start's dot plus `dots(end - start)`.
+  - Between the two it is placed as a whole line of that width is (word-text.md rules 5 to 7), each part of a line by itself. A first-line indent counts in the first part with text only.
+  - Not covered: lines with tabs, fields, labels or hyphens beside objects (only their start is right), justified lines in more than one part, and frames and floating tables, whose edge still rounds from the column (`tdf109316_dropCaps` is exact that way). An object from VML seems to end one twip further right (`b1ed4a6b0228`, `n592908-frame`, `n592908-picture`).
+
 ### 3.2 Indents, alignments, and lists beside floats · *confirmed*
 - **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:parse_numbering`, `assign_lists_blocks`, `_label_pieces_for_out`
 - **Lab checks:** `r3_q12m15/14/12/11` (95/95 each), `r3q12b` (31/31), `r3_hang14` (21/21), `r3_hang15` (22/22), `r4_fix2*` (69/69 & 80/80), `r7listwrap_m15/14/12/11` (17/17 each)

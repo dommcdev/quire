@@ -616,13 +616,27 @@ impl Ctx<'_> {
         if text.is_empty() || st.hidden {
             return;
         }
-        let base = baseline - st.shift;
         let runs = self.engine.shaper.glyph_runs(text, st);
+        if st.fx.shadow.is_none_or(|s| !s.legacy) {
+            return self.draw_runs(s, text, st, x, baseline, across, &runs);
+        }
+        // Word draws each letter right after its shadow.
+        for run in &runs {
+            for glyph in &run.glyphs {
+                self.draw_runs(s, text, st, x, baseline, across, &[quire_layout::GlyphRunOut { glyphs: vec![glyph.clone()], ..run.clone() }]);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_runs(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, across: Option<[f32; 4]>, runs: &[quire_layout::GlyphRunOut]) {
+        let base = baseline - st.shift;
         let sx = st.scale_x;
-        // Copies (shadows, relief) are drawn as glyph outlines, so they add no text to the text layer.
+        // Copies (shadows, relief) are drawn as glyph outlines, so they add no text to the text layer;
+        // Word writes only `w:shadow` as text.
         // The paints are asked for with what puts something on the page into the glyphs' space.
         let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: &dyn Fn(Transform) -> Option<Fill>, stroke: &dyn Fn(Transform) -> Option<Stroke>, outlined: bool| {
-            for run in &runs {
+            for run in runs {
                 let Some((font, _)) = self.font(&run.font, st) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
                 // Normalize by the printed size to keep the layout advances in points.
@@ -703,7 +717,7 @@ impl Ctx<'_> {
         // which are hidden under the letters where they overlap them) or imprint (down right).
         let fx = &st.fx;
         if let Some(sh) = fx.shadow {
-            draw_pass(s, sh.dx, sh.dy, &|_| fill(sh.color, sh.alpha), &|_| None, true);
+            draw_pass(s, sh.dx, sh.dy, &|_| fill(sh.color, sh.alpha), &|_| None, !sh.legacy);
         }
         let grey = Rgb(0x999999);
         // Grey copies first, then black ones over them.
@@ -747,7 +761,7 @@ impl Ctx<'_> {
                     // (Poppler strokes text with a gradient in black, but not paths.)
                     draw_pass(s, 0.0, 0.0, &fill, &|_| None, false);
                     s.set_fill(None);
-                    for run in &runs {
+                    for run in runs {
                         for glyph in run.outlines().into_iter().flatten() {
                             compound_outline(s, &glyph, |[px, py]| [x + px * sx, base + py], &stroke, o);
                         }

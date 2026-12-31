@@ -17,7 +17,7 @@ fn colour(from: &str, mods: &[(&str, u32)], is: [i32; 3]) {
     let mods: String = mods.iter().map(|(m, v)| format!(r#"<w14:{m} w14:val="{v}"/>"#)).collect();
     let fill = props(&format!(r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="{from}">{mods}</w14:srgbClr></w14:solidFill></w14:textFill>"#)).text_fill.unwrap();
     let got = [fill.color.0 >> 16, fill.color.0 >> 8 & 255, fill.color.0 & 255].map(|c| c as i32);
-    assert!(got.iter().zip(is).all(|(a, b)| (a - b).abs() <= 2), "{got:?} is not {is:?}");
+    assert_eq!(got, is);
 }
 
 #[test]
@@ -28,6 +28,11 @@ fn colours_change_as_in_word() {
     colour("F79646", &[("tint", 77_000), ("satMod", 180_000)], [255, 170, 101]);
     colour("4F81BD", &[("satMod", 300_000)], [0, 119, 255]);
     colour("F79646", &[("lumMod", 60_000), ("lumOff", 40_000)], [250, 192, 144]);
+    // Halves go either way, as Word counts in 100,000ths of linear light.
+    colour("4F81BD", &[("lumMod", 75_000), ("lumOff", 25_000)], [123, 161, 205]);
+    colour("FFFFFF", &[("lumMod", 50_000)], [127, 127, 127]);
+    colour("210E72", &[("satMod", 200_000)], [2, 0, 164]);
+    colour("ED7D31", &[("shade", 50_000), ("satMod", 350_000)], [255, 56, 0]);
 }
 
 #[test]

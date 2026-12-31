@@ -460,6 +460,22 @@ pub fn dots_to_points(x: i32) -> f32 {
 }
 
 impl ParaLayout {
+    /// The part of line `li` between objects where `x` is, if there are any.
+    fn lane(&self, li: usize, x: f32) -> Option<(f32, f32)> {
+        self.lines[li].beside.iter().copied().find(|s| x < s.1)
+    }
+
+    /// `x` points from the column's edge in dots. Where text starts at an object's edge, that is
+    /// rounded on the page (measured in Word).
+    fn dots_at(&self, li: usize, x: f32) -> i32 {
+        self.lane(li, x).filter(|s| s.0.is_finite()).map_or_else(|| dots(from_points(x)), |_| self.dots_on_page(from_points(x)))
+    }
+
+    fn dots_on_page(&self, x: f64) -> i32 {
+        let column = from_points(self.column);
+        dots(column + x) - dots(column)
+    }
+
     /// The two indents round to 1/4096 pt independently, then to dots together.
     fn indent(&self, li: usize) -> f64 {
         snap(from_points(self.geom.left)) + if li == self.lead { snap(from_points(self.geom.first)) } else { 0.0 }
@@ -492,7 +508,12 @@ impl ParaLayout {
 impl ParaPlace {
     /// The label, like the text beside it, is printed relative to the rounded column edge.
     pub fn marker_x(&self, x: f32, turned: bool) -> f32 {
-        if turned { self.x + x } else { dots_to_points(self.edge() + dots(self.layout.marker_start(x))) }
+        if turned {
+            return self.x + x;
+        }
+        let (pl, start) = (&self.layout, self.layout.marker_start(x));
+        let beside = pl.lane(pl.lead, x).is_some_and(|s| s.0.is_finite());
+        dots_to_points(self.edge() + if beside { pl.dots_on_page(start) } else { dots(start) })
     }
 
     /// The text's left edge, in dots.
@@ -690,7 +711,7 @@ impl<'a> Printer<'a> {
         let (sh, geom, line) = (&pl.shaped, &pl.geom, &pl.lines[li]);
         let cl = &sh.clusters;
         let range = line.clusters.start as usize..line.clusters.end as usize;
-        let at = |x: f32| dots(from_points(x));
+        let at = |x: f32| pl.dots_at(li, x);
         let mut out = PrintedLine {
             first: range.start,
             edges: range.clone().map(|k| [at(pl.xs[k]), at(pl.xs[k] + pl.advs[k])]).collect(),
@@ -909,6 +930,42 @@ impl<'a> Printer<'a> {
         let mut printed = Vec::new();
         let mut done = 0;
         let count = pieces.len();
+        // Text alone beside objects is placed as a whole line is, but from their edges: the one it
+        // starts at is rounded on the page, the one it ends at from the column (measured in Word).
+        let lane_line = |piece: &Piece| -> Option<(i32, Line)> {
+            let (&first, &last) = (piece.clusters.first()?, piece.clusters.last()?);
+            let lane = pl.lane(li, pl.xs[first])?;
+            if geom.fill != 1.0 || li == pl.lead && pl.label.is_some() || line.hyphen || piece.clusters.len() != piece.glyphs.len()
+                || !matches!(geom.align, Align::Center | Align::Right | Align::Justify)
+            {
+                return None;
+            }
+            let inside = |k: &usize| pl.xs[*k] < lane.1 && (!lane.0.is_finite() || pl.xs[*k] > lane.0 - 0.01);
+            let others = range.clone().filter(inside).filter(|&k| pl.advs[k] != 0.0).any(|k| k < first || k > last);
+            let more = |k: usize| (pl.advs[k] - cl[k].adv).abs() > 0.0002;
+            let stretched = piece.clusters.iter().any(|&k| more(k));
+            if others || piece.clusters.iter().zip(&piece.glyphs).any(|(&k, g)| more(k) && !g.space)
+                || stretched && (geom.align != Align::Justify || piece.glyphs[0].space)
+            {
+                return None;
+            }
+            let own = if li == pl.lead && pl.lane(li, pl.xs[range.start]) == Some(lane) { from_points(geom.first).max(0.0) } else { 0.0 };
+            let start = if lane.0.is_finite() { (from_points(lane.0) + own).max(indent) } else { indent };
+            if geom.align == Align::Justify && (from_points(pl.xs[first]) - start).abs() > 0.1 {
+                return None;
+            }
+            let edge = from_points(pl.width) - from_points(geom.right);
+            let end = if lane.1.is_finite() { from_points(lane.1).min(edge) } else { edge };
+            let left_dot = if lane.0.is_finite() && start > indent { pl.dots_on_page(start) } else { left };
+            // Before Word 2013 the room right of an object is its own width in dots, not from edge to edge.
+            let end_dot = if geom.legacy && lane.0.is_finite() { left_dot + dots(end - start) } else if end < edge { dots(end) } else { right };
+            let align = match geom.align {
+                Align::Center => Side::Center,
+                Align::Right => Side::Right,
+                _ => Side::Justify,
+            };
+            Some((left_dot, Line { width: end - start, end: end_dot - left_dot, align, last: !stretched, mode15: !geom.legacy }))
+        };
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
         let mut last_end: Option<i32> = None;
@@ -943,6 +1000,8 @@ impl<'a> Printer<'a> {
                 };
                 let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
                 left + quire_place::place(&piece.glyphs, &line, &mut printed)
+            } else if let Some((left, line)) = lane_line(piece) {
+                left + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else {
                 // Spaces are as wide as they were made for the line.
                 let glyphs: Vec<Glyph> = piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
@@ -951,8 +1010,10 @@ impl<'a> Printer<'a> {
                 }).collect();
                 let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
+                // (A tab stop counts from the column, not from the object's edge.)
+                let off = if tab.is_none() { f64::from(pl.dots_at(li, stop) - dots(from_points(stop))) } else { 0.0 };
                 let stop = if note_delta != 0 { ((from_points(stop) + f64::from(note_delta)) * quire_place::DOT) as f32 } else { stop };
-                let mut x = quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
+                let mut x = quire_place::place_after_tab(&glyphs, from_points(stop) + off, side, &mut printed);
                 if li == pl.lead && start == range.start && let Some((label, lx)) = &pl.label {
                     let marker = pl.marker_start(*lx);
                     if label.suffix == numbering::Suffix::Tab {

@@ -2211,8 +2211,13 @@ impl Ctx<'_> {
                     if (refers || unfilled()) && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
                         page_ref = Some((codes.len(), String::new(), None));
                     }
-                    if field_depth == 1 {
-                        let mut it = instr.split_whitespace();
+                    // (A table of contents begins in the paragraph of its first link.)
+                    let code = match codes.last() {
+                        Some(c) if field_depth == 2 && c.0.trim_start().starts_with("HYPERLINK") && self.text.tocs.iter().any(|t| t.contains(&cp)) => Some(&c.0),
+                        _ => (field_depth == 1).then_some(&instr),
+                    };
+                    if let Some(code) = code {
+                        let mut it = code.split_whitespace();
                         match it.next().map(|w| w.to_ascii_uppercase()) {
                             Some(w) if w == "HYPERLINK" => {
                                 let target: Vec<&str> = it.filter(|w| !w.starts_with('\\')).collect();
@@ -2256,8 +2261,10 @@ impl Ctx<'_> {
                             p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));
                         }
                     }
-                    if field_depth == 0 {
+                    if field_depth <= 1 {
                         link = None;
+                    }
+                    if field_depth == 0 {
                         if let Some(code) = eq.take().filter(|_| EqField::is_one(&instr)) {
                             flush(&mut p, &mut buf, &cur);
                             p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &instr_props);

@@ -401,6 +401,9 @@ pub struct ParaLayout {
     pub lead: usize,
     /// Total height of the lines (no paragraph spacing).
     pub height: f32,
+    /// Where the column's left edge is on the page where text goes beside drawings, else 0: their
+    /// edges are rounded to dots on the page, not from the column.
+    pub column: f32,
     pub(crate) printed: crate::print::PrintedLines,
 }
 
@@ -534,6 +537,8 @@ pub struct Band {
     pub largest_only: bool,
     /// Part of a wrap polygon (tight/through).
     pub poly: bool,
+    /// Where the column's left edge is on the page, for a drawing.
+    pub column: f32,
 }
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
@@ -2054,7 +2059,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         tabs.sort_by_key(|t| t.cluster);
         tabs.dedup_by_key(|t| t.cluster);
     }
-    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top, printed: Default::default() }
+    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top, column: bands.iter().map(|b| b.column).fold(0.0, f32::max), printed: Default::default() }
 }
 
 #[cfg(test)]
@@ -2068,7 +2073,7 @@ mod tests {
         p.props.line = Some(LineSpacing::Exact(1200));
         let mut eng = crate::Engine::new();
         let doc = Document::default();
-        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false };
+        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false, column: 0.0 };
         let direct = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(0.0)]);
         let retried = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(50.0)]);
         assert_eq!(retried.advs, direct.advs);
@@ -2078,8 +2083,8 @@ mod tests {
     /// A line goes on right below an object across the whole width, also with a polygon beside it.
     #[test]
     fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
-        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false };
-        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true };
+        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false, column: 0.0 };
+        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true, column: 0.0 };
         assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, 480.0, 0.0, false), (53.7, vec![(0.0, 480.0)]));
     }
 
@@ -2092,6 +2097,7 @@ mod tests {
             right: 110.0,
             largest_only: false,
             poly: true,
+            column: 0.0,
         }];
         // Word places a line beside a tight contour according to its vertical center, rather than
         // treating any polygon that clips the line box's top or bottom as a full-height obstacle.
