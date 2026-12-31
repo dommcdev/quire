@@ -1095,7 +1095,8 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             let dash = if o.dash == LineDash::Solid { String::new() } else { format!("<a:prstDash val=\"{}\"/>", o.dash.name()) };
             let (rgb, alpha) = (o.color >> 8, (o.color & 255) * 100_000 / 255);
             let alpha = if alpha < 100_000 { format!("<a:alpha val=\"{alpha}\"/>") } else { String::new() };
-            format!("<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"{rgb:06X}\">{alpha}</a:srgbClr></a:solidFill>{dash}</a:ln>", units::pt_to_emu(o.width))
+            let (cap, join) = pen_xml(o.pen);
+            format!("<a:ln w=\"{}\"{cap}><a:solidFill><a:srgbClr val=\"{rgb:06X}\">{alpha}</a:srgbClr></a:solidFill>{dash}{join}</a:ln>", units::pt_to_emu(o.width))
         }),
         effects = blip_effects(&img.adjust).iter().map(|e| e.to_xml()).collect::<String>(),
         wrap = match img.anchor.as_ref() {
@@ -2755,7 +2756,8 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
                 (_, d) => format!("<a:prstDash val=\"{}\"/>", d.name()),
             };
             let w = (p.line_w * 12_700.0).round() as i64;
-            format!("<a:ln w=\"{w}\">{}{dash}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end, p.effects.head_size), end("tailEnd", p.effects.tail_end, p.effects.tail_size))
+            let (cap, join) = pen_xml(p.effects.pen);
+            format!("<a:ln w=\"{w}\"{cap}>{}{dash}{join}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end, p.effects.head_size), end("tailEnd", p.effects.tail_end, p.effects.tail_size))
         }
         None => "<a:ln><a:noFill/></a:ln>".to_owned(),
     };
@@ -2774,6 +2776,21 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
         geom_xml(&p.geom, p.effects.text_rect),
         p.fill.map_or("<a:noFill/>".to_owned(), solid)
     )
+}
+
+/// The attribute for the ends of an outline and the element for its corners, where they aren't Word's own.
+fn pen_xml(pen: LinePen) -> (&'static str, &'static str) {
+    let cap = match pen.cap {
+        PenEnd::Flat => "",
+        PenEnd::Round => " cap=\"rnd\"",
+        PenEnd::Sharp => " cap=\"sq\"",
+    };
+    let join = match pen.join {
+        PenEnd::Round => "",
+        PenEnd::Flat => "<a:bevel/>",
+        PenEnd::Sharp => "<a:miter lim=\"800000\"/>",
+    };
+    (cap, join)
 }
 
 /// Serializes a list of [`ShapePart`]s into a valid WordprocessingML grouped drawing (`wpg:wgp`).

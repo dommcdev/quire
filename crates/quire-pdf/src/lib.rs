@@ -20,7 +20,8 @@ use placed::PlacedGlyph;
 use quire_layout::math::Piece;
 use quire_layout::print::{Bar, PrintedLine, Printer};
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
-use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
+use quire_layout::geom::{Contour, Curve};
+use quire_model::{Document as Doc, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
 /// PDF em size and horizontal transform. For explicit character scaling
 /// Word rounds the em and average width to 600 dpi dots, then truncates
@@ -730,16 +731,8 @@ impl Ctx<'_> {
                     opacity,
                     width: o.width,
                     miter_limit: 10.0,
-                    line_cap: match o.pen.cap {
-                        PenEnd::Flat => LineCap::Butt,
-                        PenEnd::Round => LineCap::Round,
-                        PenEnd::Sharp => LineCap::Square,
-                    },
-                    line_join: match o.pen.join {
-                        PenEnd::Flat => LineJoin::Bevel,
-                        PenEnd::Round => LineJoin::Round,
-                        PenEnd::Sharp => LineJoin::Miter,
-                    },
+                    line_cap: line_cap(o.pen.cap),
+                    line_join: line_join(o.pen.join),
                     dash: (o.pen.dash != Default::default()).then(|| StrokeDash { array: quire_layout::geom::dash_pattern(o.pen.dash).iter().map(|d| d * o.width).collect(), offset: 0.0 }),
                 }
             });
@@ -996,7 +989,7 @@ impl Ctx<'_> {
                                 }
                                 Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
-                                Piece::Fill(pts) => draw_poly(s, [x, y], pts, true, Some(ink.0 << 8 | 0xFF), None),
+                                Piece::Fill(pts) => draw_poly(s, [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
                                 Piece::Line(pts, w) => {
                                     let mut pb = PathBuilder::new();
                                     for (i, p) in pts.iter().enumerate() {
@@ -1248,7 +1241,7 @@ impl Ctx<'_> {
             let paint = paint_u8((o.color >> 24) as u8, (o.color >> 16) as u8, (o.color >> 8) as u8);
             let opacity = NormalizedF32::new((o.color & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE);
             s.set_fill(None);
-            s.set_stroke(Some(Stroke { paint, opacity, width: o.width.max(0.25), line_join: krilla::paint::LineJoin::Round, ..Default::default() }));
+            s.set_stroke(Some(Stroke { paint, opacity, ..pen_stroke(o.pen, closed, &[], o.width.max(THINNEST)) }));
             for line in lines {
                 let mut pb = PathBuilder::new();
                 pb.move_to(line[0][0], line[0][1]);
@@ -1401,7 +1394,7 @@ impl Ctx<'_> {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
             let paths = quire_layout::geom::part_paths(part, pw, ph);
-            let lw = part.line_w.max(0.25);
+            let lw = part.line_w.max(THINNEST);
             let clip = part.effects.clip.and_then(|[cx, cy, cw, ch]| Rect::from_xywh(x + cx * w, y + cy * h, cw * w, ch * h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {
                 s.push_clip_path(c, &FillRule::NonZero);
@@ -1411,43 +1404,53 @@ impl Ctx<'_> {
                 self.picture_fill(s, m, part, &paths, px, py, pw.max(0.1), ph.max(0.1));
             }
             let gradient = quire_layout::geom::painted_gradient(part);
+            let closed = paths.iter().flatten().all(|c| c.closed || !c.stroke);
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                    draw_compound(s, [px, py], &mut contours.iter().map(|c| &c.points[..]), f);
+                    draw_compound(s, [px, py], &mut contours.iter().map(|c| (&c.points[..], &c.curves[..])), f);
                 } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
                     for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
-                        draw_compound(s, [px, py], &mut cut.iter().map(|c| &c[..]), col);
+                        draw_compound(s, [px, py], &mut cut.iter().map(|c| (&c[..], &[][..])), col);
                     }
                     contours.iter_mut().for_each(|c| c.fill = false);
                 }
-                for c in contours {
+                for c in &contours {
                     if c.fill && c.points.len() >= 3 {
                         if let Some(grad) = &gradient {
                             for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                                draw_poly(s, [px, py], &strip, true, Some(c.fill_mod.apply(col)), None);
+                                draw_poly(s, [px, py], &strip, &[], true, Some(c.fill_mod.apply(col)), None);
                             }
                         } else if let Some(f) = part.fill {
-                            draw_poly(s, [px, py], &c.points, true, Some(c.fill_mod.apply(f)), None);
+                            draw_poly(s, [px, py], &c.points, &c.curves, true, Some(c.fill_mod.apply(f)), None);
                         }
                     }
-                    if c.stroke
-                        && let Some(l) = part.line
-                    {
-                        let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects) };
-                        let dashes = quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw);
+                }
+                if let Some(l) = part.line {
+                    let pen = |closed| {
+                        let dashes = part.effects.dashes.as_deref().unwrap_or(quire_layout::geom::dash_pattern(part.effects.line_dash));
+                        (l, pen_stroke(quire_layout::geom::part_pen(part), closed, dashes, lw))
+                    };
+                    // One without arrow heads is a single path, whatever its pieces.
+                    if (part.effects.head_end, part.effects.tail_end) == Default::default() {
+                        contours.retain(|c| c.stroke);
+                        // (Not the letters of WordArt.)
+                        let pieces = if part.effects.text_path.is_some() { 1 } else { contours.len().max(1) };
+                        contours.chunks(pieces).for_each(|c| draw_outline(s, [px, py], c, None, Some(pen(closed))));
+                        continue;
+                    }
+                    for c in contours.iter().filter(|c| c.stroke) {
+                        let (points, heads) = if c.closed { (c.points.clone(), Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects) };
                         if !heads.is_empty()
-                            && let Some(shaft) = shaft(dashes.as_deref().unwrap_or(std::slice::from_ref(&points)), lw)
+                            && let Some(shaft) = shaft(quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw).as_deref().unwrap_or(std::slice::from_ref(&points)), lw)
                         {
-                            let heads = heads.iter().map(|h| clockwise(h.points.clone()));
-                            fill_outlines(s, [px, py], shaft.into_iter().chain(heads), l, FillRule::NonZero);
+                            let heads = heads.iter().map(|h| (&h.points[..], &h.curves[..]));
+                            fill_outlines(s, [px, py], shaft.iter().map(|q| (&q[..], &[][..])).chain(heads), l, FillRule::NonZero);
                             continue;
                         }
-                        match dashes {
-                            None => draw_poly(s, [px, py], &points, c.closed, None, Some((l, lw))),
-                            Some(dashes) => dashes.iter().for_each(|seg| draw_poly(s, [px, py], seg, false, None, Some((l, lw)))),
-                        }
+                        let curves = if heads.is_empty() { &c.curves[..] } else { &[] };
+                        draw_poly(s, [px, py], &points, curves, c.closed, None, Some(pen(closed)));
                         for head in heads {
-                            draw_poly(s, [px, py], &head.points, true, Some(l), None);
+                            draw_poly(s, [px, py], &head.points, &head.curves, true, Some(l), None);
                         }
                     }
                 }
@@ -1658,30 +1661,62 @@ fn paint(c: u32) -> (krilla::paint::Paint, NormalizedF32) {
     (paint_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
 }
 
-/// Lines from `[px, py]`, filled and stroked.
-fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, f32)>) {
+/// The thinnest outline of a shape or picture, in points (measured in Word).
+const THINNEST: f32 = 0.14;
+
+fn line_cap(end: PenEnd) -> LineCap {
+    match end {
+        PenEnd::Flat => LineCap::Butt,
+        PenEnd::Round => LineCap::Round,
+        PenEnd::Sharp => LineCap::Square,
+    }
+}
+
+fn line_join(end: PenEnd) -> LineJoin {
+    match end {
+        PenEnd::Flat => LineJoin::Bevel,
+        PenEnd::Round => LineJoin::Round,
+        PenEnd::Sharp => LineJoin::Miter,
+    }
+}
+
+/// The stroke of an outline `width` wide with `dashes` in line widths, still without its colour.
+fn pen_stroke(pen: LinePen, closed: bool, dashes: &[f32], width: f32) -> Stroke {
+    let (cap, join, dashes) = quire_layout::geom::outline_pen(pen, closed, dashes, width);
+    let dash = (!dashes.is_empty()).then_some(StrokeDash { array: dashes, offset: 0.0 });
+    Stroke { width, line_cap: line_cap(cap), line_join: line_join(join), dash, ..Default::default() }
+}
+
+/// An outline from `[px, py]`, filled and stroked.
+fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], curves: &[Curve], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
     if pts.len() < 2 {
         return;
     }
     let mut pb = PathBuilder::new();
-    for (i, p) in pts.iter().enumerate() {
-        if i == 0 {
-            pb.move_to(px + p[0], py + p[1]);
-        } else {
-            pb.line_to(px + p[0], py + p[1]);
-        }
+    let around = quire_layout::geom::box_corners(pts, closed);
+    trace(&mut pb, [px, py], around.as_ref().map_or(pts, |a| &a[..]), curves, closed);
+    paint_path(s, pb, fill_col, stroke_col);
+}
+
+/// The pieces of one path from `at`, filled and stroked together.
+fn draw_outline(s: &mut Surface, at: [f32; 2], contours: &[Contour], fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
+    if let [c] = contours {
+        return draw_poly(s, at, &c.points, &c.curves, c.closed, fill_col, stroke_col);
     }
-    if closed {
-        pb.close();
-    }
+    let mut pb = PathBuilder::new();
+    contours.iter().for_each(|c| trace(&mut pb, at, &c.points, &c.curves, c.closed));
+    paint_path(s, pb, fill_col, stroke_col);
+}
+
+fn paint_path(s: &mut Surface, pb: PathBuilder, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
     let Some(path) = pb.finish() else { return };
     let fill = fill_col.map(|f| {
         let (paint, opacity) = paint(f);
         Fill { paint, opacity, ..Default::default() }
     });
-    let stroke = stroke_col.map(|(l, lw)| {
+    let stroke = stroke_col.map(|(l, stroke)| {
         let (paint, opacity) = paint(l);
-        Stroke { paint, opacity, width: lw.max(0.25), ..Default::default() }
+        Stroke { paint, opacity, ..stroke }
     });
     if fill.is_none() && stroke.is_none() {
         return;
@@ -1693,39 +1728,49 @@ fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], closed: bool
 }
 
 /// Outlines filled together, with holes where they overlap.
-fn draw_compound(s: &mut Surface, at: [f32; 2], outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32) {
-    fill_outlines(s, at, outlines.map(<[_]>::to_vec), color, FillRule::EvenOdd);
+fn draw_compound<'a>(s: &mut Surface, at: [f32; 2], outlines: &mut dyn Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32) {
+    fill_outlines(s, at, outlines, color, FillRule::EvenOdd);
 }
 
 /// The outlines of straight strokes `width` wide, to fill as one with their arrow heads as Word
 /// does: viewers draw a thin stroke heavier. `None` if some have a corner.
-fn shaft(lines: &[Vec<[f32; 2]>], width: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+fn shaft(lines: &[Vec<[f32; 2]>], width: f32) -> Option<Vec<[[f32; 2]; 4]>> {
     let outline = |line: &Vec<[f32; 2]>| {
         let &[a, b] = &line[..] else { return None };
         let k = width / 2.0 / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-3);
         let (dx, dy) = ((a[1] - b[1]) * k, (b[0] - a[0]) * k);
-        Some(clockwise(vec![[a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy], [b[0] - dx, b[1] - dy], [a[0] - dx, a[1] - dy]]))
+        Some([[a[0] - dx, a[1] - dy], [b[0] - dx, b[1] - dy], [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]])
     };
     lines.iter().map(outline).collect()
 }
 
-/// An outline in the direction that lets several be filled as one where they overlap.
-fn clockwise(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    let next = points.iter().cycle().skip(1);
-    if points.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>() < 0.0 {
-        points.reverse();
+/// Adds the outline through `points` and along its `curves` to a path.
+fn trace(pb: &mut PathBuilder, [x, y]: [f32; 2], points: &[[f32; 2]], curves: &[Curve], closed: bool) {
+    let Some(first) = points.first() else { return };
+    pb.move_to(x + first[0], y + first[1]);
+    let mut curves = curves.iter().peekable();
+    let mut i = 1;
+    while let Some(p) = points.get(i) {
+        if let Some(c) = curves.next_if(|c| c.from + 1 == i)
+            && let Some(end) = points.get(c.to)
+        {
+            let [a, b] = c.control;
+            pb.cubic_to(x + a[0], y + a[1], x + b[0], y + b[1], x + end[0], y + end[1]);
+            i = c.to + 1;
+        } else {
+            pb.line_to(x + p[0], y + p[1]);
+            i += 1;
+        }
     }
-    points
+    if closed {
+        pb.close();
+    }
 }
 
-fn fill_outlines(s: &mut Surface, [px, py]: [f32; 2], outlines: impl Iterator<Item = Vec<[f32; 2]>>, color: u32, rule: FillRule) {
+fn fill_outlines<'a>(s: &mut Surface, [px, py]: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32, rule: FillRule) {
     let mut pb = PathBuilder::new();
-    for c in outlines.filter(|c| c.len() >= 3) {
-        pb.move_to(px + c[0][0], py + c[0][1]);
-        for p in &c[1..] {
-            pb.line_to(px + p[0], py + p[1]);
-        }
-        pb.close();
+    for (points, curves) in outlines.filter(|(points, _)| points.len() >= 3) {
+        trace(&mut pb, [px, py], points, curves, true);
     }
     if let Some(path) = pb.finish() {
         let (paint, opacity) = paint(color);
@@ -1737,7 +1782,7 @@ fn fill_outlines(s: &mut Surface, [px, py]: [f32; 2], outlines: impl Iterator<It
 
 /// The shadow and glow behind a part whose box is `(px, py, pw, ph)`.
 fn draw_shadow(s: &mut Surface, part: &quire_model::ShapePart, px: f32, py: f32, pw: f32, ph: f32) {
-    let lw = part.line_w.max(0.25);
+    let lw = part.line_w.max(THINNEST);
     if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
         let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
         let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
@@ -1746,11 +1791,11 @@ fn draw_shadow(s: &mut Surface, part: &quire_model::ShapePart, px: f32, py: f32,
         for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
             let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
             if path.len() > 1 {
-                draw_compound(s, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| &c.points[..]), color | 0xFF);
+                draw_compound(s, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| (&c.points[..], &c.curves[..])), color | 0xFF);
             }
             for c in &path {
                 let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
-                draw_poly(s, [px, py], &c.points, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
+                draw_poly(s, [px, py], &c.points, &c.curves, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then(|| (color | 0xFF, pen_stroke(quire_layout::geom::part_pen(part), c.closed, &[], lw))));
             }
         }
         s.pop();

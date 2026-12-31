@@ -223,6 +223,21 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
      - **Mode 15:** `free = max(0, inner_tw / 2.4 - C)` dots; vertical anchor offset `0` (`t`), `free / 2` (`ctr`), `free` (`b`). Pass the entire `free` (in twips) as extra `after` spacing on the last paragraph's last line (triggers the `below > 0` baseline branch of `word-text.md` rule 14).
      - **Modes 14/12/11:** content height acts **1 twip taller**: `old_free = max(0, (inner_tw - (C * 2.4 + 1)) / 2.4)` dots; unquantized offset `0` / `old_free / 2` / `old_free`; pass `old_free` as trailing `after` on the last line.
 
+### 3.8 Outlines: ends, corners and dashes · *built*
+Measured on 31 December 2026 in mode 15 with every combination (`build-objects/tools/pens_lab.py`: `pen_dml`, `pen_vml`, `dash_dml`, `dash_vml`, `presets_*`), all as predicted except the list of presets.
+- **DrawingML:** ends (`cap`) and corners as written, else from the theme's line style. Without a word the ends are flat (`0 J`) and the corners round (`1 j`).
+- **Presets that never have round corners:** 31, among them the plain arrows, most stars and the maths signs (`geom::MITRED`). They are mitred even with `<a:round/>`; `<a:bevel/>` works.
+- **VML and DOC:** a solid outline whose every part is closed has round ends (`1 J`) whatever `endcap` says; others are as written. Corners are round unless the shape or its type says otherwise, but `v:rect` is always mitred and `v:oval` always round. Built-in types in a DOC are mitred like their VML types (seen in real documents, not measured by type).
+- **Dashes** are PDF dashes in line widths. Round or square ends count as part of the dash: it is one width shorter and the gap one longer. Square ends on a closed outline are drawn flat, with the plain pattern.
+- The thinnest outline is 0.14 pt (3.6).
+
+### 3.9 Outlines: paths, curves and arrow heads · *built*
+Measured with every preset and with 255 heads (`presets_none`, `pen_*`, `head_*` in `build-objects/tools/pens_lab.py`). All heads agree but three with an extra zero-length step; all presets but the accent bar of the six accent callouts and one more outline.
+- **One path of the preset's definition is one PDF path**, with all its pieces, filled and stroked separately. Letters of WordArt and lines of page art are strokes of their own.
+- **Curves stay curves.** An arc is a Bézier curve for each quarter from its start and one for the rest. An upright rectangle goes from the bottom left along the bottom.
+- **VML ovals and round rectangles** go the other way round than DrawingML's, from the left end of the top.
+- **A straight line with heads** is filled: the shaft's outline, then the head at its start and the one at its end, each from the side on the line's right as seen from the tip. An open head's strokes end in two quarters, and their inner edges go on past each other to where the strokes start.
+
 ---
 
 ## Rules discovered that are NOT about pictures (for other builders)

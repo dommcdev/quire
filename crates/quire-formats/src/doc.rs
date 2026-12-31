@@ -1547,7 +1547,7 @@ impl Pictures<'_> {
         if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
             let color = b.color.rgb().map_or(0xFF, |c| c.0 << 8 | 0xFF);
             let width = b.size as f32 / 8.0;
-            adjust.outline = Some(PictureOutline { color, width, dash: LineDash::Solid });
+            adjust.outline = Some(PictureOutline { color, width, dash: LineDash::Solid, pen: OLD_PICTURE_PEN });
             effect = [units::pt_to_emu(width); 4];
         }
         if let Some(s) = shapes.first() {
@@ -1630,14 +1630,14 @@ impl Pictures<'_> {
                 let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
                 let width = shape.line_w as f32 / 12700.0;
                 effect = [units::pt_to_emu(width); 4];
-                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), ..shape.adjust }
+                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash, pen: OLD_PICTURE_PEN }), ..shape.adjust }
             }
             _ => shape.adjust,
         } };
         Some(Image {
             media,
-            cx: units::twips_to_emu((spa.right - spa.left).max(1)),
-            cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
+            cx: units::twips_to_emu((spa.right - spa.left).max(0)),
+            cy: units::twips_to_emu((spa.bottom - spa.top).max(0)),
             xfrm: [0, 0],
             effect,
             alt: None,
@@ -1765,6 +1765,9 @@ impl Pictures<'_> {
 }
 
 /// A WordArt shape `w` by `h` twips large, floating or in line, as the VML Word saves it as.
+/// Pictures have the sharp corners of a VML rectangle.
+const OLD_PICTURE_PEN: LinePen = LinePen { cap: PenEnd::Flat, join: PenEnd::Sharp, old: true };
+
 fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Option<Drawing> {
     let art = &s.art;
     let esc = |t: &str| crate::xml::escape(&t.replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n"));
@@ -2498,7 +2501,7 @@ impl Ctx<'_> {
             return Some(d);
         }
         let blocks = story.map(|&(a, b)| self.blocks(a, b.saturating_sub(1).max(a), &[])).unwrap_or_default();
-        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
+        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(0)), units::twips_to_pt((spa.bottom - spa.top).max(0)));
         let mut d = crate::docx::rich_text_box(&self.xml_doc, blocks, w, h);
         // COLORREF 0x00BBGGRR (palette/scheme/system colours fall back to black or white).
         let rgb = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
@@ -2531,7 +2534,7 @@ impl Ctx<'_> {
             ends.reverse();
         }
         let [(head_end, head_size), (tail_end, tail_size)] = ends;
-        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end, tail_end, head_size, tail_size, upright: Upright::WithInsets, ..Default::default() };
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, pen: shape.pen(), head_end, tail_end, head_size, tail_size, upright: Upright::WithInsets, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
         let (v_align, anchor) = match shape.text_anchor {
             1 | 4 => (VAlign::Center, "ctr"),

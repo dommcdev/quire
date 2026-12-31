@@ -54,7 +54,9 @@ fn tile(border: Border, size: f32) -> Arc<Drawing> {
         // Four diagonals join the thirds of the square. Word keeps the same
         // 0.14 pt stroke at 5, 12 and 20 pt, using the page border colour.
         let ink = border.color.rgb().unwrap_or(Rgb::BLACK).0 << 8 | 0xFF;
-        let d = "M 1 0 L 3 2 M 0 1 L 2 3 M 0 2 L 2 0 M 1 3 L 3 1";
+        let lines = ["M 1 0 L 3 2", "M 0 1 L 2 3", "M 0 2 L 2 0", "M 1 3 L 3 1"].map(|d| (3.0, 3.0, d.into(), false, true));
+        let mut stitches = part(WHOLE, Geom::Paths(lines.into()), None, Some(ink), 0.14);
+        stitches.effects.pen.cap = PenEnd::Sharp;
         vec![
             part(
                 WHOLE,
@@ -63,21 +65,18 @@ fn tile(border: Border, size: f32) -> Arc<Drawing> {
                 None,
                 0.0,
             ),
-            part(
-                WHOLE,
-                Geom::Paths(vec![(3.0, 3.0, d.into(), false, true)]),
-                None,
-                Some(ink),
-                0.14,
-            ),
+            stitches,
         ]
     } else if border.style == BorderStyle::Balloons3Colors {
         // Its ground is white, its lines 0.14 pt at any size, the strings behind the balloons.
         let path = |&(ink, line, d): &(u32, bool, &str)| {
             let fill = ink != 0x000000FF;
+            // Each string and outline is a stroke of its own.
+            let strokes = d.split('M').skip(1).filter(|_| line).map(|p| (3096.0, 3096.0, format!("M{p}").into(), false, true));
+            let paths = fill.then(|| (3096.0, 3096.0, d.into(), true, false)).into_iter().chain(strokes);
             part(
                 WHOLE,
-                Geom::Paths(vec![(3096.0, 3096.0, d.into(), fill, line)]),
+                Geom::Paths(paths.collect()),
                 fill.then_some(ink),
                 line.then_some(ink),
                 0.14,
