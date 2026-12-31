@@ -3741,3 +3741,19 @@ fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
     }
     if d.source_xml.contains("<v:group") { room } else { [0.0, 0.0, room[0] + room[2], room[1] + room[3]] }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The left side of an Arial A in WordArt 950 pt square, as Word printed it (`wm_letters`).
+    #[test]
+    fn straight_edges_of_wordart_bend_as_in_word() {
+        let edge = vec![vec![[17.913, 768.71], [148.425, 542.033], [278.938, 315.357], [409.45, 88.68]]];
+        let d = super::letter_path(&edge, true, |p| p).unwrap();
+        let got: Vec<f32> = d.split(' ').filter_map(|v| v.parse().ok()).collect();
+        for (got, word) in got.iter().zip([17.913, 768.71, 146.45, 540.92, 280.91, 316.49, 409.45, 88.68]) {
+            assert!((got - word).abs() < 0.03, "{d}");
+        }
+        // Without the stretching the handles stay where they are.
+        assert!(super::letter_path(&edge, false, |p| p).unwrap().contains("C 148.4250 542.0330"));
+    }
+}

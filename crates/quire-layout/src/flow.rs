@@ -1350,9 +1350,18 @@ fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
     }
 }
 
+/// Where something `size` long starts, centred from `lo` to `hi`: Word halves in 65536ths of a point,
+/// then rounds to whole twips (35 of the 37 cases a half twip off in `wmpos_*` and watermarks; the
+/// other two are on their side).
+fn centred(lo: f32, hi: f32, size: f32) -> f32 {
+    let fixed = |v: f32| ((v as f64 * 20.0).round() * 3276.8).round();
+    let (lo, hi) = (fixed(lo), fixed(hi));
+    (((lo + ((hi - lo - fixed(size)) / 2.0).floor()) / 3276.8).round() / 20.0) as f32
+}
+
 /// The room an aligned VML shape takes beyond its box, or that box on its side: up to the bounds of
-/// what's drawn, outline included and, but for WordArt, its shadow, in whole pixels of 0.75pt
-/// (measured in Word).
+/// what's drawn and its curves' handles, outline included and, but for WordArt, its shadow, in whole
+/// pixels of 0.75pt from the box's top left corner (measured in Word).
 fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> Option<[f32; 4]> {
     let [part] = &d.parts[..] else { return None };
     if !d.is_vml() {
@@ -1365,10 +1374,14 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
     let (sw, sh) = if d.on_side() { (h, w) } else { (w, h) };
     let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
     let mut room = [0.0f32; 4];
-    for p in crate::geom::part_paths(&part, w, h).iter().flatten().flat_map(|c| &c.points) {
+    for p in crate::geom::part_paths(&part, w, h).iter().flatten().flat_map(|c| c.points.iter().chain(c.curves.iter().flat_map(|c| &c.control))) {
         let past = [(w - sw) / 2.0 - p[0], (h - sh) / 2.0 - p[1], p[0] - (w + sw) / 2.0, p[1] - (h + sh) / 2.0];
         for i in 0..4 {
-            room[i] = room[i].max(((past[i] + half - 0.01) / 0.75).ceil() * 0.75);
+            let size = [0.0, 0.0, sw, sh][i];
+            let edge = past[i] + half - 0.01;
+            if edge > 0.0 {
+                room[i] = room[i].max(((size + edge) / 0.75).ceil() * 0.75 - size);
+            }
         }
     }
     if let Some(s) = part.effects.shadow.filter(|_| part.effects.text_path.is_none()) {
@@ -1803,6 +1816,7 @@ fn floating_images(
         }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
+            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) => centred(lo, hi, size),
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
             // Numeric offsets are whole twips by truncation toward zero (measured in Word).
@@ -8413,4 +8427,16 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
 fn float_table_y_align(f: &TableFloat, even: bool) -> (Option<PosAlign>, f32) {
     let sided = matches!(f.y_align, Some(PosAlign::Inside | PosAlign::Outside));
     (f.y_align.map(|al| al.on_page(even)), if sided && f.v_anchor == AnchorRel::Page { INSIDE_PAGE } else { 0.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Word's places of centred VML shapes a half twip off, in twips (`wmpos_*`).
+    #[test]
+    fn centred_shapes_round_half_twips_as_word_does() {
+        for (from, to, size, word) in [(0, 11_907, 6770, 2569), (0, 16_839, 492, 8173), (0, 16_839, 8040, 4399), (0, 16_839, 6144, 5348), (1417, 10_489, 3171, 4368), (1417, 10_489, 4713, 3596)] {
+            let pt = |v: i32| v as f32 / 20.0;
+            assert_eq!((super::centred(pt(from), pt(to), pt(size)) * 20.0).round() as i32, word);
+        }
+    }
 }
