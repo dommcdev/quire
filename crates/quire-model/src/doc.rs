@@ -2344,7 +2344,9 @@ pub struct Settings {
     pub no_leading: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.
     pub do_not_expand_shift_return: bool,
-    /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: use 5pt (100 twips) instead of 14pt for auto paragraph spacing.
+    /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: disable HTML auto spacing (use explicit
+    /// `w:before`/`w:after` instead, 0 if omitted) and make paragraph spacing cumulative
+    /// (`prev_after + next_before`) rather than collapsed (measured in Word, modes 11-15).
     pub do_not_use_html_auto_spacing: bool,
     /// `w:compat/w:doNotVertAlignCellWithSp`: a table cell with a floating object keeps to its top.
     pub dont_align_cell_with_float: bool,
