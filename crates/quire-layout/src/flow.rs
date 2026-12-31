@@ -6217,7 +6217,16 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
-        let own_before = kept_before.unwrap_or_else(|| space_left(g.before, self.above_after));
+        let own_before = if lead > 0 {
+            0.0
+        } else if let Some(b) = kept_before {
+            b
+        } else if !self.explicit_top || (self.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk) {
+            // Rule 16 (`word-text.md`): space before dropped at a page break still rounds in rule 14.
+            if g.cumulative_spacing { g.before } else { space_left(g.before, self.above_after) }
+        } else {
+            before
+        };
         let above_gap = self.y;
         self.y += before;
         let chain_y = self.y;
