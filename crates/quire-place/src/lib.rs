@@ -289,6 +289,12 @@ fn advances(len: usize, out: &mut Vec<i32>, glyph: impl Fn(usize) -> (f64, i32))
     }
 }
 
+/// The corrected width of a piece that fits in one printer correction window.
+pub fn single_window_width(exact: f64) -> Option<i32> {
+    let width = round(exact * SCALE);
+    (width <= CAP).then_some(width)
+}
+
 /// What widening a space by `more` dots adds to its starting advance (rule 7).
 pub fn stretch(more: f64) -> i32 {
     if more == 0.0 { 0 } else { round(more * SCALE) }

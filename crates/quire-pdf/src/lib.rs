@@ -981,8 +981,8 @@ impl Ctx<'_> {
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
                         let t = text.to_string();
-                        let x = printed.as_ref().and_then(|p| p.field_x.iter().find(|&&(obj, _)| obj == o.index).map(|&(_, x)| x as f32 * quire_place::DOT as f32)).unwrap_or(o.x);
-                        self.text(s, &t, &st, pp.x + x, baseline);
+                        let x = pp.text_object_x(printed.as_ref(), o.index, o.x);
+                        self.text(s, &t, &st, x, baseline);
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;

@@ -294,8 +294,8 @@ pub fn operations(
                 starts.push(part);
             }
         }
-        // At a cut within a line all leading spaces stand apart from the following text.
-        if i == part && i > line.start && c == ' ' {
+        // Leading spaces stand apart at the start of a line or operation, and after a tab.
+        if c == ' ' && (i == part || i > line.start && paragraph[i - 1] == '\t') {
             starts.push(
                 i + paragraph[i..line.end]
                     .iter()
