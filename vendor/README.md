@@ -7,9 +7,9 @@
 - `Glyph::placed` gives a glyph's `TJ` number and the run's `Tc`. Such runs start at a plain PDF position, and krilla calculates nothing.
 - `PageSettings::with_rgb_group` makes the page a transparency group, as in every PDF from Word. Renderers mix the edges of letters slightly differently inside one.
 - `Font::new_with_widths` replaces the widths in `/Widths`. Ordinary runs in that font take them into account and stay where they were.
-- `Image::from_jpeg_reencoded` runs Quire's JPEG codec on the same deferred workers as other image processing.
-- `Image::from_jpeg_resized` and `Image::from_png_resized` run Quire's Word-exact downsampling codecs on those same deferred workers.
-- `Image::from_word_lossless` encodes lossless PNGs and GIFs on those deferred workers with Word's colour spaces, `/Indexed` palettes, 1-bit greyscale, and 1-bit/8-bit soft masks.
+- `Image::from_jpeg_reencoded` and `Image::from_word_jpeg` run Quire's Word-exact JPEG re-encoding, cropping, and downsampling codecs on the same deferred workers as other image processing.
+- `Image::from_word_lossless` encodes lossless, cropped, and downsampled rasters on those deferred workers with Word's colour spaces, `/Indexed` palettes, 1-bit greyscale, and 1-bit/8-bit soft masks.
+- A picture that can't be decoded stays blank instead of failing the whole document.
 
 Whatever uses none of these is written as before.
 

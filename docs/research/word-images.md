@@ -356,19 +356,22 @@ Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word 
   - Trigger downsampling iff **`1440 * source_px >= 275 * tw`** (`>= 275 dpi`; equality triggers).
   - Target pixel dimension: **`D = max(1, (5 * tw - 1) // 36)`** (explains `1440 tw → 199 px`, `720 tw → 99 px`, and small icons like `16×16 → 6×6`).
   - Plain raster pictures are never upscaled below the trigger. `w:defaultImageDpi`, `w:doNotCompressPictures`, and compatibility modes 14/11 had no effect in tested cases.
-- **Kernel regime switch (*confirmed*):** `max(source_W, source_H) <= 419` uses a 2-tap point-bilinear kernel with horizontal weights on an exact `1/2048` grid; `>= 420` uses a box/area average. Both use half-up 8-bit output rounding.
-- **Fixed-point scale (*likely*):** `S16 = floor(W * 65536 / D) / 65536` source pixels per destination pixel. Large-regime box average with `U(x) = x * S16` matches **11,987/11,988** RGB samples (`r2x_fl`, 1 miss by ±1) and **3,986/3,996** SMask samples (10 misses by ±1).
-- **Resampled RGBA (*likely*):** SMask resamples alpha directly; constant-row tests (`r2x_aconst`, 36/36) follow `round_half_up(rgb*a/255)` → resample → `floor(Q*255/a)` → `floor(U*a/255)` (varying `rgba_sparse`: 267/11,988 off by ±1).
-- **Unknown:** exact small-regime coordinate warp (`-0.7..+2.2` units of `1/2048` px vs `x * S16`), large-regime ±1 rounding ties, and resampled JPEG max-7-level diff (`r2x_lg_jpg`). Triggered resampling is refused in `predict_pixels.py`.
+- **Kernel regime switch (*confirmed*):** `max(vis_W, vis_H) <= 419` (visible cropped pixel span; `src` for uncropped) uses a 2-tap point-bilinear kernel with horizontal weights on an exact `1/2048` grid; `>= 420` uses separable horizontal-then-vertical 8-bit Fant area averaging (`step = (n << 16) / d`, `inv = (d << 16) / n`, `out[i] = ((acc * inv) + (1 << 31)) >> 32`, with `k1 = min(u1 >> 16, n)` so exact rational ratios like `500 -> 200` include the final pixel).
+- **Resampled RGBA (*confirmed*):** Half-up premultiply `(rgb * a + 127) / 255` → resample RGB and alpha independently → 16.16 unpremultiply `u = min(255, (q * ((255 << 16) / a)) >> 16)` → PDF floor premultiply `(u * a) / 255` with `/Matte [0 0 0]` `/SMask` (0 diffs across >11M samples on `p5large2`, `r2x_fl`, `r2x_lg_jpg`, and 16 real Word PDFs).
+- **Unknown:** exact small-regime coordinate warp (`-0.7..+2.2` units of `1/2048` px vs `x * S16`).
 
-### 4.6 Crops (`a:srcRect`) and pixel slicing · *confirmed (non-resampled RGB/RGBA)*
-- **Functions:** `predict_pixels.py:round_half_up`, `crop_axis`, `parse_docx` · **Lab checks:** `r3_p7_0/1/2`, `r3_p7b/c/d/f` (19/19), `r3_val_0`; blind seed `4104`.
+### 4.6 Crops (`a:srcRect`) and pixel slicing · *confirmed (non-resampled + large-regime crop+downsample)*
+- **Functions:** `predict_pixels.py:round_half_up`, `crop_axis`, `parse_docx` · **Lab checks:** `r3_p7_0/1/2`, `r3_p7b/c/d/f` (19/19), `r3_val_0`, `cds_b_only/t_only/t_int/l_only/tb_both/4side/outward/rgba` (8 lossless Word lab cases, 31 December 2026); blind seed `4104`.
 - For an axis of source length `N` and crop attributes `(a, b)` in `1/100000`:
   - `start0 = round_half_up(max(a, 0) / 100000 * N)`
   - `visible_C = round_half_up(N * (1 - max(a, 0)/100000 - max(b, 0)/100000))`
-  - Non-resampled output is the exact pixel slice `[y0 : y0 + visible_Cy, x0 : x0 + visible_Cx]` (both main RGB and RGBA `/SMask`). Pure outward crops keep all `N` source pixels; mixed crops slice only positive sides.
+  - Non-resampled output is the exact pixel slice `[y0 : y0 + visible_Cy, x0 : x0 + visible_Cx]` preserving Word's data format: Q75 JPEG for cropped JPEGs (`ImageCrop`, `23d7a0d6ece9`), lossless/black-matted PNG for cropped PNGs (`tdf107020`, `891e54be7bda`), `/Indexed` + 1-bit `/SMask` for cropped GIFs (`test_GIF_ImageCrop`). Pure outward crops keep all `N` source pixels; mixed crops slice only positive sides.
 - **Crop + downsampling trigger (*confirmed*):** per axis `1440 * S >= 275 * tw`, where `S = visible_C` (integer) for pure inward crops (`a >= 0, b >= 0`) and `S = V = N * (1 - a/100000 - b/100000)` (continuous virtual visible span) whenever either side is negative (`a < 0` or `b < 0`).
-- **Triggered crop output dimension (*confirmed*):** `max(1, floor((5 * tw * C_cont / V - 1) / 36))` where `C_cont = N * (1 - max(a, 0)/100000 - max(b, 0)/100000)` (reduces to `D(tw)` for inward crops; resampled pixels still refused).
+- **Triggered crop output dimension (*confirmed*):** `max(1, floor((5 * tw * C_cont / V - 1) / 36))` where `C_cont = N * (1 - max(a, 0)/100000 - max(b, 0)/100000)` (reduces to `D(tw)` for inward crops). Small-regime cropped pictures (`max(vis_W, vis_H) <= 419`, seen in `cds_4side` `344×314 -> 138×125`) use small-regime point bilinear and can differ by +1 on exact multiples of 36.
+- **Large-regime (`max(vis_W, vis_H) >= 420`) crop + downsampling (*confirmed 2-pass pipeline*):**
+  1. **Pass 1:** Fant box-resample the **full** uncropped source `(src_W, src_H)` to `full_W = round_half_up(src_W * dst_W / vis_W)`, `full_H = round_half_up(src_H * dst_H / vis_H)` (or `src` on an untriggered axis).
+  2. **Pass 2:** Extract `[dx, dx + span_x] × [dy, dy + span_y]` into `(dst_W, dst_H)` where `dx = x0 * dst_W / vis_W`, `dy = y0 * dst_H / vis_H`, `span_x = min(dst_W, full_W - dx)`, `span_y = min(dst_H, full_H - dy)`. Integer-aligned extracts (`cds_b_only`, `cds_t_int`, `cds_outward`, `fdo78659` header, `57e757ddb608`, `0e5c6808c5d5`) are exact slices with **0 diffs**; fractional offsets use 2D 1/2048-grid bilinear interpolation (`58ed99ccf865` 0/301,263 diffs, `00d25f3c445f` max diff 1 on 2/34,629 RGB + 6/11,543 SMask, `6e79159d76ac` max diff 1 on 85/45,696, `bede76b73840` max diff 2 on 0.06%).
+  - *Open residual:* on fractional top crops (`cds_t_only` row 0–1, `fdo78659` footer, `b110a46829b8`, `8f66a12ee20d`), small ±1..10 residuals remain at isolated edges where Pass 1/Pass 2 fixed-point rounding interacts.
 
 ### 4.7 Repeated media and rendered-pixel deduplication · *confirmed (rules measured; predictor refuses)*
 - **Lab checks:** `r3_p8_0`, `r3_p8b_0` (10/10 groups), `r3_p6a_0`, `r3_p9d_0`.
