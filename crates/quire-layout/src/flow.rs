@@ -1617,8 +1617,7 @@ fn floating_images(
                 if !p.effects.auto_fit_height || p.text_rot != 0.0 {
                     return None;
                 }
-                let half = if p.line.is_some() { p.line_w / 2.0 } else { 0.0 };
-                let ins = p.insets.map(|v| v + half);
+                let ins = p.text_room();
                 let iw = (w_new * x_rects[i].1 - ins[0] - ins[2]).max(4.0);
                 let th = if p.text.is_empty() {
                     0.0
@@ -1690,8 +1689,7 @@ fn floating_images(
         {
             // Turned text makes its box as wide as its lines need.
             let part = &d.parts[0];
-            let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
-            let ins = part.insets.map(|i| i + half);
+            let ins = part.text_room();
             let lw = (h - ins[1] - ins[3]).max(4.0);
             eng.shaper.vertical = true;
             w = whole(layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2]);
@@ -1704,14 +1702,11 @@ fn floating_images(
             && d.parts[0].text_rot == 0.0
         {
             let part = &d.parts[0];
-            let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
-            let ins = part.insets.map(|i| i + half);
+            let ins = part.text_room();
             let iw = (w * part.rect[2] - ins[0] - ins[2]).max(4.0);
             let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
             let need = th + ins[1] + ins[3];
-            // Only shrink top-anchored, wrapped text. Other alignments also
-            // require adjusting the shape's origin or width.
-            let shrink = part.v_align == VAlign::Top && (!part.no_wrap || fitted.is_some()) && part.text_rot == 0.0;
+            let shrink = (part.v_align == VAlign::Top || part.effects.text_box.is_some()) && (!part.no_wrap || fitted.is_some()) && part.text_rot == 0.0;
             let ph = h * part.rect[3];
             if need > ph + 0.5 || (shrink && need < ph - 0.5) {
                 let mut g = fitted.as_deref().unwrap_or(d).clone();
@@ -2321,9 +2316,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             pw *= r - l;
             ph *= b - t;
         }
-        // Text sits inside the outline too: half its width adds to each inset (Word).
-        let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
-        let mut ins = part.insets.map(|i| i + half);
+        let mut ins = part.text_room();
         // Text is upside down in a shape mirrored top to bottom, unless it stays upright (measured
         // in Word).
         let mut text_turn = part.rot + if part.flip_v { 180.0 } else { 0.0 };
@@ -2463,6 +2456,23 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             tmp = stacked_upwards(&tmp, th);
             dy = avail - th - dy;
         }
+        let top = py;
+        if part.effects.text_box.is_some() && text_turn == 0.0 && !turned {
+            // The box's top goes to the nearest whole twip. The room its text leaves is space after
+            // the last line, wherever the text is. Before Word 2013 the text takes a twip more, less
+            // half a step of the heights, which are rounded to 1/4096 pt (word-images.md 3.7).
+            let more = if legacy(doc) { 0.05 - 1.0 / 8192.0 } else { 0.0 };
+            py = (py * 20.0 + 0.505).floor() / 20.0;
+            let free = (avail - th - more).max(0.0);
+            dy = match part.v_align {
+                VAlign::Top => 0.0,
+                VAlign::Center => free / 2.0,
+                VAlign::Bottom => free,
+            };
+            if let (Some(Item::Para(last)), Some(Block::Para(_))) = (tmp.last_mut(), blocks.last()) {
+                last.after += free;
+            }
+        }
         // Turned text's lines run from the box's top or bottom inset, stacked from the right or left
         // one (measured in Word).
         let down = (part.text_rot - 90.0).abs() < 0.5;
@@ -2504,9 +2514,9 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             None
         };
         // The insets at the sides don't count, only the outline (measured in Word).
-        let backdrop = part.effects.grouped_text.filter(|_| rot == 0.0).map(|hidden| {
-            let side = half + hidden;
-            [px + side, py + ins[1], px + pw - side, py + ph - ins[3]]
+        let backdrop = part.effects.text_box.filter(|b| b.grouped && rot == 0.0).map(|b| {
+            let half = if part.line.is_some() { part.line_w } else { b.hidden_line } / 2.0;
+            [px + half, top + part.insets[1] + half, px + pw - half, top + ph - part.insets[3] - half]
         });
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, backdrop, sides });
     }

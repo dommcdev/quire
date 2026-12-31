@@ -3859,7 +3859,7 @@ impl Reader<'_> {
                 clip: None,
                 text_rect: None,
                 ink: None,
-                grouped_text: None,
+                text_box: None,
             };
 
             ShapePart {
@@ -5092,14 +5092,7 @@ impl Reader<'_> {
             }
             if sp.child("wps:txbx").is_some() {
                 part.effects.ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None)).map(|c| Rgb(c >> 8));
-                // Text keeps clear of an outline that isn't drawn too (measured in Word).
-                if part.line.is_none() {
-                    let width = self.dml_line_width(sp_pr, style).unwrap_or(0.0);
-                    part.insets = part.insets.map(|i| i + width / 2.0);
-                    part.effects.grouped_text = grouped.then_some(width / 2.0);
-                } else {
-                    part.effects.grouped_text = grouped.then_some(0.0);
-                }
+                part.effects.text_box = Some(TextBox { hidden_line: self.dml_line_width(sp_pr, style).filter(|_| part.line.is_none()).unwrap_or(0.0), grouped });
             }
         }
         Some(part)

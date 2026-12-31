@@ -3,7 +3,7 @@
 use quire_layout::Engine;
 use quire_model::*;
 
-fn pdf(grouped: Option<f32>) -> String {
+fn pdf(grouped: bool) -> String {
     // 187.45 by 33.28 pt with an outline of 0.75 pt.
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
@@ -22,7 +22,7 @@ fn pdf(grouped: Option<f32>) -> String {
         no_wrap: false,
         text_rot: 0.0,
         warp: None,
-        effects: ShapeEffects { grouped_text: grouped, ..Default::default() },
+        effects: ShapeEffects { text_box: Some(TextBox { hidden_line: 0.0, grouped }), ..Default::default() },
     };
     let drawing = Drawing { cx: 2_380_655, cy: 422_607, anchor: None, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "".into() };
     let mut p = Paragraph::default();
@@ -35,7 +35,7 @@ fn pdf(grouped: Option<f32>) -> String {
 
 #[test]
 fn has_an_empty_picture_behind_its_text() {
-    let grouped = pdf(Some(0.0));
+    let grouped = pdf(true);
     assert!(grouped.contains("/Width 518") && grouped.contains("/Height 70"));
-    assert!(!pdf(None).contains("/Subtype /Image") && !pdf(None).contains("/Subtype/Image"));
+    assert!(!pdf(false).contains("/Subtype /Image") && !pdf(false).contains("/Subtype/Image"));
 }

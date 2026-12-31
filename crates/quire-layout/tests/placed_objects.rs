@@ -104,3 +104,41 @@ fn text_starts_at_an_objects_edge_in_whole_twips_and_dots_of_the_page() {
         assert_eq!(start, Some(dot), "{margin} {x} {w} {dist}");
     }
 }
+
+#[test]
+fn text_boxes_keep_whole_twips_from_their_outline() {
+    // Word 16.0.20729: r5box_m15 (0.75 and 2.25 pt) and tdf104354 (3240 EMU), with an inset of 7.2 pt.
+    let Inline::Shape(d) = rectangle([914400, 914400], Anchor::default(), false) else { unreachable!() };
+    for (outline, twips) in [(9525, 151), (28575, 166), (3240, 147)] {
+        let mut part = d.parts[0].clone();
+        (part.insets, part.effects.text_box) = ([7.2; 4], Some(TextBox::default()));
+        (part.line, part.line_w) = (Some(0xFF), outline as f32 / 12700.0);
+        assert_eq!(part.text_room().map(|i| (i * 20.0).round()), [twips as f32; 4]);
+        (part.line, part.effects.text_box) = (None, Some(TextBox { hidden_line: part.line_w, grouped: false }));
+        assert_eq!(part.text_room().map(|i| (i * 20.0).round()), [twips as f32; 4]);
+    }
+}
+
+#[test]
+fn room_left_in_a_text_box_moves_its_last_baseline() {
+    // Word 16.0.20729: tdf129888dml, in Word 2010's mode, prints on dot 6277 (753.36 pt in the PDF, by
+    // its page's size). The 6 twips left are half a dot more than two: one lower with a little less.
+    let anchor = Anchor { y: 9425305, rel_x: AnchorRel::Page, rel_y: AnchorRel::Page, wrap: Wrap::None, ..Default::default() };
+    let Inline::Shape(d) = rectangle([192405, 180340], anchor, false) else { unreachable!() };
+    let mut d = (*d).clone();
+    let mut text = Paragraph::new("7", Default::default());
+    text.props = ParaProps { line: Some(LineSpacing::Exact(277)), space_before: Some(0), space_after: Some(0), ..Default::default() };
+    d.parts[0].text = vec![Block::para(text)];
+    d.parts[0].effects.text_box = Some(TextBox::default());
+    let mut p = Paragraph::new("", Default::default());
+    p.insert_object(0, Inline::Shape(Arc::new(d)), &Default::default());
+    let mut doc = Document { body: vec![Block::para(p)], ..Default::default() };
+    Arc::make_mut(&mut doc.settings).compat_mode = 14;
+    Arc::make_mut(&mut doc.final_section).page_h = 16838;
+    let layout = Engine::new().layout(&doc);
+    let baseline = layout.pages[0].items.iter().find_map(|it| match it {
+        Item::Shape { text, .. } => text[0].items.iter().find_map(|it| if let Item::Para(p) = it { Some(p.baseline(0)) } else { None }),
+        _ => None,
+    });
+    assert!((baseline.expect("text") - 753.24).abs() < 0.001, "{baseline:?}");
+}

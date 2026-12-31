@@ -254,7 +254,6 @@ pub(crate) fn text_box(part: &ShapePart, vml: bool, x: f32, y: f32, w: f32, h: f
         pw *= r - l;
         ph *= b - t;
     }
-    let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
-    let ins = part.insets.map(|i| i + half);
+    let ins = part.text_room();
     (px + ins[0], py + ins[1], pw - ins[0] - ins[2], ph - ins[1] - ins[3])
 }

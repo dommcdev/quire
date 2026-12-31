@@ -26,7 +26,7 @@ fn shape(ln: &str) -> (f32, Option<Rgb>) {
     ));
     let Block::Para(p) = &d.body[0] else { panic!() };
     let Inline::Shape(s) = &p.objects[0] else { panic!() };
-    (s.parts[0].insets[0], s.parts[0].effects.ink)
+    (s.parts[0].text_room()[0], s.parts[0].effects.ink)
 }
 
 #[test]

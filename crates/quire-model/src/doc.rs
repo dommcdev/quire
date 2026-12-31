@@ -246,6 +246,18 @@ impl Drawing {
 }
 
 impl ShapePart {
+    /// The room its text keeps from its sides, in points: its insets and the inside of its outline.
+    /// In Word 2010's text boxes all are whole twips, half the outline to the lower one from halfway
+    /// (measured in Word).
+    pub fn text_room(&self) -> [f32; 4] {
+        let line = if self.line.is_some() { self.line_w } else { self.effects.text_box.map_or(0.0, |b| b.hidden_line) };
+        if self.effects.text_box.is_none() {
+            return self.insets.map(|i| i + line / 2.0);
+        }
+        let half = (line * 10.0 - 0.505).ceil();
+        self.insets.map(|i| ((i * 20.0 + 0.505).floor() + half) / 20.0)
+    }
+
     /// Whether its text is WordArt that follows a line: an arch, a circle or a button's three lines.
     pub fn follows_path(&self) -> bool {
         !self.fit_text && matches!(self.warp.as_deref(), Some("textArchUp" | "textArchDown" | "textCircle" | "textButton"))
@@ -297,9 +309,18 @@ pub struct ShapeEffects {
     pub text_rect: Option<[f32; 4]>,
     /// The colour of its automatic text (the style's `a:fontRef`).
     pub ink: Option<Rgb>,
-    /// It's a DrawingML text box in a group or canvas, with half the width of an outline it has but
-    /// doesn't draw, in points. Word's PDF has an empty picture behind its text.
-    pub grouped_text: Option<f32>,
+    /// It's one of Word 2010's text boxes (`wps:txbx`), not VML's or a binary `.doc`'s.
+    pub text_box: Option<TextBox>,
+}
+
+/// What Word 2010's text boxes have of their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextBox {
+    /// The width in points of an outline that isn't drawn: the text keeps clear of it too (measured
+    /// in Word).
+    pub hidden_line: f32,
+    /// It's in a group or canvas. Word's PDF has an empty picture behind its text.
+    pub grouped: bool,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).

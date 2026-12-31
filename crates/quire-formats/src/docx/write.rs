@@ -2449,7 +2449,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
         no_wrap: false,
         text_rot: 0.0,
         warp: None,
-        effects: ShapeEffects::default(),
+        effects: ShapeEffects { text_box: Some(TextBox::default()), ..Default::default() },
     };
     Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: xml.into() }
 }
