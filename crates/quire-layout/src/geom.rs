@@ -449,6 +449,18 @@ fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], 
 mod text_rect_tests {
     use super::*;
 
+    /// The pens Word wrote for these outlines (research 3.8).
+    #[test]
+    fn pens_are_words() {
+        let pen = |cap, old| LinePen { cap, join: PenEnd::Round, old };
+        let of = |p, closed, d: &[f32]| { let (cap, _, dashes) = outline_pen(p, closed, d, 0.75); (cap, dashes) };
+        assert_eq!(of(pen(PenEnd::Flat, true), true, &[]), (PenEnd::Round, vec![]));
+        assert_eq!(of(pen(PenEnd::Flat, true), false, &[]), (PenEnd::Flat, vec![]));
+        assert_eq!(of(pen(PenEnd::Round, false), true, &[4.0, 3.0, 1.0, 3.0]), (PenEnd::Round, vec![2.25, 3.0, 0.0, 3.0]));
+        assert_eq!(of(pen(PenEnd::Sharp, false), false, &[4.0, 3.0]), (PenEnd::Sharp, vec![2.25, 3.0]));
+        assert_eq!(of(pen(PenEnd::Sharp, false), true, &[4.0, 3.0]), (PenEnd::Flat, vec![3.0, 2.25]));
+    }
+
     #[test]
     fn preset_text_rects_evaluate_the_definition_guides() {
         let rect = |name: &str| {
@@ -929,23 +941,56 @@ pub fn dash_pattern(dash: LineDash) -> &'static [f32] {
 
 /// The dashes of an outline with `effects`; `None` where it's solid.
 pub fn outline_dashes(pts: &[[f32; 2]], closed: bool, effects: &ShapeEffects, line_w: f32) -> Option<Vec<Vec<[f32; 2]>>> {
-    // Those of an upright box go from its bottom left corner along the bottom (measured in Word).
+    let around = dash_start(pts, closed);
+    let pts = around.as_ref().map_or(pts, |a| &a[..]);
+    match &effects.dashes {
+        Some(own) => Some(dash_by(pts, closed, own, line_w)),
+        None => (effects.line_dash != LineDash::Solid).then(|| dash_polyline(pts, closed, effects.line_dash, line_w)),
+    }
+}
+
+/// The presets of DrawingML whose corners Word never rounds, though the file asks for it (measured
+/// in Word with every preset).
+const MITRED: [&str; 31] = [
+    "bentUpArrow", "chevron", "cube", "downArrow", "ellipseRibbon", "ellipseRibbon2", "leftArrowCallout", "leftRightArrowCallout",
+    "leftUpArrow", "mathEqual", "mathMinus", "mathMultiply", "mathNotEqual", "mathPlus", "moon", "notchedRightArrow", "plus",
+    "quadArrowCallout", "rightArrow", "star10", "star12", "star16", "star24", "star32", "star4", "star5", "star8",
+    "stripedRightArrow", "upArrow", "upDownArrow", "upDownArrowCallout",
+];
+
+/// The pen of a part's outline.
+pub fn part_pen(part: &ShapePart) -> LinePen {
+    let pen = part.effects.pen;
+    let mitred = !pen.old && pen.join == PenEnd::Round && matches!(&part.geom, Geom::Preset(n, _) if MITRED.contains(&&**n));
+    LinePen { join: if mitred { PenEnd::Sharp } else { pen.join }, ..pen }
+}
+
+/// How an outline's pen is drawn: its ends, corners and dashes in points (all measured in Word).
+pub fn outline_pen(pen: LinePen, closed: bool, dashes: &[f32], line_w: f32) -> (PenEnd, PenEnd, Vec<f32>) {
+    let cap = match pen.cap {
+        _ if dashes.is_empty() && closed && pen.old => PenEnd::Round,
+        PenEnd::Sharp if closed && !dashes.is_empty() => PenEnd::Flat,
+        cap => cap,
+    };
+    // The ends that stick out are part of the dash.
+    let out = if cap == PenEnd::Flat { 0.0 } else { 1.0 };
+    let dashes = dashes.iter().enumerate().map(|(i, d)| if i % 2 == 0 { (d - out).max(0.0) } else { d + out } * line_w).collect();
+    (cap, pen.join, dashes)
+}
+
+/// The corners of an upright box as its dashes go: from the bottom left along the bottom (measured
+/// in Word).
+pub fn dash_start(pts: &[[f32; 2]], closed: bool) -> Option<[[f32; 2]; 4]> {
     let square = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 || (a[1] - b[1]).abs() < 0.01;
-    let around: [[f32; 2]; 4];
-    let mut pts = pts;
     if closed
         && let [a, b, c, d] = *pts
         && square(a, b) && square(b, c) && square(c, d) && square(d, a)
     {
         let (l, r) = (a[0].min(c[0]), a[0].max(c[0]));
         let (t, b) = (a[1].min(c[1]), a[1].max(c[1]));
-        around = [[l, b], [r, b], [r, t], [l, t]];
-        pts = &around;
+        return Some([[l, b], [r, b], [r, t], [l, t]]);
     }
-    match &effects.dashes {
-        Some(own) => Some(dash_by(pts, closed, own, line_w)),
-        None => (effects.line_dash != LineDash::Solid).then(|| dash_polyline(pts, closed, effects.line_dash, line_w)),
-    }
+    None
 }
 
 /// The outline of a picture in `(x, y, w, h)`, turned with it, and whether its lines are closed.

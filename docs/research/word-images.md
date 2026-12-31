@@ -223,6 +223,14 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
      - **Mode 15:** `free = max(0, inner_tw / 2.4 - C)` dots; vertical anchor offset `0` (`t`), `free / 2` (`ctr`), `free` (`b`). Pass the entire `free` (in twips) as extra `after` spacing on the last paragraph's last line (triggers the `below > 0` baseline branch of `word-text.md` rule 14).
      - **Modes 14/12/11:** content height acts **1 twip taller**: `old_free = max(0, (inner_tw - (C * 2.4 + 1)) / 2.4)` dots; unquantized offset `0` / `old_free / 2` / `old_free`; pass `old_free` as trailing `after` on the last line.
 
+### 3.8 Outlines: ends, corners and dashes · *built*
+Measured on 31 December 2026 in mode 15 with every combination (`build-objects/tools/pens_lab.py`: `pen_dml`, `pen_vml`, `dash_dml`, `dash_vml`, `presets_*`), all as predicted except the list of presets.
+- **DrawingML:** ends (`cap`) and corners as written, else from the theme's line style. Without a word the ends are flat (`0 J`) and the corners round (`1 j`).
+- **Presets that never have round corners:** 31, among them the plain arrows, most stars and the maths signs (`geom::MITRED`). They are mitred even with `<a:round/>`; `<a:bevel/>` works.
+- **VML and DOC:** a solid outline whose every part is closed has round ends (`1 J`) whatever `endcap` says; others are as written. Corners are round unless the shape or its type says otherwise, but `v:rect` is always mitred and `v:oval` always round. Built-in types in a DOC are mitred like their VML types (seen in real documents, not measured by type).
+- **Dashes** are PDF dashes in line widths. Round or square ends count as part of the dash: it is one width shorter and the gap one longer. Square ends on a closed outline are drawn flat, with the plain pattern.
+- The thinnest outline is 0.14 pt (3.6).
+
 ---
 
 ## Rules discovered that are NOT about pictures (for other builders)

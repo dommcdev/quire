@@ -3417,6 +3417,26 @@ impl Reader<'_> {
         }
     }
 
+    /// The ends and corners of a VML outline, its own or its type's. Rectangles and ovals have
+    /// corners of their own (measured in Word).
+    fn vml_pen(el: &El, types: &HashMap<String, El>) -> LinePen {
+        let own = el.child("v:stroke");
+        let part = |name: &str| own.and_then(|s| s.attr(name)).or_else(|| types.get(Self::vml_type(el)?)?.child("v:stroke")?.attr(name));
+        let cap = match part("endcap") {
+            Some("round") => PenEnd::Round,
+            Some("square") => PenEnd::Sharp,
+            _ => PenEnd::Flat,
+        };
+        let join = match (el.local(), part("joinstyle")) {
+            ("rect", _) => PenEnd::Sharp,
+            ("oval", _) => PenEnd::Round,
+            (_, Some("miter")) => PenEnd::Sharp,
+            (_, Some("bevel")) => PenEnd::Flat,
+            _ => PenEnd::Round,
+        };
+        LinePen { cap, join, old: true }
+    }
+
     fn vml_outline(&self, el: &El) -> Option<PictureOutline> {
         let parse_dash = |v: Option<&str>| -> LineDash {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
@@ -3447,7 +3467,8 @@ impl Reader<'_> {
             .and_then(units::parse_length_twips)
             .map(units::twips_to_pt)
             .unwrap_or(0.75);
-        Some(PictureOutline { color: rgb << 8 | alpha, width, dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))) })
+        let pen = Self::vml_pen(el, &self.vml_types);
+        Some(PictureOutline { color: rgb << 8 | alpha, width, dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))), pen })
     }
 
     /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
@@ -3668,7 +3689,7 @@ impl Reader<'_> {
             no_wrap: false,
             text_rot: 0.0,
             warp: None,
-            effects: ShapeEffects { gradient, gradient_blend, shadow, text_path, ..Default::default() },
+            effects: ShapeEffects { gradient, gradient_blend, shadow, text_path, pen: Self::vml_pen(shape, types), ..Default::default() },
         })
     }
 
@@ -3858,6 +3879,7 @@ impl Reader<'_> {
                 gradient_path: None,
                 text_path: None,
                 line_dash: outline.map_or(LineDash::Solid, |o| o.dash),
+                pen: outline.map_or_else(Default::default, |o| o.pen),
                 dashes: None,
                 head_end,
                 tail_end,
@@ -4463,7 +4485,8 @@ impl Reader<'_> {
             adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
             adjust.effects = self.picture_effects(sp_pr);
             if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
-                adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
+                let eff = self.dml_effects(Some(sp_pr), None);
+                adjust.outline = Some(PictureOutline { color, width, dash: eff.line_dash, pen: eff.pen });
             }
         }
         let mut effect = [0; 4];
@@ -4891,6 +4914,24 @@ impl Reader<'_> {
         (None, 0.0)
     }
 
+    /// The ends and corners of an outline: its own, or the theme's.
+    fn dml_pen(&self, sp_pr: &El, style: Option<&El>) -> LinePen {
+        let idx = style.and_then(|s| s.child("a:lnRef")).and_then(|r| r.int("idx")).unwrap_or(0) as usize;
+        let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
+        let lines = [sp_pr.child("a:ln"), themed];
+        let cap = match lines.iter().flatten().find_map(|l| l.attr("cap")) {
+            Some("rnd") => PenEnd::Round,
+            Some("sq") => PenEnd::Sharp,
+            _ => PenEnd::Flat,
+        };
+        let join = match lines.iter().flatten().flat_map(|l| l.elements()).map(|e| e.local()).find(|n| matches!(*n, "round" | "bevel" | "miter")) {
+            Some("bevel") => PenEnd::Flat,
+            Some("miter") => PenEnd::Sharp,
+            _ => PenEnd::Round,
+        };
+        LinePen { cap, join, old: false }
+    }
+
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
     fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
@@ -4905,6 +4946,7 @@ impl Reader<'_> {
         if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
             (eff.gradient, eff.gradient_path) = dml_gradient(g, &|gs| self.dml_color(gs, placeholder));
         }
+        eff.pen = self.dml_pen(p, style);
         if let Some(ln) = p.child("a:ln") {
             if let Some(d) = ln.child("a:prstDash") {
                 eff.line_dash = preset_dash(d.attr("val"));
