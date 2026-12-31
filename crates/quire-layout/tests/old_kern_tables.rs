@@ -53,3 +53,15 @@ fn a_replaced_font_is_shaped_only_with_ligatures() {
         }
     }
 }
+
+#[test]
+fn a_ligature_is_kerned_as_one_glyph() {
+    // Word's advance for the ff of "buffet" in Aptos 12: the pair of f and e would make it 59.
+    let props = CharProps { fonts: Fonts::all("Aptos"), size: Some(24), kern: Some(2), ligatures: Some(true), ..Default::default() };
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("buffet", Arc::new(props)))];
+    let layout = Engine::new().layout(&doc);
+    let para = layout.pages[0].items.iter().find_map(|item| if let Item::Para(p) = item { Some(p) } else { None }).unwrap();
+    let line = para.layout.printed(0);
+    assert_eq!(line.edges[4][0] - line.edges[2][0], 60);
+}

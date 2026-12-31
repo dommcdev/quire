@@ -650,7 +650,8 @@ impl Shaped {
         }
         let r = a.start as usize..a.end as usize;
         let old = if same_font(st, &self.styles[b.style as usize]) { kern_after(st, &self.text, r.clone()) } else { 0.0 };
-        let new = self.text[r].chars().next().map_or(0.0, |c| st.kern_pair(c, '-'));
+        let sign = st.ligature(&self.text, r.start).map(|l| l.0);
+        let new = sign.or_else(|| self.text[r].chars().next()).map_or(0.0, |c| st.kern_pair(c, '-'));
         let condensed = st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family));
         (new / condensed - old) * st.size
     }
@@ -2893,19 +2894,32 @@ fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
 
 /// The kerning between the letter at `r` in `text` and the one after it (em) in `st`'s font.
 fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
-    match (text[r.clone()].chars().next(), text[r.end..].chars().next()) {
-        _ if st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) => 0.0,
-        // (Not inside a ligature.)
-        _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
-        // (Before what a stand-in is condensed by.)
-        (Some(a), Some(b)) if st.kern => st.kern_pair(a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
-        _ => 0.0,
+    if !st.kern || st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) {
+        return 0.0;
     }
+    let (Some(mut a), Some(mut b)) = (text[r.clone()].chars().next(), text[r.end..].chars().next()) else { return 0.0 };
+    // A ligature has pairs of its own: Aptos kerns `e` after `ff` differently than after `f` (measured in Word).
+    if let Some((sign, own)) = st.ligature(text, r.start) {
+        if own.end > r.end {
+            return 0.0;
+        }
+        a = sign;
+    }
+    if let Some((sign, _)) = st.ligature(text, r.end) {
+        b = sign;
+    }
+    // (Before what a stand-in is condensed by.)
+    st.kern_pair(a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family))
 }
 
 impl DrawStyle {
     pub(crate) fn uses_legacy_pairs(&self) -> bool {
         self.legacy_kerning && self.metrics.is_some_and(crate::font_kerns::has_legacy)
+    }
+
+    /// The ligature that the letter at `at` in `text` is in: its sign in the pairs, and its bytes.
+    fn ligature(&self, text: &str, at: usize) -> Option<(char, std::ops::Range<usize>)> {
+        self.metrics.filter(|_| self.ligatures).and_then(|key| crate::ligatures::sign(key, self.bold, self.italic, text, at))
     }
 
     fn kern_pair(&self, a: char, b: char) -> f32 {
