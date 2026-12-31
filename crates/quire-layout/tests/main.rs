@@ -4,6 +4,7 @@
 mod field_advance;
 mod inline_pictures;
 mod kerning_across_runs;
+mod note_separator;
 mod numbering_tabs;
 mod old_kern_tables;
 mod own_width;

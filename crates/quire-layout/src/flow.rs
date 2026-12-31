@@ -5738,9 +5738,14 @@ impl<'a> Paginator<'a> {
                 let sh = &pp.layout.shaped;
                 let Some(c) = sh.clusters[line.clusters.start as usize..line.clusters.end as usize].iter().find(|c| c.kind == crate::shape::Kind::Object(o.index)) else { continue };
                 let st = &sh.styles[c.style as usize];
-                let (up, thick) = eng.shaper.strikeout(st);
+                // Word places the rule from the font's strikeout metrics in whole dots:
+                // thickness round(size/2048/0.12), bottom round((pos - size) likewise).
+                let (up, thick_pt) = eng.shaper.strikeout(st);
+                let scale = 1.0 / 0.12f32;
+                let thick = (thick_pt * scale + 0.5).floor().max(1.0);
+                let bottom = ((up - thick_pt) * scale + 0.5).floor();
                 let (x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
-                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
+                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * 0.12, w, h: thick * 0.12, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
             }
         }
         (h - before, lines)
