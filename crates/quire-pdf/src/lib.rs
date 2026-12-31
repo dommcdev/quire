@@ -58,6 +58,29 @@ fn to_dots(pt: f32) -> i32 {
     quire_place::dots(quire_place::from_points(pt))
 }
 
+/// A grid shape position in whole dots. Layout points are f32, so an exact half
+/// dot can arrive a few ten-thousandths off; those round to even like Word's ties.
+fn grid_dots(pt: f32) -> i32 {
+    let scaled = f64::from(pt) / quire_place::DOT;
+    let twice = scaled * 2.0;
+    if (twice - twice.round()).abs() < 1e-4 {
+        (twice.round() / 2.0).round_ties_even() as i32
+    } else {
+        to_dots(pt)
+    }
+}
+
+/// A grid shape's extent in whole dots, so both edges keep the same offset.
+fn grid_len(pt: f32) -> i32 {
+    (f64::from(pt) / quire_place::DOT).round() as i32
+}
+
+/// Whole-dot edges of a grid rectangle or line.
+fn grid_edges(x: f32, y: f32, w: f32, h: f32) -> [i32; 4] {
+    let (x0, y0) = (grid_dots(x), grid_dots(y));
+    [x0, x0 + grid_len(w), y0, y0 + grid_len(h)]
+}
+
 /// What placed letters are filled with.
 fn ink(st: &DrawStyle) -> Fill {
     let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
@@ -491,11 +514,6 @@ impl Ctx<'_> {
         s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
         s.draw_path(&path);
         s.pop();
-    }
-
-    /// A rectangle on Word's printer dot grid.
-    fn grid_bar(&self, s: &mut Surface, edges: [i32; 4], color: Rgb) {
-        self.table_bar(s, Bar { edges, color });
     }
 
     fn grid_pattern(&self, s: &mut Surface, edges: [i32; 4], pattern: ShadePattern) {
@@ -1124,9 +1142,9 @@ impl Ctx<'_> {
             match it {
                 Item::Rect { x, y, w, h, color, cell: Some(cell), .. } => cell.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
                 Item::Rect { x, y, w, h, color, cell: None, grid: false } => fill_rect(s, *x, *y, *w, *h, *color),
-                Item::Rect { x, y, w, h, color, cell: None, grid: true } => self.grid_bar(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *color),
+                Item::Rect { x, y, w, h, color, cell: None, grid: true } => self.table_bar(s, Bar { edges: grid_edges(*x, *y, *w, *h), color: *color }),
                 Item::Pattern { x, y, w, h, pattern, grid: false } => fill_pattern(s, *x, *y, *w, *h, *pattern),
-                Item::Pattern { x, y, w, h, pattern, grid: true } => self.grid_pattern(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *pattern),
+                Item::Pattern { x, y, w, h, pattern, grid: true } => self.grid_pattern(s, grid_edges(*x, *y, *w, *h), *pattern),
                 Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), grid: false } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);
@@ -1138,7 +1156,7 @@ impl Ctx<'_> {
                             fill_rect(s, x, y, w, h, *color);
                         }
                     } else {
-                        self.grid_bar(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *color);
+                        self.table_bar(s, Bar { edges: grid_edges(*x, *y, *w, *h), color: *color });
                     }
                 }
                 Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
