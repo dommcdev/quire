@@ -831,20 +831,27 @@ impl<'a> Printer<'a> {
         }
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
+        let mut last_end: Option<i32> = None;
         for (i, piece) in pieces.iter().enumerate() {
             let start = piece.clusters[0];
             if let Some((obj, width)) = piece.note {
                 let layout_x = dots(from_points(pl.xs[start]));
-                let x = layout_x;
+                let trailing = (start + 1..range.end).all(|k| {
+                    cl[k].kind == Kind::Space || sh.text[cl[k].start as usize..].chars().next().is_some_and(|c| c == ' ')
+                });
+                let x = if matches!(geom.align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
                 out.field_x.push((obj, x));
                 out.edges[start - range.start] = [x, x + width];
                 note_pending = Some((x + width, start));
+                last_end = Some(x + width);
                 continue;
             }
             if let Some((printed_end, after)) = note_pending
                 && after + 1 == start
             {
-                note_delta = printed_end - dots(from_points(pl.xs[start]));
+                if piece.glyphs.iter().any(|g| !g.space) {
+                    note_delta = printed_end - dots(from_points(pl.xs[start]));
+                }
                 note_pending = None;
             }
             let x = if whole && geom.fill == 1.0 && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify) {
@@ -899,6 +906,9 @@ impl<'a> Printer<'a> {
                 x += advance;
             }
             done += printed.len();
+            if matches!(geom.align, Align::Left) {
+                last_end = Some(x);
+            }
         }
         out
     }
