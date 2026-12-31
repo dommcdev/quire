@@ -1314,7 +1314,7 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
     {
         return None;
     }
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, d.is_vml(), w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
     let max = (room - ins).max(4.0);
     let mut probe = Vec::new();
@@ -1420,12 +1420,13 @@ fn rel_sized(eng: &mut Engine, doc: &Document, obj: &Inline, a: &Anchor, fr: &Fr
         Inline::Image(i) => (i.cx, i.cy, i.effect_pad()),
         Inline::Shape(d) => {
             let drawn = a.rel_size != [None, None] && a.wrap == Wrap::None;
-            let drawn = drawn.then(|| drawn_room(eng, doc, d, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy))).flatten();
+            let (w, h) = d.size();
+            let drawn = drawn.then(|| drawn_room(eng, doc, d, w, h)).flatten();
             (d.cx, d.cy, drawn.unwrap_or(d.pad))
         }
         _ => return None,
     };
-    let inner = |rel: Option<_>, outer: units::Emu, pad: f32| if rel.is_some() { (outer - units::pt_to_emu(pad)).max(1) } else { outer };
+    let inner = |rel: Option<_>, outer: units::Emu, pad: f32| if rel.is_some() { units::pt_to_emu(((units::emu_to_pt(outer) - pad) * 20.0).round().max(1.0) / 20.0) } else { outer };
     let w = inner(a.rel_size[0], on_page(a.rel_size[0], cx, fr.w, fr.ml, fr.mr, false).unwrap_or(cx), pad[0] + pad[2]);
     let h = inner(a.rel_size[1], on_page(a.rel_size[1], cy, fr.h, fr.mt, fr.mb, true).unwrap_or(cy), pad[1] + pad[3]);
     if (w, h) == (cx, cy) {
@@ -1526,8 +1527,10 @@ fn floating_images(
         };
         let (mut w, mut h) = match &fp {
             Some(p) => (p.w, p.h),
-            None => (units::emu_to_pt(cx), units::emu_to_pt(cy)),
+            None => ((cx / 635) as f32 / 20.0, (cy / 635) as f32 / 20.0),
         };
+        // A box fitted to its text is whole twips large too, to the nearest (measured in Word).
+        let whole = |v: f32| (v * 20.0).round() / 20.0;
         let mut fitted: Option<Arc<Drawing>> = None;
         // A text box whose lines don't wrap (`bodyPr wrap="none"`) is as wide as its text whatever
         // its stored width. Text of several lines, by a break or because it's wider than the page
@@ -1542,7 +1545,7 @@ fn floating_images(
             if (d.parts[0].rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
                 turned = ((w - fit) / 2.0, (fit - w) / 2.0);
             }
-            w = fit;
+            w = whole(fit);
             let mut g = (**d).clone();
             g.cx = units::pt_to_emu(w);
             g.parts[0].no_wrap = false;
@@ -1647,8 +1650,8 @@ fn floating_images(
                 }
                 h
             };
-            w = w_new;
-            h = h_new;
+            w = whole(w_new);
+            h = whole(h_new);
             g.cx = units::pt_to_emu(w);
             g.cy = units::pt_to_emu(h);
             fitted = Some(Arc::new(g));
@@ -1663,7 +1666,7 @@ fn floating_images(
             let ins = part.insets.map(|i| i + half);
             let lw = (h - ins[1] - ins[3]).max(4.0);
             eng.shaper.vertical = true;
-            w = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2];
+            w = whole(layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2]);
             eng.shaper.vertical = false;
             let mut g = fitted.as_deref().unwrap_or(d).clone();
             g.cx = units::pt_to_emu(w);
@@ -1688,7 +1691,7 @@ fn floating_images(
                     // The only shape of a group bigger than it.
                     g.parts[0].rect[3] = need / h;
                 } else {
-                    h = need;
+                    h = whole(need);
                 }
                 g.cy = units::pt_to_emu(h);
                 fitted = Some(Arc::new(g));
@@ -1790,8 +1793,8 @@ fn floating_images(
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
-            // Floating pictures' numeric offsets are whole twips by truncation toward zero (measured in Word).
-            None => lo + if fp.is_some() { ((off / 635) as f32) / 20.0 } else { units::emu_to_pt(off) },
+            // Numeric offsets are whole twips by truncation toward zero (measured in Word).
+            None => lo + ((off / 635) as f32) / 20.0,
         };
         // Word has no alignment to a paragraph, nor to anything in a cell: the object, in a cell
         // with its effects, starts at its top (measured in Word).
@@ -1931,14 +1934,14 @@ fn floating_images(
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
         placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2], y1: y + h + pad[3], allow_overlap: a.allow_overlap, wrapped });
-        // Wrapping uses the raw offset, while the picture's drawn matrix truncates it to twips
-        // (measured in Word, as in header/footer banner pictures).
-        let raw_off_x = if fp.is_some() && a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
+        // Wrapping uses the raw offset, while the object is drawn at whole twips (measured in Word,
+        // as in header/footer banner pictures).
+        let raw_off_x = if a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
             units::emu_to_pt(a.x) - ((a.x / 635) as f32) / 20.0
         } else {
             0.0
         };
-        let raw_off_y = if fp.is_some() && a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
+        let raw_off_y = if a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
             units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
         } else {
             0.0
@@ -2166,7 +2169,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
 /// A locked canvas: Word draws it at its own size and stretches the picture, bounded by what's
 /// painted, over the drawing's box, with its text, outlines and effects (measured in Word).
 fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x, y): (f32, f32), src: Option<Pos>, layer: (bool, u32)) -> Item {
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let mut own = d.clone();
     (own.cx, own.cy) = (units::pt_to_emu(size[0]), units::pt_to_emu(size[1]));
     own.parts[0].effects.canvas = None;
@@ -2242,7 +2245,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
     if let Some(size) = d.parts.first().and_then(|p| p.effects.canvas) {
         return canvas_item(eng, doc, d, size, (x, y), src, layer);
     }
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;
     let mut bent = Vec::new();
@@ -2511,7 +2514,7 @@ fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
 
 /// Adds the hairlines that make a shaded horizontal rule look sunken (measured in Word).
 fn rule_edges(d: &mut Drawing, rule: HorizontalRule) {
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     if !rule.shaded || w <= 0.0 || h <= 0.0 {
         return;
     }
@@ -2559,9 +2562,9 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             }
             rule_edges(&mut d, rule);
             // It goes by where its line starts, a first-line indent moving it whole.
-            let y = baseline - units::emu_to_pt(d.cy) - d.pad[3];
+            let y = baseline - d.size().1 - d.pad[3];
             let first = if o.line as usize == pl.lead { g.first } else { 0.0 };
-            let free = pl.width - g.left - g.right - units::emu_to_pt(d.cx);
+            let free = pl.width - g.left - g.right - d.size().0;
             let dx = g.left + if g.bidi { -first } else { first } + free * match rule.align {
                 Align::Center => 0.5,
                 Align::Right => 1.0,
@@ -2578,7 +2581,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             dx += pad[0];
             dy += pad[1];
         }
-        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - units::emu_to_pt(d.cy) + dy, Some(src), INLINE));
+        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - d.size().1 + dy, Some(src), INLINE));
     }
 }
 
@@ -6101,7 +6104,7 @@ impl<'a> Paginator<'a> {
             let runs_over = para.objects.iter().any(|o| {
                 // (Pictures stay with the page; Word moves them up instead.)
                 let (a, h) = match o {
-                    Inline::Shape(d) => (d.anchor.as_ref(), units::emu_to_pt(d.cy)),
+                    Inline::Shape(d) => (d.anchor.as_ref(), d.size().1),
                     _ => (None, 0.0),
                 };
                 a.is_some_and(|a| a.rel_y == AnchorRel::Paragraph && a.align_y.is_none() && a.wrap != Wrap::None && !a.behind && h < room && top + units::emu_to_pt(a.y) + h > self.bottom + EPS)

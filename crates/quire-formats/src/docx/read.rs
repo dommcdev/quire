@@ -6101,11 +6101,11 @@ fn rel_size_block(b: &mut Block, sect: &Section, margins: PageMargins) {
 }
 
 /// A drawing's (width, height) in EMUs, effects included, with its relative sizes on an odd page
-/// applied.
+/// applied, whole twips to the nearest (measured in Word).
 fn rel_extent(a: &Anchor, s: &Section, margins: PageMargins, cx: i64, cy: i64) -> (i64, i64) {
     let (left, right, top, bottom) = margins;
     let share = |rel: Option<(RelSizeFrom, u32)>, own: i64, size: i32, start: i32, end: i32, down: bool| {
-        rel.map_or(own, |(from, pct)| from.length(size as f32, start as f32, end as f32, down, false) as i64 * 635 * pct as i64 / 100_000)
+        rel.map_or(own, |(from, pct)| (from.length(size as f32, start as f32, end as f32, down, false) as i64 * pct as i64 + 50_000) / 100_000 * 635)
     };
     (share(a.rel_size[0], cx, s.page_w, left, right, false), share(a.rel_size[1], cy, s.page_h, top, bottom, true))
 }

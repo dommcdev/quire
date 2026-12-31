@@ -1195,8 +1195,8 @@ impl Shaper {
                     let rule = d.rule().is_some();
                     ObjBox::Shape {
                         rule,
-                        w: if rule { 0.0 } else { units::emu_to_pt(d.cx) + pad[0] + pad[2] },
-                        h: units::emu_to_pt(d.cy) + pad[1] + pad[3],
+                        w: if rule { 0.0 } else { d.size().0 + pad[0] + pad[2] },
+                        h: d.size().1 + pad[1] + pad[3],
                         floating: d.anchor.is_some(),
                     }
                 }
@@ -2454,14 +2454,14 @@ impl Shaper {
     /// Room an in-line drawing takes beyond its box (left, top, right, bottom): that of its
     /// effects, and of letters standing out of an arch, a point clear of them (Word).
     pub(crate) fn drawing_pad(&mut self, doc: &Document, d: &Drawing) -> [f32; 4] {
-        let mut pad = d.room(units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+        let (w, h) = d.size();
+        let mut pad = d.room(w, h);
         if d.anchor.is_none()
             && let [part] = &d.parts[..]
             && let Some(path) = &part.effects.text_path
             && path.fit
             && path.runs_along()
         {
-            let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
             let Some(geom) = self.text_path_outlines(doc, part, path, w, h) else { return pad };
             let clear = if part.line.is_some() { 1.0f32.max(part.line_w / 2.0) } else { 0.5 };
             for [x, y] in crate::geom::part_paths(&ShapePart { geom, ..part.clone() }, w, h).into_iter().flatten().flat_map(|c| c.points) {
@@ -3564,7 +3564,7 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
 /// of 0.75pt, to the nearest one where there's no outline. A shape by itself takes all of it on its
 /// right and bottom (measured in Word).
 fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
-    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let (w, h) = d.size();
     let mut room = [0.0f32; 4];
     for part in &d.parts {
         let [x, y, pw, ph] = [part.rect[0] * w, part.rect[1] * h, part.rect[2] * w, part.rect[3] * h];

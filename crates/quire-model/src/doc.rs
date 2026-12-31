@@ -210,6 +210,12 @@ fn room(pad: [f32; 4], on_side: bool, w: f32, h: f32) -> [f32; 4] {
 }
 
 impl Drawing {
+    /// Its size in points: Word cuts both sides to whole twips (measured in Word).
+    pub fn size(&self) -> (f32, f32) {
+        let pt = |v: Emu| v.div_euclid(635) as f32 / 20.0;
+        (pt(self.cx), pt(self.cy))
+    }
+
     /// The room it takes beyond its box, in points: its effects', and that of being on its side.
     pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
         room(self.pad, self.on_side(), w, h)

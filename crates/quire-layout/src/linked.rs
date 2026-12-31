@@ -62,7 +62,8 @@ impl Chains {
                             if let Some(link) = &part.effects.link
                                 && !self.0.contains_key(&link.id)
                             {
-                                let (_, _, w, h) = text_box(part, d.is_vml(), 0.0, 0.0, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+                                let (w, h) = d.size();
+                                let (_, _, w, h) = text_box(part, d.is_vml(), 0.0, 0.0, w, h);
                                 let room = if turned(part) { [h.max(4.0), w] } else { [w.max(4.0), h] };
                                 self.0.insert(link.id.clone(), LinkedBox { part: part.clone(), room, next: Some(link.next.clone()), prev: None });
                                 order.push(link.id.clone());
