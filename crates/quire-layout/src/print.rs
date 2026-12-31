@@ -297,7 +297,7 @@ impl RuleGrid {
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, top_corners: [bool; 2] },
     Join { columns: RuleGrid, corner: bool },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
@@ -316,9 +316,29 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom } => {
+            Self::Across { columns, left, right, bottom, top_corners } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
-                bar(columns.column(x, 0.0) + ink(left) / 2, columns.column(x, w) - (ink(right) + 1) / 2, t, t + ink(h));
+                let b = t + ink(h);
+                let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
+                let (left, right) = (ink(left), ink(right));
+                let inner_left = l + left / 2;
+                let outer_left = inner_left - left;
+                let inner_right = r - (right + 1) / 2;
+                // At an outside top corner of unequal single strokes, Word
+                // uses the horizontal ink. When a layout dot remains unpainted,
+                // it emits the left piece separately (ordinary-joins-024).
+                let start = if top_corners[0] && dot(h) == ink(h) {
+                    outer_left
+                } else {
+                    if top_corners[0] {
+                        bar(outer_left, inner_left, t, b);
+                    }
+                    inner_left
+                };
+                bar(start, inner_right, t, b);
+                if top_corners[1] {
+                    bar(inner_right, inner_right + right, t, b);
+                }
             }
             Self::Join { columns, corner } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;

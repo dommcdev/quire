@@ -37,6 +37,7 @@ fn single_borders_on_letter() {
             left: 0.5,
             right: 0.5,
             bottom: false,
+            top_corners: [false; 2],
         },
         72.25,
         120.0,
@@ -128,6 +129,67 @@ fn floating_table_snaps_page_anchor_before_columns() {
         }
         strips.sort_unstable();
         assert_eq!(strips, expected);
+    }
+}
+
+#[test]
+fn unequal_single_strokes_use_horizontal_ink_at_top_corners() {
+    // Word ordinary-joins-020/-026. The blue sides start below the red
+    // corners. A 12-dot stroke reserves 13 dots and prints its left piece separately.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 14;
+    Arc::make_mut(&mut doc.final_section).margin_top = 1440;
+    Arc::make_mut(&mut doc.final_section).margin_left = 1440;
+    let mut table = Table::new(1, 1, 2400, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.indent = Some(70);
+    table.props.cell_margins.left = Some(0);
+    table.props.cell_margins.right = Some(0);
+    table.rows[0].props.height = Some((302, HeightRule::Exact));
+    let red = Rgb(0xFF0000);
+    let blue = Rgb(0x0000FF);
+    let sources: &[(u8, &[[i32; 4]])] = &[
+        (9, &[[625, 1625, 600, 609], [1625, 1629, 600, 609]]),
+        (
+            12,
+            &[
+                [625, 629, 600, 612],
+                [629, 1625, 600, 612],
+                [1625, 1629, 600, 612],
+            ],
+        ),
+    ];
+    for &(size, expected) in sources {
+        table.props.borders = Some(Borders {
+            top: Some(Border::single(size.into(), red)),
+            bottom: Some(Border::single(4, red)),
+            left: Some(Border::single(4, blue)),
+            right: Some(Border::single(4, blue)),
+            ..Default::default()
+        });
+        doc.body = vec![Block::Table(Arc::new(table.clone()))];
+        let layout = Engine::new().layout(&doc);
+        let mut corners = Vec::new();
+        for it in &layout.pages[0].items {
+            if let Item::Line {
+                x,
+                y,
+                w,
+                h,
+                style: rule @ (Rule::Across { .. } | Rule::Join { .. }),
+                color,
+                ..
+            } = it
+            {
+                rule.bars(*x, *y, *w, *h, *color, |bar| {
+                    if bar.edges[2] == 600 {
+                        assert_eq!(bar.color, red);
+                        corners.push(bar.edges);
+                    }
+                });
+            }
+        }
+        assert_eq!(corners, expected);
     }
 }
 

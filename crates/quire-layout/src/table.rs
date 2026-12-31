@@ -1694,6 +1694,17 @@ fn layout_table_inner(
                 offset: if page_float.is_some() { float_shift + at } else { offset(at) },
                 page_float,
             };
+            let top_corner = |at_left: bool, side: Option<Border>| {
+                if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
+                    return None;
+                }
+                let side = side.filter(|b| b.style == BorderStyle::Single && b.size > 0)?;
+                edges[..own_tops].iter().position(|&(top, _, y, from, to)| {
+                    y == 0.0 && (if at_left { from == x0 } else { to == x1 })
+                        && top.is_some_and(|b| b.style == BorderStyle::Single && b.size > 0 && b.size != side.size)
+                })
+            };
+            let (left_top, right_top) = (top_corner(true, left), top_corner(false, right));
             if paged {
                 edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
@@ -1768,6 +1779,7 @@ fn layout_table_inner(
                                 left: if from == x0 { edge_w(l) } else { 0.0 },
                                 right: if to == x1 { edge_w(r) } else { 0.0 },
                                 bottom: k == own_tops || k == own_tops + 4,
+                                top_corners: [left_top == Some(k), right_top == Some(k)],
                             }
                         } else {
                             Rule::Down {
@@ -1790,7 +1802,7 @@ fn layout_table_inner(
                             // bottom: changing order changes antialiased pixels.
                             if let Item::Line { x, y, w, style: Rule::Down { columns, top, corner, .. }, .. } = line {
                                 let left = pos == x0;
-                                if top > 0.0 {
+                                if top > 0.0 && if left { left_top.is_none() } else { right_top.is_none() } {
                                     let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { columns, corner: corner && ri == 0 }, grid: false };
                                     lines.insert(if left { before } else { lines.len() }, join);
                                 }
