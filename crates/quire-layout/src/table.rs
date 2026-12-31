@@ -259,7 +259,7 @@ fn sticks_out(it: &Item, x0: f32, x1: f32, dy: f32) -> bool {
 fn sunk(doc: &Document, it: &Item, by: f32) -> Item {
     match it {
         Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if *y < 0.01 => it.reshaped(*x, *y, *w, h + by),
-        Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
+        Item::Line { x, y, w, h, color, style, grid } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style, grid: *grid },
         it => table_offset(doc, it, 0.0, by),
     }
 }
@@ -298,7 +298,7 @@ impl RowOut {
         let ends = |y: f32| y > self.height - 2.0;
         let items = self.items.iter().map(|it| match it {
             Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if ends(y + h) => it.reshaped(*x, *y, *w, h + by),
-            Item::Line { x, y, w, h, color, style } if ends(y + h) && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
+            Item::Line { x, y, w, h, color, style, grid } if ends(y + h) && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style, grid: *grid },
             Item::Line { y, .. } if ends(*y) => table_offset(doc, it, 0.0, by),
             it => it.clone(),
         }).collect();
@@ -1645,6 +1645,7 @@ fn layout_table_inner(
                                 h: if horiz { t } else { len },
                                 color,
                                 style: Rule::Plain(style),
+                                grid: false,
                             });
                         }
                     };
@@ -1708,6 +1709,7 @@ fn layout_table_inner(
                             count,
                             horizontal,
                         },
+                        grid: false,
                     };
                     if horizontal {
                         lines.push(line);
@@ -1743,6 +1745,7 @@ fn layout_table_inner(
                         w: if horizontal { to - from } else { thickness },
                         h: if horizontal { thickness } else { to - from },
                         color,
+                        grid: false,
                         style: if !solid {
                             Rule::Plain(style)
                         } else if horizontal {
@@ -1775,7 +1778,7 @@ fn layout_table_inner(
                             if let Item::Line { x, y, w, style: Rule::Down { offset, top, corner, .. }, .. } = line {
                                 let left = pos == x0;
                                 if top > 0.0 {
-                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { offset, corner: corner && ri == 0 } };
+                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { offset, corner: corner && ri == 0 }, grid: false };
                                     lines.insert(if left { before } else { lines.len() }, join);
                                 }
                                 down.insert(if left { below } else { down.len() }, line);
@@ -1804,6 +1807,7 @@ fn layout_table_inner(
                         h: if horiz { t } else { len },
                         color,
                         style: Rule::Plain(style),
+                        grid: false,
                     });
                 }
             };

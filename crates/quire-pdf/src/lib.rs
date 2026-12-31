@@ -493,6 +493,18 @@ impl Ctx<'_> {
         s.pop();
     }
 
+    /// A rectangle on Word's printer dot grid.
+    fn grid_bar(&self, s: &mut Surface, edges: [i32; 4], color: Rgb) {
+        self.table_bar(s, Bar { edges, color });
+    }
+
+    fn grid_pattern(&self, s: &mut Surface, edges: [i32; 4], pattern: ShadePattern) {
+        let [x, y, w, h] = self.page.0.bar_f32(edges);
+        s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
+        fill_pattern(s, x, y, w, h, pattern);
+        s.pop();
+    }
+
     fn table_bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
         // Word rounds each component to three significant digits. For example
         // 0xBB becomes 0.733, which MuPDF renders as 186 rather than 187.
@@ -1110,15 +1122,26 @@ impl Ctx<'_> {
         let mut clipped = false;
         for it in visible() {
             match it {
-                Item::Rect { x, y, w, h, color, cell: Some(cell) } => cell.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
-                Item::Rect { x, y, w, h, color, cell: None } => fill_rect(s, *x, *y, *w, *h, *color),
-                Item::Pattern { x, y, w, h, pattern } => fill_pattern(s, *x, *y, *w, *h, *pattern),
-                Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style) } => {
+                Item::Rect { x, y, w, h, color, cell: Some(cell), .. } => cell.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
+                Item::Rect { x, y, w, h, color, cell: None, grid: false } => fill_rect(s, *x, *y, *w, *h, *color),
+                Item::Rect { x, y, w, h, color, cell: None, grid: true } => self.grid_bar(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *color),
+                Item::Pattern { x, y, w, h, pattern, grid: false } => fill_pattern(s, *x, *y, *w, *h, *pattern),
+                Item::Pattern { x, y, w, h, pattern, grid: true } => self.grid_pattern(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *pattern),
+                Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), grid: false } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);
                     }
                 }
-                Item::Line { x, y, w, h, color, style } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
+                Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), grid: true } => {
+                    if matches!(style.drawn(), quire_model::BorderStyle::Dotted | quire_model::BorderStyle::Dashed) {
+                        for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
+                            fill_rect(s, x, y, w, h, *color);
+                        }
+                    } else {
+                        self.grid_bar(s, [to_dots(*x), to_dots(x + w), to_dots(*y), to_dots(y + h)], *color);
+                    }
+                }
+                Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
                 Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
                     let media = media.clone();
                     self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);

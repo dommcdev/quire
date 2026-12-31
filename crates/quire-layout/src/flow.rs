@@ -150,7 +150,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     // (With the room above a line between them.)
     let gap_below = after.map_or(0.0, |a| a + takes_room(own.between).map_or(0.0, |b| b.space as f32));
     if !has_borders(own) {
-        return BorderJoin { gap_above, gap_below, ..Default::default() };
+        return BorderJoin { gap_above, gap_below, joined: joined_prev, ..Default::default() };
     }
     let top = if joined_prev { takes_room(own.between) } else { takes_room(own.top) };
     let bottom = if joined_next { None } else { takes_room(own.bottom) };
@@ -169,10 +169,10 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
 
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
 /// line casting it, right of the box from its top line down and below it from its left line on.
-fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out: &mut Vec<Item>) {
+fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], grid: bool, out: &mut Vec<Item>) {
     let width = |b: Option<Border>| b.map_or(0.0, edge_width);
     let (rw, bw) = (width(r), width(b));
-    let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
+    let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid });
     if r.is_some() {
         let top = y0 + width(t);
         push(x1, top, rw, y1 + bw - top);
@@ -415,9 +415,17 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, doc_tabs, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
 }
 
+/// Room Word leaves between a paragraph's text and the sides of its shading and borders, in dots.
+const SIDE_ROOM_DOTS: i32 = 12;
+
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
 /// of the borders' own spacing, in points (measured in Word).
 const SIDE_ROOM: f32 = 1.5;
+
+/// A border's gap to the text, in printer dots: `floor(space * 25 / 3)`.
+fn border_gap_dots(b: Border) -> i32 {
+    (b.space as f64 * 25.0 / 3.0 + 1e-9).floor() as i32
+}
 
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
 /// right). In a text frame a side with no border has no room to spare.
@@ -452,9 +460,9 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 #[allow(clippy::too_many_arguments)]
 fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
-    let chunk = &pl.lines[lines];
+    let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
-        return decor_box(pl, FREE, x, [top, bottom], [first, last], framed, join, out);
+        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, join, out);
     }
     // The part with a line's first text, and others with more of it.
     let parts = |l: &crate::LineBox| {
@@ -468,23 +476,27 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
     let dropped = chunk.iter().map(|l| l.height).sum::<f32>() > bottom - top + EPS;
     let mut y = top - if dropped { chunk[0].gap } else { 0.0 };
     let mut start = (top, true);
+    let mut start_line = lines.start;
     for (k, l) in chunk.iter().enumerate() {
+        let li = lines.start + k;
         let below = y + l.height;
         // Nor are they above a line that went below an object.
         if l.gap > 0.0 && !(k == 0 && dropped) {
             if k > 0 && start.0 < y {
-                decor_box(pl, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, join, out);
+                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, join, out);
             }
             start = (y + l.gap, k == 0);
+            start_line = li;
         }
         for &part in parts(l).iter().skip(1) {
-            decor_box(pl, part, x, [y + l.gap, below], [false; 2], framed, join, out);
+            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, join, out);
         }
         let end = k + 1 == chunk.len();
         if end || main(&chunk[k + 1]) != main(l) {
             let to = if end { bottom } else { below };
-            decor_box(pl, main(l), x, [start.0, to], [first && start.1, last && end], framed, join, out);
+            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, join, out);
             start = (to, false);
+            start_line = li + 1;
         }
         y = below;
     }
@@ -517,7 +529,7 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
     // A hanging first line (and its label) sits inside the box (Word).
     let hang = g.first.min(0.0);
@@ -543,35 +555,59 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
     let between = top_line.filter(|_| join.joined);
     // The line between two paragraphs of a box, and what's below it.
     let line_y = y0 + join.top_pad - join.top_line;
-    let mid = between.map(|t| line_y + edge_width(t));
     if let Some(c) = g.shading {
-        // (Not behind the lines.)
-        let (lx, rx) = (hx + l.map_or(0.0, edge_width), hx + hw - r.map_or(0.0, edge_width));
-        let mut rect = |from: f32, to: f32| {
-            if to > from {
-                out.push(Item::shading(lx, from, rx - lx, to - from, c, g.shade_pattern));
+        // Word draws paragraph shading on the 600 dpi printer grid, one line at a time
+        // (measured in Word). Its text edges plus 12 dots are stopped by the gap to a
+        // side border, and top and bottom borders stop it at their inner edges.
+        let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
+        let to_pt = crate::print::dots_to_points;
+        let gap = |side: Option<Border>| takes_room(side).map_or(0, border_gap_dots);
+        let first_line = lines.start.min(pl.lines.len().saturating_sub(1));
+        let parts = pl.lines[first_line].parts;
+        let top_dot = if !first {
+            quire_place::dots(quire_place::from_points(top))
+        } else if join.joined || join.gap_above != 0.0 {
+            quire_place::dots(quire_place::from_points(top - join.gap_above))
+        } else {
+            let base = parts.baseline(quire_place::from_points(top), 0.0);
+            let ptop = base - quire_place::dots(parts.ascent - parts.lead);
+            ptop - gap(top_line)
+        };
+        let bottom_dot = if last {
+            quire_place::dots(quire_place::from_points(bottom + join.gap_below)) + gap(bottom_line)
+        } else {
+            quire_place::dots(quire_place::from_points(bottom))
+        };
+        let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
+        let (l_dot, r_dot) = (dot(left), dot(left + w));
+        let left_dot = l_dot - room(b.left) - gap(b.left);
+        let right_dot = r_dot + room(b.right) + gap(b.right);
+        let mut rect = |from: i32, to: i32| {
+            if to > from && right_dot > left_dot {
+                out.push(Item::grid_shading(to_pt(left_dot), to_pt(from), to_pt(right_dot - left_dot), to_pt(to - from), c, g.shade_pattern));
             }
         };
-        let to = y1 - bottom_line.map_or(0.0, edge_width);
-        let from = mid.unwrap_or(y0 + top_line.map_or(0.0, edge_width));
-        // (The room above a line between it and the next one apart.)
-        let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
-        rect(from, to - room);
-        rect(to - room, to);
+        if join.joined {
+            let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0, |b| gap(Some(b))) } else { 0 };
+            rect(top_dot, bottom_dot - room);
+            rect(bottom_dot - room, bottom_dot);
+        } else {
+            rect(top_dot, bottom_dot);
+        }
     }
     let drawn = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
     let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line].map(drawn);
     if b.shadow {
-        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], out);
+        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], false, out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), out);
+    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), false, out);
 }
 
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
 /// bottom), and one across it with its top at `between`. Lines of two strokes make a box inside
 /// another; top and bottom lines go over the corners, where dotted and dashed ones are solid, and a
 /// line across stays inside the sides (measured in Word).
-fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], between: Option<(f32, Border)>, out: &mut Vec<Item>) {
+fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], between: Option<(f32, Border)>, grid: bool, out: &mut Vec<Item>) {
     let spare = |b: Option<Border>| b.map_or(0.0, |b| b.width_pt() - b.off_page().width_pt());
     (x1, y1) = (x1 - spare(sides[2]), y1 - spare(sides[3]));
     let [l, t, r, b] = sides.map(|b| b.map(Border::off_page));
@@ -596,7 +632,7 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
         let mut line = |from: f32, to: f32, style: BorderStyle| {
             if to > from {
                 let (x, y, w, h) = if horizontal { (from, at, to - from, thick) } else { (at, from, thick, to - from) };
-                out.push(Item::Line { x, y, w, h, color, style: crate::print::Rule::Plain(style) });
+                out.push(Item::Line { x, y, w, h, color, style: crate::print::Rule::Plain(style), grid });
             }
         };
         if matches!(b.style.drawn(), BorderStyle::Dotted | BorderStyle::Dashed) {
@@ -1926,12 +1962,12 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         "The picture can't be displayed."
     };
     let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
-    let line = |x: f32, y: f32, w: f32, h: f32| Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) };
+    let line = |x: f32, y: f32, w: f32, h: f32| Item::Line { x, y, w, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false };
     let mut items = vec![line(x, y, w, PX), line(x, y + h - PX, w, PX), line(x, y, PX, h), line(x + w - PX, y, PX, h)];
     // The icon's top-left corner: 4 by 5 cells of a page with a red cross.
     let (ix, iy, cw, ch) = (x + 7.0 * PX, y + 7.0 * PX, 3.5 * PX, 3.2 * PX);
     for (cx, cy, nx, ny, color) in [(0.0, 0.0, 4.0, 1.0, 0x808080), (0.0, 1.0, 1.0, 4.0, 0x808080), (2.0, 2.0, 1.0, 1.0, 0xFF0000), (1.0, 3.0, 1.0, 1.0, 0xFFCCCC)] {
-        items.push(Item::Rect { x: ix + cx * cw, y: iy + cy * ch, w: nx * cw, h: ny * ch, color: Rgb(color), cell: None });
+        items.push(Item::Rect { x: ix + cx * cw, y: iy + cy * ch, w: nx * cw, h: ny * ch, color: Rgb(color), cell: None, grid: false });
     }
     let props = CharProps { fonts: Fonts::all("Tahoma"), ..Default::default() };
     let mut style = eng.shaper.draw_style(doc, None, &props).0;
@@ -2540,7 +2576,7 @@ fn run_in_border(eng: &Engine, doc: &Document, para: &Paragraph, pl: &ParaLayout
     let (reach_l, reach_r) = side_reach(&borders, false);
     let left = x + indent(own.indent_left) + indent(own.indent_first).min(0.0) - reach_l;
     let below = bottom + line.space as f32 + edge_width(line);
-    box_lines([left, bottom, x + pl.width - indent(own.indent_right) + reach_r, below], [None, None, None, Some(line)], None, out);
+    box_lines([left, bottom, x + pl.width - indent(own.indent_right) + reach_r, below], [None, None, None, Some(line)], None, false, out);
 }
 
 /// The first of `blocks` that takes part in the layout.
@@ -3073,7 +3109,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
     match it {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
         Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } => it.reshaped(x + dx, y + dy, *w, *h),
-        Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
+        Item::Line { x, y, w, h, color, style, grid } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style, grid: *grid },
         Item::Image { x, y, w, h, media, crop, adjust, src, front, height } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: *adjust, src: src.clone(), front: *front, height: *height },
         Item::Shape { x, y, w, h, drawing, text, src, front, height } => Item::Shape {
             x: x + dx,
@@ -3121,9 +3157,9 @@ fn part_items(items: &[Item], cut: f32) -> (Vec<Item>, Vec<Item>) {
                 below.push(it.reshaped(*x, cut, *w, y + h - cut));
                 continue;
             }
-            Item::Line { x, y, w, h, color, style } if *y < cut && y + h > cut && h > w => {
-                above.push(Item::Line { x: *x, y: *y, w: *w, h: cut - y, color: *color, style: *style });
-                below.push(Item::Line { x: *x, y: cut, w: *w, h: y + h - cut, color: *color, style: *style });
+            Item::Line { x, y, w, h, color, style, grid } if *y < cut && y + h > cut && h > w => {
+                above.push(Item::Line { x: *x, y: *y, w: *w, h: cut - y, color: *color, style: *style, grid: *grid });
+                below.push(Item::Line { x: *x, y: cut, w: *w, h: y + h - cut, color: *color, style: *style, grid: *grid });
                 continue;
             }
             Item::Rect { y, .. } | Item::Pattern { y, .. } | Item::Line { y, .. } | Item::Image { y, .. } | Item::Shape { y, .. } => *y,
@@ -4643,14 +4679,14 @@ impl<'a> Paginator<'a> {
                 ),
             };
             if b.shadow {
-                box_shadow([x0, y0, x1, y1], [l, t, r, bt], &mut page.items);
+                box_shadow([x0, y0, x1, y1], [l, t, r, bt], false, &mut page.items);
             }
             let mut sides = [l, t, r, bt];
             let rect = [x0, y0, x1.max(x0), y1.max(y0)];
             if art {
                 art_border(rect, &mut sides, &mut page.items);
             }
-            box_lines(rect, sides, None, &mut page.items);
+            box_lines(rect, sides, None, false, &mut page.items);
         }
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.
@@ -5142,7 +5178,7 @@ impl<'a> Paginator<'a> {
         if section.column_sep {
             for pair in cols.windows(2) {
                 let x = left + units::twips_to_pt(pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
-                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
+                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
             }
         }
         let (mut col, mut used) = (0, 0.0);
@@ -5376,7 +5412,7 @@ impl<'a> Paginator<'a> {
             (left.0 + left.1 + right.0) / 2.0
         }).collect();
         for x in xs {
-            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single) });
+            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
         }
     }
 
@@ -5533,7 +5569,7 @@ impl<'a> Paginator<'a> {
                 let st = &sh.styles[c.style as usize];
                 let (up, thick) = eng.shaper.strikeout(st);
                 let (x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
-                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single) });
+                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
             }
         }
         (h - before, lines)
@@ -6986,17 +7022,17 @@ impl<'a> Paginator<'a> {
                                         self.push(piece);
                                     }
                                 }
-                                Item::Line { x, y, w, h, color, style } => {
+                                Item::Line { x, y, w, h, color, style, grid } => {
                                     if *h > *w {
                                         let ly0 = y.max(y_lo);
                                         let ly1 = (y + h).min(y_hi);
                                         if ly1 > ly0 + EPS {
                                             let (lead, down) = reach(*x, *y, *h);
                                             let up = lead + if ly0 <= y_lo { opened_h } else { 0.0 };
-                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style: *style });
+                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style: *style, grid: *grid });
                                         }
                                     } else if *y >= y_lo - EPS && *y <= y_hi + EPS && !row.inner.iter().any(|r| goes_on && r.parts_from(y_hi, [*x, *y, *w]) || cut_y > EPS && r.parts_from(y_lo, [*x, *y, *w])) {
-                                        self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style });
+                                        self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style, grid: *grid });
                                     }
                                 }
                                 Item::Clip(area) => {

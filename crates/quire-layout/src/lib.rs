@@ -146,11 +146,11 @@ impl ParaPlace {
 pub enum Item {
     Para(ParaPlace),
     /// A filled rectangle (shading, highlight backgrounds, table cell fills).
-    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb, cell: Option<Arc<print::CellShade>> },
+    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb, cell: Option<Arc<print::CellShade>>, grid: bool },
     /// A rectangle filled with a pattern (striped shading).
-    Pattern { x: f32, y: f32, w: f32, h: f32, pattern: ShadePattern },
+    Pattern { x: f32, y: f32, w: f32, h: f32, pattern: ShadePattern, grid: bool },
     /// A border segment.
-    Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: print::Rule },
+    Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: print::Rule, grid: bool },
     /// A floating image positioned on the page, in front of the text or not, at its height among
     /// the objects there.
     Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool, height: u32 },
@@ -174,9 +174,18 @@ pub fn empty_clip([_, y, _, h]: [f32; 4]) -> bool {
 impl Item {
     /// Shading of a box.
     pub(crate) fn shading(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>) -> Item {
+        Self::shaded(x, y, w, h, color, pattern, false)
+    }
+
+    /// Shading of a paragraph box, on Word's printer dot grid.
+    pub(crate) fn grid_shading(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>) -> Item {
+        Self::shaded(x, y, w, h, color, pattern, true)
+    }
+
+    fn shaded(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>, grid: bool) -> Item {
         match ShadePattern::over(pattern, Some(color)) {
-            Some(pattern) => Item::Pattern { x, y, w, h, pattern },
-            None => Item::Rect { x, y, w, h, color, cell: None },
+            Some(pattern) => Item::Pattern { x, y, w, h, pattern, grid },
+            None => Item::Rect { x, y, w, h, color, cell: None, grid },
         }
     }
 
@@ -189,11 +198,12 @@ impl Item {
 
     pub(crate) fn reshaped(&self, x: f32, y: f32, w: f32, h: f32) -> Item {
         match self {
-            Item::Rect { w: old_w, h: old_h, color, cell, .. } => Item::Rect {
+            Item::Rect { w: old_w, h: old_h, color, cell, grid, .. } => Item::Rect {
                 x, y, w, h, color: *color,
                 cell: if w == *old_w && h == *old_h { cell.clone() } else { None },
+                grid: *grid,
             },
-            Item::Pattern { pattern, .. } => Item::Pattern { x, y, w, h, pattern: *pattern },
+            Item::Pattern { pattern, grid, .. } => Item::Pattern { x, y, w, h, pattern: *pattern, grid: *grid },
             it => it.clone(),
         }
     }

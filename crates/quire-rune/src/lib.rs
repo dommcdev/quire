@@ -690,19 +690,19 @@ fn draw_items(host: &dyn Host, items: &[Item], turned: bool, k: f32, out: &mut V
             Item::Clip(None) => {}
             Item::Para(pp) => draw_para(host, pp, turned, k, &mut text_layer, &mut images),
             // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
-            Item::Rect { x, y, w, h, color, cell: Some(cell) } => cell.bars(*x, *y, *w, *h, *color, |bar| {
+            Item::Rect { x, y, w, h, color, cell: Some(cell), .. } => cell.bars(*x, *y, *w, *h, *color, |bar| {
                 let [l, r, t, b] = bar.edges.map(quire_layout::print::dots_to_points);
                 out.push(rect(l, t, r - l, b - t, fill_rgb(bar.color), k));
             }),
-            Item::Rect { x, y, w, h, color, cell: None } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
+            Item::Rect { x, y, w, h, color, cell: None, .. } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
             // (Its stripes are finer than the screen's dots.)
-            Item::Pattern { x, y, w, h, pattern } => out.push(rect(*x, *y, *w, *h, fill_rgb(pattern.mean), k)),
-            Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style) } => {
+            Item::Pattern { x, y, w, h, pattern, .. } => out.push(rect(*x, *y, *w, *h, fill_rgb(pattern.mean), k)),
+            Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), .. } => {
                 for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                     out.push(rect(x, y, w, h, rgb(*color), k));
                 }
             }
-            Item::Line { x, y, w, h, color, style } => style.bars(*x, *y, *w, *h, *color, |bar| {
+            Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |bar| {
                 let [l, r, t, b] = bar.edges.map(quire_layout::print::dots_to_points);
                 out.push(rect(l, t, r - l, b - t, rgb(bar.color), k));
             }),

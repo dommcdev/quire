@@ -126,6 +126,7 @@ fn solid_cell_fill_and_line_background() {
                 h,
                 color,
                 cell: Some(cell),
+                ..
             } => Some((x, y, w, h, color, cell)),
             _ => None,
         })
