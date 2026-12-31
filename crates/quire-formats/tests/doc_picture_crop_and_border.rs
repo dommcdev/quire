@@ -88,7 +88,7 @@ fn in_line_pictures_have_their_crop_and_border() {
             assert_eq!((i.cx, i.cy), (1_828_800, 914_400));
             assert_eq!(i.crop, [0.25, 0.125, 0.5, 0.0625]);
             assert_eq!(i.adjust.outline.map(|o| (o.color, o.width)), border);
-            assert_eq!(i.adjust.pad, [border.map_or(0.0, |b| b.1); 4]);
+            assert_eq!(i.effect, [border.map_or(0, |b| quire_model::units::pt_to_emu(b.1)); 4]);
         }
     }
 }

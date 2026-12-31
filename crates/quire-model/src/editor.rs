@@ -219,7 +219,8 @@ impl Editor {
                 // Keep the additional space for borders and other effects.
                 let pad = img.rotation_pad();
                 for i in 0..4 {
-                    img.adjust.pad[i] = (img.adjust.pad[i] - old_pad[i]).max(0.0) + pad[i];
+                    let (old_emu, new_emu) = (crate::units::pt_to_emu(old_pad[i]), crate::units::pt_to_emu(pad[i]));
+                    img.effect[i] = (img.effect[i] - old_emu).max(0) + new_emu;
                 }
             }
         }

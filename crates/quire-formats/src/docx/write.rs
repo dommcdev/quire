@@ -1066,19 +1066,21 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\">{effects}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
-            "<pic:spPr><a:xfrm{turned}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{shape}{outline}</pic:spPr>",
+            "<pic:spPr><a:xfrm{turned}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{xw}\" cy=\"{xh}\"/></a:xfrm>{shape}{outline}</pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
         cx = img.cx,
         cy = img.cy,
+        xw = img.xfrm_size().0,
+        xh = img.xfrm_size().1,
         id = id,
         alt = alt,
         rid = rid,
         turned = turned(img.adjust.rot, img.adjust.flip_h, img.adjust.flip_v),
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g, None)),
-        room = if img.adjust.outline.is_some() || img.adjust.pad != [0.0; 4] {
-                let [l, t, r, b] = img.adjust.pad.map(units::pt_to_emu);
+        room = if img.adjust.outline.is_some() || img.effect != [0; 4] {
+                let [l, t, r, b] = img.effect;
                 format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>")
         } else {
             String::new()
@@ -1141,14 +1143,18 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
         AnchorRel::Line => if horiz { "character" } else { "line" },
     };
-    let pos = |tag: &str, r: AnchorRel, off: i64, al: Option<PosAlign>, horiz: bool| {
-        let inner = match al {
-            Some(PosAlign::Start) => format!("<wp:align>{}</wp:align>", if horiz { "left" } else { "top" }),
-            Some(PosAlign::Center) => "<wp:align>center</wp:align>".to_owned(),
-            Some(PosAlign::Inside) => "<wp:align>inside</wp:align>".to_owned(),
-            Some(PosAlign::Outside) => "<wp:align>outside</wp:align>".to_owned(),
-            Some(PosAlign::End) => format!("<wp:align>{}</wp:align>", if horiz { "right" } else { "bottom" }),
-            None => format!("<wp:posOffset>{off}</wp:posOffset>"),
+    let pos = |tag: &str, r: AnchorRel, off: i64, al: Option<PosAlign>, pct: Option<i64>, horiz: bool| {
+        let inner = if let Some(pct) = pct {
+            format!("<wp14:{}>{pct}</wp14:{}>", if horiz { "pctPosHOffset" } else { "pctPosVOffset" }, if horiz { "pctPosHOffset" } else { "pctPosVOffset" })
+        } else {
+            match al {
+                Some(PosAlign::Start) => format!("<wp:align>{}</wp:align>", if horiz { "left" } else { "top" }),
+                Some(PosAlign::Center) => "<wp:align>center</wp:align>".to_owned(),
+                Some(PosAlign::Inside) => "<wp:align>inside</wp:align>".to_owned(),
+                Some(PosAlign::Outside) => "<wp:align>outside</wp:align>".to_owned(),
+                Some(PosAlign::End) => format!("<wp:align>{}</wp:align>", if horiz { "right" } else { "bottom" }),
+                None => format!("<wp:posOffset>{off}</wp:posOffset>"),
+            }
         };
         format!("<wp:{tag} relativeFrom=\"{}\">{inner}</wp:{tag}>", rel(r, horiz))
     };
@@ -1162,8 +1168,8 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         if a.behind { 1 } else { 0 },
         if a.layout_in_cell { 1 } else { 0 },
         if a.allow_overlap { 1 } else { 0 },
-        pos("positionH", a.rel_x, a.x, a.align_x, true),
-        pos("positionV", a.rel_y, a.y, a.align_y, false),
+        pos("positionH", a.rel_x, a.x, a.align_x, a.pct_x, true),
+        pos("positionV", a.rel_y, a.y, a.align_y, a.pct_y, false),
     )
 }
 
@@ -1213,78 +1219,137 @@ fn wrap_xml(a: &Anchor) -> String {
 
 /// Brings an imported `wp:anchor` in line with the model: position, wrapping, behind text.
 fn patch_anchor(e: &mut El, a: &Anchor) {
-    let set_bool_attr = |el: &mut El, key: &str, val: bool| {
+    // Leave attributes whose value already means the same as they are, so an untouched anchor
+    // keeps its bytes (and its spelling, if it says `true` or `false`).
+    let set_bool_attr = |el: &mut El, key: &str, val: bool, default: bool| {
+        let cur = match el.attr(key) {
+            Some(v) => v == "1" || v.eq_ignore_ascii_case("true"),
+            None => default,
+        };
+        if cur == val {
+            return;
+        }
         let s = if val { "1" } else { "0" };
         match el.attrs.iter_mut().find(|(k, _)| k == key) {
             Some((_, v)) => *v = s.into(),
             None => el.attrs.push((key.into(), s.into())),
         }
     };
-    set_bool_attr(e, "behindDoc", a.behind);
-    set_bool_attr(e, "layoutInCell", a.layout_in_cell);
-    set_bool_attr(e, "allowOverlap", a.allow_overlap);
-    let rel_of = |v: Option<&str>, horiz: bool| match v {
-        Some("page") => AnchorRel::Page,
-        Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
-        Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
-        Some("insideMargin") => AnchorRel::InsideMargin,
-        Some("outsideMargin") => AnchorRel::OutsideMargin,
-        Some("margin") => AnchorRel::Margin,
-        Some("paragraph" | "character") => AnchorRel::Paragraph,
-        Some("line") => AnchorRel::Line,
-        _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
-    };
+    set_bool_attr(e, "behindDoc", a.behind, false);
+    set_bool_attr(e, "layoutInCell", a.layout_in_cell, true);
+    set_bool_attr(e, "allowOverlap", a.allow_overlap, true);
+    fn rel_of(v: Option<&str>, horiz: bool) -> AnchorRel {
+        match v {
+            Some("page") => AnchorRel::Page,
+            Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
+            Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
+            Some("insideMargin") => AnchorRel::InsideMargin,
+            Some("outsideMargin") => AnchorRel::OutsideMargin,
+            Some("margin") => AnchorRel::Margin,
+            Some("paragraph" | "character") => AnchorRel::Paragraph,
+            Some("line") => AnchorRel::Line,
+            _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
+        }
+    }
+    fn rel_name(r: AnchorRel, horiz: bool) -> &'static str {
+        match r {
+            AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
+            AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
+            AnchorRel::InsideMargin => "insideMargin",
+            AnchorRel::OutsideMargin => "outsideMargin",
+            AnchorRel::Page => "page",
+            AnchorRel::Margin => "margin",
+            AnchorRel::Column => if horiz { "column" } else { "paragraph" },
+            AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
+            AnchorRel::Line => if horiz { "character" } else { "line" },
+        }
+    }
+    fn align_text(al: PosAlign, horiz: bool) -> &'static str {
+        match al {
+            PosAlign::Start => if horiz { "left" } else { "top" },
+            PosAlign::Center => "center",
+            PosAlign::Inside => "inside",
+            PosAlign::Outside => "outside",
+            PosAlign::End => if horiz { "right" } else { "bottom" },
+        }
+    }
+    fn pos_name(horiz: bool) -> &'static str {
+        if horiz { "wp:positionH" } else { "wp:positionV" }
+    }
+    fn find_pos<'a>(el: &'a El, horiz: bool) -> Option<&'a El> {
+        let name = pos_name(horiz);
+        el.child(name).or_else(|| el.children_named("mc:AlternateContent").find_map(|ac| ac.child("mc:Fallback").and_then(|f| f.child(name))))
+    }
+    fn pos_same(el: &El, rel: AnchorRel, off: i64, al: Option<PosAlign>, pct: Option<i64>, horiz: bool) -> bool {
+        if rel_of(el.attr("relativeFrom"), horiz) != rel {
+            return false;
+        }
+        if let Some(pv) = pct {
+            let name = if horiz { "wp14:pctPosHOffset" } else { "wp14:pctPosVOffset" };
+            return el.child(name).and_then(|x| x.text().trim().parse::<i64>().ok()) == Some(pv);
+        }
+        if let Some(a) = al {
+            return el.child("wp:align").is_some_and(|x| x.text().trim() == align_text(a, horiz));
+        }
+        el.child("wp:posOffset").and_then(|x| x.text().trim().parse::<i64>().ok()) == Some(off)
+    }
+    fn write_pos(el: &mut El, rel: AnchorRel, off: i64, al: Option<PosAlign>, pct: Option<i64>, horiz: bool) {
+        let rv = rel_name(rel, horiz);
+        match el.attrs.iter_mut().find(|(k, _)| k == "relativeFrom") {
+            Some((_, x)) => *x = rv.into(),
+            None => el.attrs.push(("relativeFrom".into(), rv.into())),
+        }
+        let child = if let Some(pv) = pct {
+            let mut x = El::new(if horiz { "wp14:pctPosHOffset" } else { "wp14:pctPosVOffset" });
+            x.children.push(xml::Node::Text(pv.to_string()));
+            x
+        } else if let Some(a) = al {
+            let mut x = El::new("wp:align");
+            x.children.push(xml::Node::Text(align_text(a, horiz).to_owned()));
+            x
+        } else {
+            let mut x = El::new("wp:posOffset");
+            x.children.push(xml::Node::Text(off.to_string()));
+            x
+        };
+        el.children = vec![xml::Node::El(child)];
+    }
+    fn rewrite_positions(el: &mut El, horiz: bool, rel: AnchorRel, off: i64, al: Option<PosAlign>, pct: Option<i64>) -> bool {
+        let name = pos_name(horiz);
+        let mut touched = false;
+        for n in &mut el.children {
+            let xml::Node::El(c) = n else { continue };
+            if c.name == name {
+                write_pos(c, rel, off, al, pct, horiz);
+                touched = true;
+            } else if matches!(c.name.as_str(), "mc:AlternateContent" | "mc:Choice" | "mc:Fallback") {
+                touched |= rewrite_positions(c, horiz, rel, off, al, pct);
+            }
+        }
+        touched
+    }
+    // Keep untouched source position XML byte for byte, including wp14 percentage choices and
+    // mc:AlternateContent wrappers; rewrite only an axis whose position actually changed.
+    let (hx, hy) = (a.pct_x, a.pct_y);
+    if !find_pos(e, true).is_some_and(|c| pos_same(c, a.rel_x, a.x, a.align_x, hx, true)) {
+        rewrite_positions(e, true, a.rel_x, a.x, a.align_x, hx);
+    }
+    if !find_pos(e, false).is_some_and(|c| pos_same(c, a.rel_y, a.y, a.align_y, hy, false)) {
+        rewrite_positions(e, false, a.rel_y, a.y, a.align_y, hy);
+    }
     for n in &mut e.children {
         let xml::Node::El(c) = n else { continue };
-        match c.name.as_str() {
-            "wp:positionH" | "wp:positionV" => {
-                let horiz = c.name == "wp:positionH";
-                let (rel, off, al) = if horiz { (a.rel_x, a.x, a.align_x) } else { (a.rel_y, a.y, a.align_y) };
-                if rel_of(c.attr("relativeFrom"), horiz) != rel {
-                    let v = match rel {
-                        AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
-                        AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
-                        AnchorRel::InsideMargin => "insideMargin",
-                        AnchorRel::OutsideMargin => "outsideMargin",
-                        AnchorRel::Page => "page",
-                        AnchorRel::Margin => "margin",
-                        AnchorRel::Column => if horiz { "column" } else { "paragraph" },
-                        AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
-                        AnchorRel::Line => if horiz { "character" } else { "line" },
-                    };
-                    match c.attrs.iter_mut().find(|(k, _)| k == "relativeFrom") {
-                        Some((_, x)) => *x = v.into(),
-                        None => c.attrs.push(("relativeFrom".into(), v.into())),
-                    }
-                }
-                let (name, text) = match al {
-                    Some(PosAlign::Start) => ("wp:align", if horiz { "left" } else { "top" }.to_owned()),
-                    Some(PosAlign::Center) => ("wp:align", "center".to_owned()),
-                    Some(PosAlign::Inside) => ("wp:align", "inside".to_owned()),
-                    Some(PosAlign::Outside) => ("wp:align", "outside".to_owned()),
-                    Some(PosAlign::End) => ("wp:align", if horiz { "right" } else { "bottom" }.to_owned()),
-                    None => ("wp:posOffset", off.to_string()),
-                };
-                let same_align = name == "wp:align" && c.child("wp:align").is_some_and(|x| x.text().trim() == text);
-                if !same_align {
-                    let mut x = El::new(name);
-                    x.children.push(xml::Node::Text(text));
-                    c.children = vec![xml::Node::El(x)];
-                }
+        if c.name.starts_with("wp:wrap") {
+            let current = match c.name.as_str() {
+                "wp:wrapNone" => Wrap::None,
+                "wp:wrapTopAndBottom" => Wrap::TopBottom,
+                "wp:wrapTight" => Wrap::Tight,
+                "wp:wrapThrough" => Wrap::Through,
+                _ => Wrap::Square,
+            };
+            if current != a.wrap {
+                *c = wrap_el(a);
             }
-            n if n.starts_with("wp:wrap") => {
-                let current = match n {
-                    "wp:wrapNone" => Wrap::None,
-                    "wp:wrapTopAndBottom" => Wrap::TopBottom,
-                    "wp:wrapTight" => Wrap::Tight,
-                    "wp:wrapThrough" => Wrap::Through,
-                    _ => Wrap::Square,
-                };
-                if current != a.wrap {
-                    *c = wrap_el(a);
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -1356,7 +1421,7 @@ fn src_rect(img: &Image) -> Option<El> {
 
 fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
     let Ok(mut root) = xml::parse(format!("<x{}>{src}</x>", xml::all_ooxml_decls()).as_bytes()) else { return src.to_owned() };
-    fn walk(e: &mut El, img: &Image, rid: &str, old: &mut Option<(i64, i64)>) {
+    fn walk(e: &mut El, img: &Image, rid: &str, old: &mut Option<(i64, i64)>, in_xfrm: bool) {
         if e.name == "wp:anchor"
             && let Some(a) = &img.anchor
         {
@@ -1387,11 +1452,11 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
         if matches!(e.name.as_str(), "wp:inline" | "wp:anchor") {
             let sides = ["l", "t", "r", "b"];
             let old = e.child("wp:effectExtent");
-            let pad = sides.map(|k| old.and_then(|v| v.int(k)).map_or(0.0, |v| units::emu_to_pt(v.max(0))));
-            if pad != img.adjust.pad {
+            let have = sides.map(|k| old.and_then(|v| v.int(k)).unwrap_or(0));
+            if have != img.effect {
                 let mut effect = old.cloned().unwrap_or_else(|| El::new("wp:effectExtent"));
-                for (k, v) in sides.into_iter().zip(img.adjust.pad) {
-                    set_attr(&mut effect, k, units::pt_to_emu(v).to_string());
+                for (k, v) in sides.into_iter().zip(img.effect) {
+                    set_attr(&mut effect, k, v.to_string());
                 }
                 e.children.retain(|n| !matches!(n, xml::Node::El(c) if c.name == "wp:effectExtent"));
                 if let Some(i) = e.children.iter().position(|n| matches!(n, xml::Node::El(c) if c.name == "wp:extent")) {
@@ -1471,33 +1536,37 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
             }
         }
         if e.name == "wp:extent" {
-            let cx = e.int("cx").unwrap_or(img.cx);
-            let cy = e.int("cy").unwrap_or(img.cy);
+            let (cx, cy) = (img.cx, img.cy);
             *old = Some((cx, cy));
-        }
-        if matches!(e.name.as_str(), "wp:extent" | "a:ext") {
-            let (ocx, ocy) = old.unwrap_or((img.cx, img.cy));
-            let is_shape_ext = e.name == "a:ext" && e.attr("cx").and_then(|v| v.parse::<i64>().ok()) == Some(ocx);
-            if e.name == "wp:extent" || is_shape_ext {
-                for (k, v) in &mut e.attrs {
-                    if k == "cx" {
-                        *v = img.cx.to_string();
-                    }
-                    if k == "cy" {
-                        *v = img.cy.to_string();
-                    }
+            for (k, v) in &mut e.attrs {
+                if k == "cx" {
+                    *v = cx.to_string();
                 }
-                let _ = ocy;
+                if k == "cy" {
+                    *v = cy.to_string();
+                }
             }
         }
+        if e.name == "a:ext" && in_xfrm {
+            let (xw, xh) = img.xfrm_size();
+            for (k, v) in &mut e.attrs {
+                if k == "cx" {
+                    *v = xw.to_string();
+                }
+                if k == "cy" {
+                    *v = xh.to_string();
+                }
+            }
+        }
+        let child_xfrm = e.name == "a:xfrm";
         for n in &mut e.children {
             if let xml::Node::El(c) = n {
-                walk(c, img, rid, old);
+                walk(c, img, rid, old, in_xfrm || child_xfrm);
             }
         }
     }
     let mut old = None;
-    walk(&mut root, img, rid, &mut old);
+    walk(&mut root, img, rid, &mut old, false);
     let mut s = String::new();
     for e in root.elements() {
         e.write_to(&mut s);

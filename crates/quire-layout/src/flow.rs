@@ -1262,7 +1262,7 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
 /// The room an object `w`×`h` points large takes beyond its box.
 fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
     match obj {
-        Inline::Image(img) => img.adjust.room(w, h),
+        Inline::Image(img) => img.room(w, h),
         Inline::Shape(d) => d.room(w, h),
         _ => [0.0; 4],
     }
@@ -1347,7 +1347,7 @@ fn rel_sized(eng: &mut Engine, doc: &Document, obj: &Inline, a: &Anchor, fr: &Fr
         (odd > 0.0).then(|| (own as f32 * (from.length(size, start, end, down, true) / odd)) as units::Emu)
     };
     let (cx, cy, pad) = match obj {
-        Inline::Image(i) => (i.cx, i.cy, i.adjust.pad),
+        Inline::Image(i) => (i.cx, i.cy, i.effect_pad()),
         Inline::Shape(d) => {
             let drawn = a.rel_size != [None, None] && a.wrap == Wrap::None;
             let drawn = drawn.then(|| drawn_room(eng, doc, d, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy))).flatten();
@@ -1733,7 +1733,7 @@ fn floating_images(
         let mut pad = object_room(obj, w, h);
         let (mut effects, on_side) = match (&fp, obj) {
             (Some(p), Inline::Image(img)) if !img.adjust.on_side => ([p.l, p.t, p.r, p.b], false),
-            (_, Inline::Image(img)) => (img.adjust.pad, img.adjust.on_side),
+            (_, Inline::Image(img)) => (img.effect_pad(), img.adjust.on_side),
             (_, Inline::Shape(s)) => (s.pad, s.on_side()),
             _ => ([0.0; 4], false),
         };
@@ -2472,7 +2472,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         let d = match para.objects.get(o.index as usize) {
             Some(Inline::Shape(d)) if d.anchor.is_none() => d,
             Some(Inline::Image(img)) if img.anchor.is_none() => {
-                let pad = img.adjust.room(units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+                let pad = img.room(units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
                 out.extend(missing_picture(eng, doc, img, x + o.x + pad[0], baseline - units::emu_to_pt(img.cy) - pad[3], INLINE));
                 continue;
             }

@@ -910,14 +910,13 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 let (cw, ch) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
                 let (fx, fy, fw, fh) = Image::uncropped(img.crop, 0.0, 0.0, cw, ch);
                 s.ed.update_image(&pos, |im| {
-                    im.crop = [0.0; 4];
-                    im.cx = units::pt_to_emu(fw);
-                    im.cy = units::pt_to_emu(fh);
+                    im.set_crop([0.0; 4]);
+                    im.set_size(units::pt_to_emu(fw), units::pt_to_emu(fh));
                     if let Some(a) = &mut im.anchor {
-                        if a.align_x.is_none() {
+                        if a.align_x.is_none() && a.pct_x.is_none() {
                             a.x += units::pt_to_emu(fx);
                         }
-                        if a.align_y.is_none() {
+                        if a.align_y.is_none() && a.pct_y.is_none() {
                             a.y += units::pt_to_emu(fy);
                         }
                     }
@@ -932,8 +931,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
                 let k = if w > max_w { max_w / w } else { 1.0 };
                 s.ed.update_image(&pos, |im| {
-                    im.cx = units::pt_to_emu(w * k);
-                    im.cy = units::pt_to_emu(h * k);
+                    im.set_size(units::pt_to_emu(w * k), units::pt_to_emu(h * k));
                 });
                 s.ed.select_object(&pos);
             }
@@ -2634,9 +2632,10 @@ pub fn replace_image_file(s: &mut App, path: &std::path::Path) -> Result<(), Str
     let media = s.ed.doc.add_media(ext, mime, bytes.into());
     s.ed.checkpoint(EditKind::Other);
     s.ed.update_image(&pos, |img| {
-        img.cy = (img.cx as f64 * h as f64 / w.max(1) as f64).round() as quire_model::units::Emu;
+        let cy = (img.cx as f64 * h as f64 / w.max(1) as f64).round() as quire_model::units::Emu;
+        img.set_size(img.cx, cy);
         img.media = media;
-        img.crop = [0.0; 4];
+        img.set_crop([0.0; 4]);
         img.source_xml = None;
     });
     s.preload_images();

@@ -4460,7 +4460,6 @@ impl Reader<'_> {
         let mut effect = [0; 4];
         if let Some(e) = container.child("wp:effectExtent") {
             effect = ["l", "t", "r", "b"].map(|n| e.int(n).unwrap_or(0));
-            adjust.pad = effect.map(|v| (v as f32 / 12_700.0).max(0.0));
         }
         Some(Image { media, cx, cy, xfrm, effect, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
     }
@@ -6061,7 +6060,8 @@ fn rel_size_block(b: &mut Block, sect: &Section, margins: PageMargins) {
                 match o {
                     Inline::Image(i) => {
                         if let Some(a) = &i.anchor {
-                            (i.cx, i.cy) = rel_extent(a, sect, margins, i.cx, i.cy);
+                            let (cx, cy) = rel_extent(a, sect, margins, i.cx, i.cy);
+                            i.set_size(cx, cy);
                         }
                     }
                     Inline::Shape(d) => {

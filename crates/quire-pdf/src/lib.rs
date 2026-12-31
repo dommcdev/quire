@@ -1060,7 +1060,7 @@ impl Ctx<'_> {
         if let Some(img) = self.images.get(&key) {
             return img.clone();
         }
-        let made = self.decode_media(media).and_then(|(w, h, mut px)| {
+        let made = self.decode_media(media).and_then(|(w, h, px)| {
             let f = |v: f32| f32::from(v).max(0.0);
             let x0 = (f(crop[0]) * w as f32).round() as u32;
             let x1 = (w as f32 - (f(crop[2]) * w as f32).round()).clamp(x0 as f32 + 1.0, w as f32) as u32;

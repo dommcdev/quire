@@ -1531,16 +1531,18 @@ impl Pictures<'_> {
             _ => [frac(crop[0], goal_w), frac(crop[1], goal_h), frac(crop[2], goal_w), frac(crop[3], goal_h)],
         };
         let mut adjust = ImageAdjust::default();
+        let mut effect = [0; 4];
         // Its border stands around it and takes room there (measured in Word).
         if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
             let color = b.color.rgb().map_or(0xFF, |c| c.0 << 8 | 0xFF);
             let width = b.size as f32 / 8.0;
-            (adjust.outline, adjust.pad) = (Some(PictureOutline { color, width, dash: LineDash::Solid }), [width; 4]);
+            adjust.outline = Some(PictureOutline { color, width, dash: LineDash::Solid });
+            effect = [units::pt_to_emu(width); 4];
         }
         if let Some(s) = shapes.first() {
             (adjust.rot, adjust.flip_h, adjust.flip_v) = (s.turn(), s.flip_h, s.flip_v);
         }
-        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), xfrm: [0, 0], effect: adjust.pad.map(units::pt_to_emu), alt: None, crop, adjust, anchor: None, source_xml: None })
+        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), xfrm: [0, 0], effect, alt: None, crop, adjust, anchor: None, source_xml: None })
     }
 
     /// The picture kept with the in-line OLE object `id`, as Word 95 and older files have them.
@@ -1610,16 +1612,17 @@ impl Pictures<'_> {
         let pib = shape.pib? as usize;
         let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
         let media = self.add(format!("pib:{pib}"), blip);
+        let mut effect = [0; 4];
         let adjust = ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
             // It stands on the picture's edges and takes room there (measured in Word).
             Some(c) if shape.kind == 75 => {
                 let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
                 let width = shape.line_w as f32 / 12700.0;
-                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust }
+                effect = [units::pt_to_emu(width); 4];
+                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), ..shape.adjust }
             }
             _ => shape.adjust,
         } };
-        let effect = adjust.pad.map(units::pt_to_emu);
         Some(Image {
             media,
             cx: units::twips_to_emu((spa.right - spa.left).max(1)),

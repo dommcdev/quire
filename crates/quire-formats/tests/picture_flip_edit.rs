@@ -62,7 +62,7 @@ fn flip_imported_picture_axes_independently_without_changing_rotation_or_crop() 
         let im = ed.selected_image().unwrap().1;
         assert_eq!((im.adjust.flip_h, im.adjust.flip_v), (h, v));
         assert_eq!(im.adjust.rot, original.adjust.rot);
-        assert_eq!(im.adjust.pad, original.adjust.pad);
+        assert_eq!(im.effect, original.effect);
         assert_eq!(im.crop, original.crop);
         assert_eq!((im.cx, im.cy), (original.cx, original.cy));
     }

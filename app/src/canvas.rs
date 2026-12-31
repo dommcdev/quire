@@ -977,10 +977,9 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
                     AnchorRel::Margin => page.1,
                     _ => para_top,
                 };
-                a.x = if a.align_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
-                a.y = if a.align_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
-                a.align_x = None;
-                a.align_y = None;
+                let nx = if a.align_x.is_some() || a.pct_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
+                let ny = if a.align_y.is_some() || a.pct_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
+                a.set_position(nx, ny);
             }
             quire_formats::docx::patch_shape_geometry(sh, None);
         });
@@ -993,12 +992,11 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
         let (cx, cy) = b.turn_point(x + w / 2.0, y + h / 2.0, img.adjust.rot);
         let (x, y) = (cx - w / 2.0, cy - h / 2.0);
         if let Some(c) = crop {
-            img.crop = c.map(|v| if v.abs() < 1e-3 { 0.0 } else { v });
+            img.set_crop(c);
         }
-        img.cx = units::pt_to_emu(w);
-        img.cy = units::pt_to_emu(h);
+        img.set_size(units::pt_to_emu(w), units::pt_to_emu(h));
         if let Some(a) = &mut img.anchor {
-            // Offsets from the reference: aligned images become offset ones.
+            // Offsets from the reference: aligned or percentage images become offset ones.
             let ref_x = match a.rel_x {
                 AnchorRel::Page => 0.0,
                 _ => page.0,
@@ -1008,10 +1006,9 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
                 AnchorRel::Margin => page.1,
                 _ => para_top,
             };
-            a.x = if a.align_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
-            a.y = if a.align_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
-            a.align_x = None;
-            a.align_y = None;
+            let nx = if a.align_x.is_some() || a.pct_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
+            let ny = if a.align_y.is_some() || a.pct_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
+            a.set_position(nx, ny);
             if img.source_xml.as_deref().is_some_and(|x| !x.starts_with("<w:drawing") && !x.starts_with("<mc:")) {
                 img.source_xml = None;
             }

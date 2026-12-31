@@ -17,19 +17,18 @@ fn inline_rotation_reserves_the_corners_in_word_and_releases_them_on_reset() {
     let mut ed = reopened(&ed);
     ed.update_image(&at, |im| im.adjust.rot = 329.5);
     let mut ed = reopened(&ed);
-    let pad = ed.selected_image().unwrap().1.adjust.pad;
-    for (actual, expected) in pad.into_iter().zip([357569, 1095844, 357569, 1095844]) {
-        assert!((actual * 12700.0 - expected as f32).abs() <= 1.0);
+    let effect = ed.selected_image().unwrap().1.effect;
+    for (actual, expected) in effect.into_iter().zip([357569, 1095844, 357569, 1095844]) {
+        assert!((actual - expected).abs() <= 1);
     }
     ed.update_image(&at, |im| im.adjust.rot = 0.0);
     assert!(reopened(&ed)
         .selected_image()
         .unwrap()
         .1
-        .adjust
-        .pad
+        .effect
         .iter()
-        .all(|v| *v < 0.001));
+        .all(|v| *v == 0));
 }
 
 #[test]

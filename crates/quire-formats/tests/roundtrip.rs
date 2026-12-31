@@ -224,16 +224,21 @@ fn markdown_and_html() {
     assert!(t.iter().any(|s| s.contains("Some bold text")), "{t:?}");
 }
 
-fn first_image(doc: &Document) -> (Pos, Image) {
+fn all_images(doc: &Document) -> Vec<(Pos, Image)> {
+    let mut out = Vec::new();
     for path in doc.para_paths(Story::Body) {
         let p = doc.para(Story::Body, &path).unwrap();
         for ((off, _), o) in p.text.match_indices(OBJ).zip(p.objects.iter()) {
             if let Inline::Image(img) = o {
-                return (Pos::new(Story::Body, path.clone(), off), img.clone());
+                out.push((Pos::new(Story::Body, path.clone(), off), img.clone()));
             }
         }
     }
-    panic!("no image");
+    out
+}
+
+fn first_image(doc: &Document) -> (Pos, Image) {
+    all_images(doc).into_iter().next().expect("no image")
 }
 
 /// Floating images keep their placement through DOCX, and edits to a saved one (wrap, position,
@@ -285,17 +290,17 @@ fn anchored_image_roundtrip() {
         a.wrap = Wrap::TopBottom;
         a.y = 12_700 * 20;
         a.align_x = Some(PosAlign::Center);
-        im.cx = 12_700 * 200;
-        im.cy = 12_700 * 100;
+        im.set_size(12_700 * 200, 12_700 * 100);
     });
     let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
     let (_, img) = first_image(&quire_formats::open(&bytes, "x.docx").unwrap());
-    let a = img.anchor.expect("still floating");
+    let a = img.anchor.clone().expect("still floating");
     assert_eq!(
         (a.wrap, a.y, a.align_x),
         (Wrap::TopBottom, 12_700 * 20, Some(PosAlign::Center))
     );
     assert_eq!((img.cx, img.cy), (12_700 * 200, 12_700 * 100));
+    assert_eq!(img.xfrm_size(), (12_700 * 200, 12_700 * 100));
 
     // Cropping: written as a:srcRect into new and imported drawings alike, and removed again.
     let (pos3, _) = first_image(&e2.doc);
@@ -325,6 +330,98 @@ fn anchored_image_roundtrip() {
             .crop,
         [0.0, 0.2, 0.0, 0.0]
     );
+}
+
+/// A docx with one 2×2 PNG at `rIdImg` and the drawing namespaces declared.
+fn picture_docx(body: &str) -> Vec<u8> {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut png = Vec::new();
+    image::RgbaImage::new(2, 2)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    );
+    let files = [
+        ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/_rels/document.xml.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImg" Type="{r}/image" Target="media/image.png"/></Relationships>"#)),
+        ("word/document.xml", doc),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in &files {
+            z.start_file(*name, opts).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.start_file("word/media/image.png", opts).unwrap();
+        z.write_all(&png).unwrap();
+        z.finish().unwrap();
+    }
+    bytes
+}
+
+fn inline_picture(id: u32, descr: &str, extent: (i64, i64), xfrm: (i64, i64)) -> String {
+    format!(
+        r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{ecx}" cy="{ecy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="Picture {id}" descr="{descr}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="{descr}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{xcx}" cy="{xcy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+        ecx = extent.0, ecy = extent.1, xcx = xfrm.0, xcy = xfrm.1
+    )
+}
+
+/// Resizing an imported picture updates both its extent and its `a:xfrm` extent, while an
+/// untouched picture saves byte for byte.
+#[test]
+fn picture_resize_updates_extent_and_xfrm() {
+    let edited = inline_picture(1, "edited", (914_400, 457_200), (1_270_000, 635_000));
+    let untouched = inline_picture(2, "untouched", (609_600, 304_800), (1_000_000, 500_000));
+    let body = format!(
+        r#"<w:p><w:r>{edited}</w:r><w:r>{untouched}</w:r></w:p>"#
+    );
+    let doc = quire_formats::open(&picture_docx(&body), "pictures.docx").unwrap();
+    let images = all_images(&doc);
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0].1.xfrm_size(), (1_270_000, 635_000));
+    assert_ne!((images[0].1.cx, images[0].1.cy), (1_270_000, 635_000));
+    let untouched_xml = images[1].1.source_xml.clone().unwrap();
+
+    let mut e = Editor::new(doc);
+    e.update_image(&images[0].0, |im| im.set_size(1_524_000, 762_000));
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let saved = quire_formats::open(&bytes, "saved.docx").unwrap();
+    let saved_images: Vec<Image> = all_images(&saved).into_iter().map(|(_, img)| img).collect();
+    assert_eq!((saved_images[0].cx, saved_images[0].cy), (1_524_000, 762_000));
+    assert_eq!(saved_images[0].xfrm_size(), (1_524_000, 762_000));
+    let xml = saved_images[0].source_xml.clone().unwrap();
+    assert!(xml.contains(r#"<wp:extent cx="1524000" cy="762000"/>"#), "{xml}");
+    assert!(xml.contains(r#"<a:ext cx="1524000" cy="762000"/>"#), "{xml}");
+    assert_eq!(saved_images[1].source_xml.as_deref(), Some(&*untouched_xml));
+    assert_eq!(saved_images[1].xfrm_size(), (1_000_000, 500_000));
+}
+
+/// Dragging a percentage-positioned picture replaces its `wp14:pctPos*Offset` with plain
+/// offsets, and saving updates its drawing XML.
+#[test]
+fn picture_drag_clears_percentage_position() {
+    let drawing = r#"<w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658248" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp14:pctPosHOffset>33333</wp14:pctPosHOffset></wp:positionH><wp:positionV relativeFrom="page"><wp14:pctPosVOffset>12345</wp14:pctPosVOffset></wp:positionV><wp:extent cx="609600" cy="304800"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="Picture 1"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="picture"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="609600" cy="304800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing>"#;
+    let body = format!(r#"<w:p><w:r>{drawing}</w:r></w:p>"#);
+    let doc = quire_formats::open(&picture_docx(&body), "pct.docx").unwrap();
+    let (pos, img) = first_image(&doc);
+    let a = img.anchor.clone().expect("floating");
+    assert_eq!((a.pct_x, a.pct_y), (Some(33333), Some(12345)));
+    let mut e = Editor::new(doc);
+    e.update_image(&pos, |im| im.anchor.as_mut().unwrap().set_position(1_000_000, 500_000));
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let saved = quire_formats::open(&bytes, "saved.docx").unwrap();
+    let (_, img) = first_image(&saved);
+    let a = img.anchor.clone().expect("floating");
+    assert_eq!((a.x, a.y, a.pct_x, a.pct_y), (1_000_000, 500_000, None, None));
+    let xml = img.source_xml.unwrap();
+    assert!(xml.contains(r#"<wp:positionH relativeFrom="page"><wp:posOffset>1000000</wp:posOffset></wp:positionH>"#), "{xml}");
+    assert!(xml.contains(r#"<wp:positionV relativeFrom="page"><wp:posOffset>500000</wp:posOffset></wp:positionV>"#), "{xml}");
+    assert!(!xml.contains("pctPosHOffset") && !xml.contains("pctPosVOffset"), "{xml}");
 }
 
 /// Comments keep their ranges, replies and resolved state through DOCX.

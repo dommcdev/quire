@@ -1437,10 +1437,8 @@ fn turn_frame(f: &El, dr: &mut Drawing) {
     let (Some(a), Some((rad, tx, ty))) = (dr.anchor.as_mut(), f.attr("draw:transform").and_then(parse_rotate_translate)) else { return };
     let (sn, cs) = (rad.sin(), rad.cos());
     let (cx, cy) = (w / 2.0 * cs + h / 2.0 * sn + tx, -w / 2.0 * sn + h / 2.0 * cs + ty);
-    a.x = ((cx - w / 2.0) * 12_700.0) as i64;
-    a.y = ((cy - h / 2.0) * 12_700.0) as i64;
-    a.align_x = None;
-    a.align_y = None;
+    let (ax, ay) = (((cx - w / 2.0) * 12_700.0) as i64, ((cy - h / 2.0) * 12_700.0) as i64);
+    a.set_position(ax, ay);
     let deg = (-rad.to_degrees()).rem_euclid(360.0) as f32;
     dr.parts[0].rot = deg;
     dr.source_xml = dr.source_xml.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{}\">", (deg * 60_000.0).round() as i64), 1).into();

@@ -588,10 +588,6 @@ pub struct ImageAdjust {
     pub rot: f32,
     pub flip_h: bool,
     pub flip_v: bool,
-    /// Room a picture's effects and turning take beyond its box, in points (left, top,
-    /// right, bottom; `wp:effectExtent`): an in-line one's line makes room for them, and text
-    /// keeps clear of them around a floating one.
-    pub pad: [f32; 4],
     /// It takes the room of its box on its side.
     pub on_side: bool,
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
@@ -745,19 +741,6 @@ impl ImageAdjust {
         }
     }
 
-    /// The room a `w`×`h` picture takes beyond its box, in points: its effects', and that of
-    /// being on its side.
-    pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
-        room(self.pad, self.on_side, w, h)
-    }
-
-    /// The picture's own box inside one with its `room` around it.
-    pub fn inset(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
-        let [l, t, r, b] = self.pad;
-        let (x, y, w, h) = (x + l, y + t, (w - l - r).max(0.1), (h - t - b).max(0.1));
-        if self.on_side { (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w) } else { (x, y, w, h) }
-    }
-
     /// A short key telling adjustments apart (for caches).
     pub fn key(&self) -> String {
         let cut = self.cut.map(|c| (c, &self.shape));
@@ -798,6 +781,29 @@ pub struct InlinePicture {
 }
 
 impl Image {
+    /// Sets the display size, making the `a:xfrm` extent match so edits keep the new shape.
+    pub fn set_size(&mut self, cx: Emu, cy: Emu) {
+        self.cx = cx;
+        self.cy = cy;
+        self.xfrm = [cx, cy];
+    }
+
+    /// Sets the crop, dropping negligible values.
+    pub fn set_crop(&mut self, crop: [f32; 4]) {
+        self.crop = crop.map(|v| if v.abs() < 1e-3 { 0.0 } else { v });
+    }
+
+    /// The positive effect room in points from the one stored `wp:effectExtent`.
+    pub fn effect_pad(&self) -> [f32; 4] {
+        self.effect.map(|v| (v as f32 / 12_700.0).max(0.0))
+    }
+
+    /// The room a `w`×`h` picture takes beyond its box, in points: its effects', and that of
+    /// being on its side.
+    pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
+        room(self.effect_pad(), self.adjust.on_side, w, h)
+    }
+
     /// The raw `a:xfrm` size, which defaults to `wp:extent`.
     pub fn xfrm_size(&self) -> (Emu, Emu) {
         if self.xfrm[0] > 0 && self.xfrm[1] > 0 { (self.xfrm[0], self.xfrm[1]) } else { (self.cx, self.cy) }
@@ -827,7 +833,7 @@ impl Image {
             // A quarter-turned picture takes its box on its side, its frame still centred (the
             // old measured rotation rule, so keep its raw extents and effect room).
             let (bw, bh) = (crate::units::emu_to_pt(self.cx), crate::units::emu_to_pt(self.cy));
-            let [l, t, r, b] = self.adjust.pad;
+            let [l, t, r, b] = self.effect_pad();
             let (w, h) = (bh + l + r, bw + t + b);
             return InlinePicture { w, h, h_pic: h, dx: l + (bh - bw) / 2.0, dy: t + (bw - bh) / 2.0, dw: bw, dh: bh };
         }
@@ -969,6 +975,17 @@ impl Default for Anchor {
 }
 
 impl Anchor {
+    /// Sets an absolute offset from the anchor's reference, clearing alignment, percentages and
+    /// any other positioning mode so the numeric offset wins in layout and save.
+    pub fn set_position(&mut self, x: Emu, y: Emu) {
+        self.x = x;
+        self.y = y;
+        self.align_x = None;
+        self.align_y = None;
+        self.pct_x = None;
+        self.pct_y = None;
+    }
+
     /// One more than Word's highest `relativeHeight`.
     const HEIGHTS: i64 = 0x1E00_0000;
     /// The height of an object that hasn't been given one.
