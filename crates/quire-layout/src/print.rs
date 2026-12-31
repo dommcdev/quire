@@ -190,7 +190,9 @@ impl DrawStyle {
         }
         if let Some(face) = self.metrics.and_then(|m| crate::word_fonts::face(m, self.bold, self.italic)) {
             let bare_a = f64::from(face.ascent.saturating_sub(face.leading));
-            return marks::windows_vertical_metrics(None, false, bare_a, f64::from(face.descent), em);
+            let (a, d) = marks::windows_vertical_metrics(None, false, bare_a, f64::from(face.descent), em);
+            let (up, down) = crate::script_hints::deltas(self.font_name(), self.bold, self.italic, (self.size * 2.0).round() as usize);
+            return (a + up, d + down);
         }
         let scale = if self.size > 0.0 { 2048.0 / f64::from(self.size) } else { 0.0 };
         marks::windows_vertical_metrics(None, false, f64::from(fallback_ascent) * scale, f64::from(fallback_descent) * scale, em)

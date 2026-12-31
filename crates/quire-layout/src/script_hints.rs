@@ -6,6 +6,25 @@
 
 pub(super) type Hints = [(&'static [u8], &'static [u8]); 4];
 
+fn of(name: &str) -> Option<&'static Hints> {
+    Some(match name {
+        "arial" => &ARIAL,
+        "times new roman" => &TIMES_NEW_ROMAN,
+        "courier new" => &COURIER_NEW,
+        "georgia" => &GEORGIA,
+        "verdana" => &VERDANA,
+        _ => return None,
+    })
+}
+
+/// How far a face's hinted ascent and descent are from its rounded ones at a size in half points.
+pub(super) fn deltas(name: &str, bold: bool, italic: bool, half_points: usize) -> (i32, i32) {
+    let Some(hints) = of(name) else { return (0, 0) };
+    let (a, d) = hints[bold as usize + 2 * italic as usize];
+    let at = |h: &[u8]| half_points.checked_sub(2).and_then(|i| h.get(i)).map_or(0, |&h| i32::from(h) - i32::from(b'm'));
+    (at(a), at(d))
+}
+
 #[rustfmt::skip]
 pub(super) const ARIAL: Hints = [
     (b"nnmmmnnmmmnmmmlmllllmlllllllllllkllllklklkklklkkkklkkkklkkkk",
