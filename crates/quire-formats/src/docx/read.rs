@@ -3859,6 +3859,7 @@ impl Reader<'_> {
                 clip: None,
                 text_rect: None,
                 ink: None,
+                text_box: None,
             };
 
             ShapePart {
@@ -5017,7 +5018,7 @@ impl Reader<'_> {
     }
 
     /// One `wps:wsp` (or `pic:pic`) as a part placed at `rect` in the drawing.
-    fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool)) -> Option<ShapePart> {
+    fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool), grouped: bool) -> Option<ShapePart> {
         let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr")).or_else(|| sp.child("a:spPr"));
         let style = sp.child("wps:style").or_else(|| sp.child("a:style"));
         let mut part = ShapePart {
@@ -5091,11 +5092,7 @@ impl Reader<'_> {
             }
             if sp.child("wps:txbx").is_some() {
                 part.effects.ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None)).map(|c| Rgb(c >> 8));
-                // Text keeps clear of an outline that isn't drawn too (measured in Word).
-                if part.line.is_none() {
-                    let width = self.dml_line_width(sp_pr, style).unwrap_or(0.0);
-                    part.insets = part.insets.map(|i| i + width / 2.0);
-                }
+                part.effects.text_box = Some(TextBox { hidden_line: self.dml_line_width(sp_pr, style).filter(|_| part.line.is_none()).unwrap_or(0.0), grouped });
             }
         }
         Some(part)
@@ -5188,7 +5185,7 @@ impl Reader<'_> {
             let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
             if is_group {
                 self.dml_group(c, rect, emu, out);
-            } else if let Some(p) = self.dml_part(c, rect, rot, flips) {
+            } else if let Some(p) = self.dml_part(c, rect, rot, flips, true) {
                 out.push(p);
             }
         }
@@ -5231,7 +5228,7 @@ impl Reader<'_> {
                     let xf = c.child("wps:spPr").and_then(|p| p.child("a:xfrm"));
                     let rot = xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
                     let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
-                    if let Some(p) = self.dml_part(c, [0.0, 0.0, 1.0, 1.0], rot, flips) {
+                    if let Some(p) = self.dml_part(c, [0.0, 0.0, 1.0, 1.0], rot, flips, false) {
                         parts.push(p);
                     }
                 }

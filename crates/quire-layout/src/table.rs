@@ -148,7 +148,7 @@ impl TurnedText {
             w,
             h,
             drawing,
-            text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None, sides: None }],
+            text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None, backdrop: None, sides: None }],
             src: None,
             front: false,
             height: u32::MAX,

@@ -172,6 +172,8 @@ struct Ctx<'a> {
     dominant_targets: HashMap<Arc<str>, (u32, u32)>,
     /// Drawing text that's turned or stretched, or on a turned page.
     turned: bool,
+    /// Drawing the text of a text box in a group.
+    grouped: bool,
 }
 
 /// A text gradient across a box (left, top, right and bottom), moved by `transform`.
@@ -590,8 +592,17 @@ impl Ctx<'_> {
         end
     }
 
+    /// Where a box between dots is in the PDF: on them in a group's text boxes, elsewhere `placed`
+    /// by the page's size (measured in Word).
+    fn on_page(&self, [l, r, t, b]: [i32; 4], placed: impl FnOnce() -> [f32; 4]) -> [f32; 4] {
+        if !self.grouped {
+            return placed();
+        }
+        [l as f32 * 0.12, self.page.1 - b as f32 * 0.12, (r - l) as f32 * 0.12, (b - t) as f32 * 0.12]
+    }
+
     fn bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
-        let [x, y, w, h] = self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default());
+        let [x, y, w, h] = self.on_page(edges, || self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default()));
         let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
@@ -604,14 +615,14 @@ impl Ctx<'_> {
     }
 
     fn grid_pattern(&self, s: &mut Surface, edges: [i32; 4], pattern: ShadePattern) {
-        let [x, y, w, h] = self.page.0.bar_f32(edges);
+        let [x, y, w, h] = self.on_page(edges, || self.page.0.bar_f32(edges));
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
         fill_pattern(s, x, y, w, h, pattern);
         s.pop();
     }
 
     fn table_bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
-        let [x, y, w, h] = self.page.0.bar_f32(edges);
+        let [x, y, w, h] = self.on_page(edges, || self.page.0.bar_f32(edges));
         let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
@@ -1622,12 +1633,17 @@ impl Ctx<'_> {
             }
         }
         for t in text {
+            if let Some(b) = t.backdrop {
+                empty_picture(s, b);
+            }
             let clip = t.window([*x, *y, *w, *h]).and_then(|[x, y, w, h]| Rect::from_xywh(x, y, w, h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {
                 s.push_clip_path(c, &FillRule::NonZero);
             }
             if t.upright() {
+                let grouped = std::mem::replace(&mut self.grouped, t.backdrop.is_some());
                 self.items(s, &t.items);
+                self.grouped = grouped;
                 if clip.is_some() {
                     s.pop();
                 }
@@ -1757,7 +1773,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         return Err("No pages selected.".into());
     }
     let dominant_targets = compute_dominant_targets(doc, layout, &indices);
-    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), dominant_targets, turned: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
+    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), dominant_targets, turned: false, grouped: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
     for i in indices {
         let page = &layout.pages[i];
         // Pages are whole dots too: A4 is 595.32 by 841.92 pt.
@@ -2131,6 +2147,21 @@ fn draw_shadow(s: &mut Surface, page_h: Option<f32>, part: &quire_model::ShapePa
     for halo in quire_layout::halo::halos(part, pw, ph) {
         draw_halo(s, &halo, px, py);
     }
+}
+
+/// The see-through picture Word prints behind text boxes in groups, three dots to a pixel (measured
+/// in Word). Its edges are rounded to twips, then to dots.
+fn empty_picture(s: &mut Surface, edges: [f32; 4]) {
+    let [l, t, r, b] = edges.map(|e| to_dots((e * 20.0 + 0.505).floor() / 20.0));
+    let (w, h) = ((r - l).max(1), (b - t).max(1));
+    let Some(size) = Size::from_wh(w as f32 * 0.12, h as f32 * 0.12) else { return };
+    // Word loses the last pixel of a multiple of three when its arithmetic falls short of it. This
+    // comes nearest to when that is (92 of 136 sides), but isn't its rule.
+    let pixels = |a: i32, b: i32| ((b as f32 * 0.12 - a as f32 * 0.12) / 72.0 * 200.0).max(1.0) as u32;
+    let (cols, rows) = (pixels(l, l + w), pixels(t, t + h));
+    s.push_transform(&Transform::from_translate(l as f32 * 0.12, t as f32 * 0.12));
+    s.draw_image(Image::from_rgba8(vec![0; (cols * rows * 4) as usize], cols, rows), size);
+    s.pop();
 }
 
 /// Draws a soft copy of what's at `(x, y)`.
