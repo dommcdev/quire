@@ -1806,49 +1806,13 @@ impl Reader<'_> {
     /// take the theme's colour, then its modifiers apply in order (tint, shade, saturation and
     /// lightness). `w14:alpha` is how see-through it is (all measured in Word).
     fn w14_color(&self, e: &El) -> Option<(Rgb, f32)> {
-        let mut rgb = match e.name.as_str() {
+        let rgb = match e.name.as_str() {
             "w14:srgbClr" => Rgb::from_hex(e.attr("w14:val")?)?,
             "w14:schemeClr" => self.theme.color(e.attr("w14:val")?)?,
             _ => return None,
         };
-        // A share of the light, and of white's.
-        let light = |c: u32, k: f32, white: f32| {
-            let c = c as f32 / 255.0;
-            let linear = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-            let l = linear * k + white;
-            ((if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u32
-        };
-        let (mut r, mut g, mut b) = ((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
-        for m in e.elements() {
-            let Some(k) = m.int("w14:val").map(|v| v as f32 / 100_000.0) else { continue };
-            match m.name.as_str() {
-                // Towards white (tint) or black (shade) by the given fraction.
-                "w14:tint" => {
-                    let k = k.clamp(0.0, 1.0);
-                    (r, g, b) = (light(r, k, 1.0 - k), light(g, k, 1.0 - k), light(b, k, 1.0 - k));
-                }
-                "w14:shade" => {
-                    let k = k.clamp(0.0, 1.0);
-                    (r, g, b) = (light(r, k, 0.0), light(g, k, 0.0), light(b, k, 0.0));
-                }
-                "w14:satMod" => {
-                    // More than all of it goes past the lightest and darkest there are.
-                    let l = (r.max(g).max(b) + r.min(g).min(b)) as f32 / 2.0;
-                    let away = |c: u32| (l + (c as f32 - l) * k).round().clamp(0.0, 255.0) as u32;
-                    (r, g, b) = (away(r), away(g), away(b));
-                }
-                // Lightness scaled by lumMod, then raised by lumOff.
-                "w14:lumMod" | "w14:lumOff" => {
-                    let (h, sat, l) = rgb_to_hsl(r, g, b);
-                    let l = if m.name == "w14:lumMod" { l * k } else { l + k };
-                    (r, g, b) = hsl_to_rgb(h, sat, l.clamp(0.0, 1.0));
-                }
-                _ => {}
-            }
-        }
-        rgb = Rgb((r.min(255) << 16) | (g.min(255) << 8) | b.min(255));
         let alpha = e.child("w14:alpha").and_then(|a| a.int("w14:val")).map_or(1.0, |a| (1.0 - a as f32 / 100_000.0).clamp(0.0, 1.0));
-        Some((rgb, alpha))
+        Some((Rgb(color_mods(rgb.0, e)), alpha))
     }
 
     /// The colour, opacity and gradient of a `w14:textFill` or `w14:textOutline`. A gradient's colour
@@ -4742,68 +4706,45 @@ fn text_of(n: &Node) -> String {
 
 // ---- shapes ---------------------------------------------------------------------------------
 
-/// `rgb` (0xRRGGBB) through DrawingML colour modifiers (lumMod, lumOff, shade, tint, alpha).
+/// `rgb` (0xRRGGBB) through the DrawingML colour modifiers in `e` (`a:lumMod`, `w14:shade` and so on).
+/// Word keeps it as linear light in steps of 1/100,000 before and after all of them, which decides
+/// where halves go. More saturation than there is goes past the brightest. Right for all 500
+/// colours measured.
 fn color_mods(rgb: u32, e: &El) -> u32 {
-    let (mut r, mut g, mut b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
-    let mut alpha = 1.0f32;
-    for m in e.elements() {
-        // Strict DrawingML writes percentages like "85%" instead of "85000".
-        let v = match m.attr("val").and_then(|s| s.strip_suffix('%')) {
-            Some(p) => p.parse::<f32>().unwrap_or(100.0) / 100.0,
-            None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
-        };
-        match m.local() {
+    let linear = |c: f64| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let encoded = |c: f64| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let step = |c: f64| (c * 100_000.0).round() / 100_000.0;
+    let mut color = [16, 8, 0].map(|at| step(linear((rgb >> at & 255) as f64 / 255.0)));
+    for (m, k) in e.elements().filter_map(|m| Some((m.local(), share(m)?))) {
+        match m {
+            "tint" => color = color.map(|c| c * k + 1.0 - k),
+            "shade" => color = color.map(|c| c * k),
             "lumMod" | "lumOff" | "satMod" => {
-                // In HSL.
-                let mx = r.max(g).max(b);
-                let mn = r.min(g).min(b);
-                let mut l = (mx + mn) / 2.0;
-                let d = mx - mn;
-                let mut s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
-                let h = if d == 0.0 {
-                    0.0
-                } else if mx == r {
-                    ((g - b) / d).rem_euclid(6.0)
-                } else if mx == g {
-                    (b - r) / d + 2.0
-                } else {
-                    (r - g) / d + 4.0
-                };
-                if m.local() == "satMod" {
-                    s = (s * v).clamp(0.0, 1.0);
-                } else if m.local() == "lumMod" {
-                    l *= v;
-                } else {
-                    l += v;
-                }
-                let l = l.clamp(0.0, 1.0);
-                let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-                let x = c * (1.0 - ((h).rem_euclid(2.0) - 1.0).abs());
-                let (r1, g1, b1) = match h as i32 {
-                    0 => (c, x, 0.0),
-                    1 => (x, c, 0.0),
-                    2 => (0.0, c, x),
-                    3 => (0.0, x, c),
-                    4 => (x, 0.0, c),
-                    _ => (c, 0.0, x),
-                };
-                let m0 = l - c / 2.0;
-                (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
+                let c = color.map(encoded);
+                let light = (c[0].max(c[1]).max(c[2]) + c[0].min(c[1]).min(c[2])) / 2.0;
+                let new = match m {
+                    "lumMod" => light * k,
+                    "lumOff" => light + k,
+                    _ => light,
+                }.clamp(0.0, 1.0);
+                // How far the channels can be from the middle, by lightness.
+                let room = |l: f64| 1.0 - (2.0 * l - 1.0).abs();
+                let spread = if m == "satMod" { k } else if room(light) > 0.0 { room(new) / room(light) } else { 0.0 };
+                color = c.map(|c| linear((new + (c - light) * spread).clamp(0.0, 1.0)));
             }
-            // Tints and shades mix in linear RGB (measured in Word).
-            "tint" | "shade" => {
-                for c in [&mut r, &mut g, &mut b] {
-                    let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
-                    let mixed = linear * v + if m.local() == "tint" { 1.0 - v } else { 0.0 };
-                    *c = if mixed <= 0.0031308 { mixed * 12.92 } else { 1.055 * mixed.powf(1.0 / 2.4) - 0.055 };
-                }
-            }
-            "alpha" => alpha = v,
             _ => {}
         }
     }
-    let q = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u32;
-    q(r) << 24 | q(g) << 16 | q(b) << 8 | q(alpha)
+    color.iter().fold(0, |rgb, c| rgb << 8 | (encoded(step(c.clamp(0.0, 1.0))) * 255.0).round() as u32)
+}
+
+/// A colour modifier's value. Strict DrawingML writes percentages like "85%" instead of "85000".
+fn share(m: &El) -> Option<f64> {
+    let v = m.attr("val").or_else(|| m.attr("w14:val"))?;
+    match v.strip_suffix('%') {
+        Some(p) => p.parse::<f64>().ok().map(|p| p / 100.0),
+        None => v.parse::<f64>().ok().map(|v| v / 100_000.0),
+    }
 }
 
 impl Reader<'_> {
@@ -4838,7 +4779,8 @@ impl Reader<'_> {
                 }
                 _ => continue,
             };
-            return base.map(|b| color_mods(b, c));
+            let alpha = c.elements().filter(|m| m.local() == "alpha").filter_map(share).last().unwrap_or(1.0);
+            return base.map(|b| color_mods(b & 0xFFFFFF, c) << 8 | (alpha.clamp(0.0, 1.0) * 255.0).round() as u32);
         }
         None
     }
@@ -6184,44 +6126,6 @@ fn lightened(rgb: Rgb, share: u8, tint: bool) -> Rgb {
         (v / 6) as u32
     };
     Rgb(channel(hue + 510) << 16 | channel(hue) << 8 | channel(hue - 510))
-}
-
-/// Hue (0..1), saturation and lightness (0..1) of an RGB colour.
-fn rgb_to_hsl(r: u32, g: u32, b: u32) -> (f32, f32, f32) {
-    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
-    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-    let l = (max + min) / 2.0;
-    if max == min {
-        return (0.0, 0.0, l);
-    }
-    let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
-    let h = if max == r {
-        (g - b) / d + if g < b { 6.0 } else { 0.0 }
-    } else if max == g {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    };
-    (h / 6.0, s, l)
-}
-
-/// The RGB colour of a hue, saturation and lightness (see [`rgb_to_hsl`]).
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u32, u32, u32) {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = h.rem_euclid(1.0) * 6.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let ch = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
-    (ch(r), ch(g), ch(b))
 }
 
 /// A VML text box's `inset` (left, top, right, bottom in points). A number without a unit is in EMUs,
