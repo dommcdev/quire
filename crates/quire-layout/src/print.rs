@@ -440,6 +440,12 @@ impl ParaPlace {
         dots(from_points(self.x))
     }
 
+    /// A text object's printed origin, or its layout origin if it was not placed.
+    pub fn text_object_x(&self, line: Option<&PrintedLine>, object: u16, x: f32) -> f32 {
+        line.and_then(|p| p.field_x.iter().find(|&&(index, _)| index == object))
+            .map_or(self.x + x, |&(_, x)| dots_to_points(self.edge() + x))
+    }
+
     /// Where cluster `k` of line `li` starts and ends on the page, in points: where it's printed, or was
     /// laid out if that isn't known or it's `turned`. What's between letters reaches to them.
     pub fn span(&self, li: usize, k: usize, turned: bool) -> [f32; 2] {
@@ -653,6 +659,15 @@ impl<'a> Printer<'a> {
                 found += 1;
             }
             let ch = sh.text[c.start as usize..].chars().next().unwrap_or(' ');
+            if !unified && let Kind::Object(idx) = c.kind
+                && sh.field_text.contains(&idx)
+                && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
+                && !text.ends_with(' ')
+                && sh.styles[*style as usize].prints(text)
+                && let Some(x) = self.aligned_field(li, k, &range)
+            {
+                out.field_x.push((idx, x));
+            }
             let is_picture = match c.kind {
                 Kind::Object(idx) if !st.hidden => match sh.objects.get(idx as usize) {
                     Some(ObjBox::Image { floating, .. }) => {
@@ -956,6 +971,40 @@ impl<'a> Printer<'a> {
             }
         }
         out
+    }
+
+    /// A field alone in its paragraph or tab piece aligns as ordinary printed text.
+    fn aligned_field(&self, li: usize, k: usize, range: &Range<usize>) -> Option<i32> {
+        let pl = self.layout;
+        let geom = &pl.geom;
+        let line = &pl.lines[li];
+        if geom.fill != 1.0 || !line.beside.is_empty() || li == pl.lead && pl.label.is_some()
+            || (k + 1 < range.end
+                && !matches!(pl.shaped.clusters[k + 1].kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak))
+        {
+            return None;
+        }
+        let width = quire_place::single_window_width(from_points(pl.shaped.clusters[k].adv))?;
+        if k == range.start && k + 1 == range.end {
+            let indent = pl.indent(li);
+            let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
+            let right = dots(snap(from_points(pl.width)) - snap(from_points(geom.right)));
+            return match geom.align {
+                Align::Center => Some(left + (right - left - width).div_euclid(2)),
+                Align::Right => Some(right - width),
+                _ => None,
+            };
+        }
+        if !matches!(geom.align, Align::Left | Align::Justify) || k == range.start {
+            return None;
+        }
+        let tab = pl.tabs.iter().find(|tab| tab.cluster as usize == k - 1)?;
+        let stop = dots(from_points(tab.stop));
+        match tab.side {
+            Side::Center => Some(stop - width.div_euclid(2)),
+            Side::Right => Some(stop - width),
+            _ => None,
+        }
     }
 }
 

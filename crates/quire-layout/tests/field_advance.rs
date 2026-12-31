@@ -45,3 +45,67 @@ fn header_fields_join_the_line_printer_window() {
     let xs: Vec<i32> = line.field_x.iter().map(|&(_, x)| x).collect();
     assert_eq!(xs, vec![88, 158, 228, 297]);
 }
+
+
+#[test]
+fn a_page_field_uses_its_printed_width_for_alignment() {
+    // Word's aligned-field-15-Calibri-1417: 299.81, 527.26, 378.91 and 373.27 pt.
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Calibri"),
+        size: Some(22),
+        ..Default::default()
+    });
+    let mut doc = Document::default();
+    let sec = Arc::make_mut(&mut doc.final_section);
+    sec.page_num_start = Some(17);
+    sec.margin_left = 1417;
+    for (align, tab) in [
+        (Align::Center, None),
+        (Align::Right, None),
+        (Align::Left, Some(TabAlign::Center)),
+        (Align::Left, Some(TabAlign::Right)),
+    ] {
+        let mut p = Paragraph::new(if tab.is_some() { "\t" } else { "" }, style.clone());
+        p.props.align = Some(align);
+        if let Some(align) = tab {
+            p.props.tabs = Some(
+                vec![TabStop {
+                    pos: 6271,
+                    align,
+                    leader: TabLeader::None,
+                }]
+                .into(),
+            );
+        } else {
+            p.props.indent_left = Some(31);
+            p.props.indent_right = Some(33);
+        }
+        p.insert_object(
+            p.len(),
+            Inline::Field(Field {
+                kind: FieldKind::Page,
+                instr: " PAGE ".into(),
+                result: "17".into(),
+                form: None,
+            }),
+            &style,
+        );
+        doc.body.push(Block::para(p));
+    }
+    let layout = Engine::new().layout(&doc);
+    let positions: Vec<_> = layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| {
+            let Item::Para(p) = item else { return None };
+            p.layout
+                .printed(0)
+                .field_x
+                .first()
+                .map(|&(_, x)| p.edge() + x)
+        })
+        .collect();
+    let page = quire_place::pdf::Page::new(12240.0, 15840.0);
+    let points: Vec<_> = positions.into_iter().map(|dot| page.x(dot)).collect();
+    assert_eq!(points, ["299.81", "527.26", "378.91", "373.27"]);
+}

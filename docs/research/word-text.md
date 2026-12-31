@@ -62,6 +62,8 @@ Every document ends with an empty paragraph, which the first two predictions lef
 
 9. **Tabs** · *confirmed for left-aligned lines that don't wrap*. A tab ends a piece of text, and the correction starts afresh after it. The next piece starts at `dots(margin) + dots(tab stop)`, minus its printed width at a right tab, or half of that rounded down at a centred one. The same holds for default stops. All 2,863 tabbed pieces of the first set start where predicted, and all 2,752 of a second, unseen set (6 fonts, 8–16 pt); every number inside them matches too. Decimal and bar tabs, pieces too wide for their stop and tabs in justified lines weren't measured.
 
+   **Isolated field results** align as ordinary letters, using the corrected printed width. This holds for a field alone on a centred or right-aligned line, or alone after a centred or right tab in a left-aligned paragraph, even with text before the tab. All 288 `PAGE` and `STYLEREF` comparisons with literal text matched (four fonts, modes 11, 14 and 15, two margins; `field_alignment.py` in the lab). Quire applies this where the result fits one correction window. The experiments with text adjoining the field in the same piece had other differences and aren't covered.
+
 ## Vertical
 
 10. **Font metrics** · *confirmed*. With `USE_TYPO_METRICS` (Aptos): the typographic ascender, descender and gap. Otherwise `usWinAscent`, `usWinDescent`, and a gap of `max(0, hhea.lineGap − (win height − hhea height))`.
