@@ -1706,7 +1706,7 @@ fn floating_images(
             let iw = (w * part.rect[2] - ins[0] - ins[2]).max(4.0);
             let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
             let need = th + ins[1] + ins[3];
-            let shrink = (part.v_align == VAlign::Top || part.effects.text_box.is_some()) && (!part.no_wrap || fitted.is_some()) && part.text_rot == 0.0;
+            let shrink = (!part.no_wrap || fitted.is_some()) && part.text_rot == 0.0;
             let ph = h * part.rect[3];
             if need > ph + 0.5 || (shrink && need < ph - 0.5) {
                 let mut g = fitted.as_deref().unwrap_or(d).clone();
@@ -2457,7 +2457,9 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             dy = avail - th - dy;
         }
         let top = py;
-        if part.effects.text_box.is_some() && text_turn == 0.0 && !turned {
+        // (Not the labels of charts and diagrams.)
+        let boxed = part.effects.text_box.is_some() || part.effects.upright == Upright::WithInsets;
+        if boxed && text_turn == 0.0 && !turned {
             // The box's top goes to the nearest whole twip. The room its text leaves is space after
             // the last line, wherever the text is. Before Word 2013 the text takes a twip more, less
             // half a step of the heights, which are rounded to 1/4096 pt (word-images.md 3.7).
