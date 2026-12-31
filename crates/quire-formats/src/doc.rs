@@ -1541,7 +1541,7 @@ impl Pictures<'_> {
             Some(s) if crop == [0; 4] => s.crop.map(officeart_crop),
             _ => [frac(crop[0], goal_w), frac(crop[1], goal_h), frac(crop[2], goal_w), frac(crop[3], goal_h)],
         };
-        let mut adjust = ImageAdjust::default();
+        let mut adjust = ImageAdjust { vml: true, ..Default::default() };
         let mut effect = [0; 4];
         // Its border stands around it and takes room there (measured in Word).
         if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
@@ -1564,7 +1564,7 @@ impl Pictures<'_> {
         let size = |k: usize| ((v(5 + k) - v(13 + k) - v(15 + k)) * v(11 + k).max(1) / 1000).max(1) as i32;
         let crop = [0, 1, 2, 3].map(|k| if v(5 + k % 2) > 0 { crop_share(v(13 + k) as f64, v(5 + k % 2) as f64) } else { 0.0 });
         let media = self.add(format!("ole:{id}"), blip);
-        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: None, crop, adjust: ImageAdjust::default(), anchor: None, source_xml: None })
+        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: None, crop, adjust: ImageAdjust { vml: true, ..Default::default() }, anchor: None, source_xml: None })
     }
 
     /// The WordArt whose `PICF` starts at `fc` in the Data stream.
@@ -1642,7 +1642,7 @@ impl Pictures<'_> {
             effect,
             alt: None,
             crop: shape.crop.map(officeart_crop),
-            adjust,
+            adjust: ImageAdjust { vml: true, ..adjust },
             anchor: (!shape.inline).then(|| Self::anchor(spa, shape)),
             source_xml: None,
         })

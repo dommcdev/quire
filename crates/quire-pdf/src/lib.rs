@@ -912,14 +912,10 @@ impl Ctx<'_> {
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 let baseline = baseline - o.rise;
                 match sh.objects.get(o.index as usize) {
-                    Some(ObjBox::Image { h, dx, dy, dw, dh, h_pic: _, media, crop, adjust, floating: false, .. }) => {
+                    Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
+                        let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { continue };
                         let (media, adjust) = (media.clone(), *adjust);
-                        let pic_exact = pp.line_top(li) + line.pic_baseline.unwrap_or(line.baseline) - o.rise;
-                        let (ix, iy, iw, ih) = (pp.x + o.x + dx, pic_exact - h + dy, *dw, *dh);
-                        let line_top = pp.line_top(li);
-                        let clipped = if line.height > 0.0 {
-                            Rect::from_xywh(ix, line_top, iw.max(0.01), line.height).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })
-                        } else { None };
+                        let clipped = cut.and_then(|[top, bottom]| Rect::from_ltrb(ix, top, ix + iw.max(0.01), bottom)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
                         if let Some(c) = &clipped { s.push_clip_path(c, &FillRule::NonZero); }
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                         if clipped.is_some() { s.pop(); }

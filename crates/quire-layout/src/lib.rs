@@ -112,6 +112,30 @@ impl ParaPlace {
         parts.highlight(top, parts.baseline(top, after), after)
     }
 
+    /// Where the in-line picture `o` is drawn (x, y, width, height), and the top and bottom of its
+    /// line's printed box, which cut it off.
+    ///
+    /// Measured in Word on real documents: the cut is on whole dots, and right for 470 of 488
+    /// pictures. A VML picture isn't cut. It stands on the printed baseline, a whole number of
+    /// dots wide and high, written in twips (right for 1,212 of 1,279 tops and bottoms).
+    pub fn inline_picture(&self, o: &para::ObjPlace) -> Option<([f32; 4], Option<[f32; 2]>)> {
+        let &shape::ObjBox::Image { h, dx, dy, dw, dh, ref adjust, floating: false, .. } = self.layout.shaped.objects.get(o.index as usize)? else { return None };
+        let li = o.line as usize;
+        let l = &self.layout.lines[li];
+        let dots = |v: f32| (f64::from(v) / quire_place::DOT).round();
+        if adjust.vml && adjust.rot == 0.0 {
+            let twips = |d: f64| ((d * 2.4).round() / 20.0) as f32;
+            let (left, bottom) = (dots(self.x + o.x + dx), dots(self.baseline(li) - o.rise - (h - dy - dh)));
+            let (x, y) = (twips(left), twips(bottom - dots(dh)));
+            return Some(([x, y, twips(left + dots(dw)) - x, twips(bottom) - y], None));
+        }
+        let y = self.line_top(li) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy;
+        let (top, bottom) = self.highlight(li);
+        let bottom = f64::from(bottom).max(dots(self.line_top(li) + l.height));
+        let cut = [f64::from(top), bottom].map(|d| (d * quire_place::DOT) as f32);
+        Some(([self.x + o.x + dx, y, dw, dh], Some(cut)))
+    }
+
     /// Line `i`'s parts and top with its share of the space before, and that of the space after.
     fn printed_box(&self, i: usize) -> (quire_place::LineBox, f64, f64) {
         let pl = &self.layout;
@@ -763,9 +787,9 @@ impl DocLayout {
                 if !pp.lines.contains(&o.line) {
                     continue;
                 }
-                let Some(shape::ObjBox::Image { h, dx, dy, dw, dh, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
-                let l = &pp.layout.lines[o.line as usize];
-                let b = ImageBox { page, x: pp.x + o.x + dx, y: pp.line_top(o.line as usize) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy, w: *dw, h: *dh, floating: false };
+                let Some(shape::ObjBox::Image { adjust, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
+                let Some(([x, y, w, h], _)) = pp.inline_picture(o) else { continue };
+                let b = ImageBox { page, x, y, w, h, floating: false };
                 if inside(b, adjust.rot) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
                     return Some((pp.source_pos(off), b));

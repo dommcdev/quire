@@ -609,16 +609,16 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             let baseline = baseline - o.rise;
             match sh.objects.get(o.index as usize) {
-                Some(ObjBox::Image { h, dx, dy, dw, dh, media, crop, adjust, floating: false, .. }) => {
-                    let pic_exact = pp.line_top(li) + line.pic_baseline.unwrap_or(line.baseline) - o.rise;
-                    let (ix, iy, iw, ih) = (pp.x + o.x + dx, pic_exact - h + dy, *dw, *dh);
-                    let line_top = pp.line_top(li);
-                    let y_rel = iy - line_top;
+                Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
+                    let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { continue };
+                    let [top, bottom] = cut.unwrap_or([iy, iy + ih]);
+                    let y_rel = iy - top;
                     let mut els = Vec::new();
                     picture_shadow_els(host, media, *crop, adjust, 0.0, y_rel, iw, ih, k, &mut els);
                     els.push(turned_image_el(host, media, 0.0, y_rel, iw, ih, *crop, adjust, k));
                     els.extend(picture_outline_el(adjust, 0.0, y_rel, iw, ih, k));
-                    images.push(el().absolute(ix * k, line_top * k).size((iw * k).max(0.1), (line.height * k).max(0.1)).clip_soft(0.0).children(els).inert());
+                    let frame = el().absolute(ix * k, top * k).size((iw * k).max(0.1), ((bottom - top) * k).max(0.1));
+                    images.push(if cut.is_some() { frame.clip_soft(0.0) } else { frame }.children(els).inert());
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];

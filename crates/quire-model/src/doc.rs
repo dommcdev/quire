@@ -590,6 +590,8 @@ pub struct ImageAdjust {
     pub flip_v: bool,
     /// It takes the room of its box on its side.
     pub on_side: bool,
+    /// From VML or a binary `.doc`: Word prints it on whole dots when it's in line.
+    pub vml: bool,
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
     pub outline: Option<PictureOutline>,
