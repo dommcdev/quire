@@ -1969,7 +1969,10 @@ fn floating_images(
                 out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w: iw, h: ih, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
                 out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, layer));
             }
-            Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), layer)),
+            Inline::Shape(d) => {
+                let [dx, dy] = if on_side && fitted.is_none() && a.rel_size == [None; 2] && !d.is_vml() { side_shift(d, a) } else { [0.0; 2] };
+                out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x + dx - fr.ox, y + dy - fr.oy, Some(src), layer))
+            }
             _ => {}
         }
         if a.wrap != Wrap::None {
@@ -2252,6 +2255,16 @@ fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x
     }
     (own.cx, own.cy) = (d.cx, d.cy);
     Item::Shape { x, y, w, h, drawing: Arc::new(own), text, src, front: layer.0, height: layer.1 }
+}
+
+/// How far a shape on its side is drawn from where its upright box would put it, by its offsets.
+/// Word cuts the place of the box it takes on its side to whole twips, not that of the upright one
+/// (measured in modes 15, 14 and 11; in 12 none counts as on its side).
+fn side_shift(d: &Drawing, a: &Anchor) -> [f32; 2] {
+    let (spare, cut) = (d.cx - d.cy, d.cx / 635 - d.cy / 635);
+    let shift = |offset: units::Emu, sign: i64| ((2 * offset + sign * spare) / 1270 - offset / 635) as f32 / 20.0 - (sign * cut) as f32 / 40.0;
+    let by_offset = |aligned: bool, v: f32| if aligned { 0.0 } else { v };
+    [by_offset(a.align_x.is_some() || a.pct_x.is_some(), shift(a.x, 1)), by_offset(a.align_y.is_some() || a.pct_y.is_some(), shift(a.y, -1))]
 }
 
 /// A drawing at `(x, y)` with each part's text laid out inside it.

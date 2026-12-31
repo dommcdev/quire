@@ -206,7 +206,7 @@ impl Editor {
         }
         self.checkpoint(EditKind::Other);
         let settings = &self.doc.settings;
-        let turns = !settings.no_compat_mode && (settings.compat_mode == 0 || settings.compat_mode >= 14);
+        let turns = !settings.no_compat_mode && settings.compat_mode != 12;
         let Some(p) = self.doc.para_mut(at.story, &at.path) else { return false };
         if let Some(Inline::Image(img)) = p.objects.get_mut(k) {
             let old = (img.cx, img.cy, img.adjust.rot);

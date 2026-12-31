@@ -37,7 +37,7 @@ fn patterns_mix_their_colors() {
         ("pct15", "auto", "auto", Some(0xD9D9D9)),
         ("pct15", "FF0000", "auto", Some(0xFFD9D9)),
         ("pct12", "auto", "auto", Some(0xDFDFDF)),
-        ("pct50", "auto", "FFFF00", Some(0x808000)),
+        ("pct50", "auto", "FFFF00", Some(0x7F7F00)),
         ("diagCross", "auto", "auto", Some(0x404040)),
     ] {
         let want = want.map(Rgb);

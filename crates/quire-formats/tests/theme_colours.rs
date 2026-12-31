@@ -36,15 +36,6 @@ fn runs(colors: &[&str]) -> String {
     colors.iter().map(|c| format!("<w:p><w:r><w:rPr><w:color {c}/></w:rPr><w:t>x</w:t></w:r></w:p>")).collect()
 }
 
-fn near(a: &[Option<u32>], b: &[Option<u32>]) {
-    let part = |c: u32, k: u32| (c >> k & 0xFF) as i32;
-    let same = |a: Option<u32>, b: Option<u32>| match (a, b) {
-        (Some(a), Some(b)) => [16, 8, 0].iter().all(|k| (part(a, *k) - part(b, *k)).abs() <= 1),
-        _ => a == b,
-    };
-    assert!(a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(*a, *b)), "{a:06X?} instead of {b:06X?}");
-}
-
 #[test]
 fn text() {
     let body = runs(&[
@@ -52,24 +43,26 @@ fn text() {
         r#"w:val="auto" w:themeColor="accent2""#,
         r#"w:val="DD8047" w:themeColor="accent2" w:themeTint="66""#,
         r#"w:val="DD8047" w:themeColor="accent2" w:themeShade="80""#,
+        r#"w:val="DD8047" w:themeColor="accent1" w:themeShade="BF""#,
+        r#"w:val="DD8047" w:themeColor="text2" w:themeTint="BF""#,
         r#"w:val="DD8047" w:themeColor="none""#,
         r#"w:val="DD8047" w:themeColor="bogus""#,
         r#"w:val="DD8047" w:themeColor="text1""#,
     ]);
-    let want = [Some(0xC0504D), Some(0xC0504D), Some(0xE5B8B7), Some(0x632423), None, Some(0xDD8047), Some(0)];
+    let want = [Some(0xC0504D), Some(0xC0504D), Some(0xE5B8B7), Some(0x632423), Some(0x365F91), Some(0x3071C3), None, Some(0xDD8047), Some(0)];
     let doc = quire_formats::docx::read(&docx(&body, true, "")).unwrap();
-    near(&inks(&doc), &want);
-    near(&inks(&quire_formats::docx::read(&quire_formats::docx::write(&doc).unwrap()).unwrap()), &want);
+    assert_eq!(inks(&doc), want);
+    assert_eq!(inks(&quire_formats::docx::read(&quire_formats::docx::write(&doc).unwrap()).unwrap()), want);
 }
 
 #[test]
 fn other_names_and_no_theme() {
     let body = runs(&[r#"w:val="DD8047" w:themeColor="text1""#, r#"w:val="DD8047" w:themeColor="dark1""#, r#"w:val="DD8047" w:themeColor="accent1""#]);
     let map = r#"<w:clrSchemeMapping w:bg1="dark1" w:t1="light1" w:bg2="dark2" w:t2="light2" w:accent1="accent2"/>"#;
-    near(&inks(&quire_formats::docx::read(&docx(&body, true, map)).unwrap()), &[Some(0xFFFFFF), Some(0), Some(0xC0504D)]);
+    assert_eq!(inks(&quire_formats::docx::read(&docx(&body, true, map)).unwrap()), [Some(0xFFFFFF), Some(0), Some(0xC0504D)]);
     // Without a theme part Word's own theme applies.
     let body = runs(&[r#"w:val="DD8047" w:themeColor="background2""#, r#"w:val="DD8047" w:themeColor="hyperlink" w:themeTint="80""#]);
-    near(&inks(&quire_formats::docx::read(&docx(&body, false, "")).unwrap()), &[Some(0xE8E8E8), Some(0x9ABFCA)]);
+    assert_eq!(inks(&quire_formats::docx::read(&docx(&body, false, "")).unwrap()), [Some(0xE8E8E8), Some(0x9ABFCA)]);
 }
 
 #[test]
@@ -80,12 +73,15 @@ fn shading() {
         r#"w:val="solid" w:color="00FF00" w:themeColor="accent1" w:themeTint="66" w:fill="FFFFFF""#,
         r#"w:val="clear" w:color="auto" w:fill="DD8047" w:themeFill="none""#,
         r#"w:val="clear" w:color="auto" w:fill="DD8047" w:themeFill="bogus""#,
+        // A tenth is 229.5 and 25.5.
+        r#"w:val="pct10" w:color="auto" w:fill="auto""#,
+        r#"w:val="pct10" w:color="FFFFFF" w:fill="000000""#,
     ];
     let body: String = shds.iter().map(|s| format!("<w:p><w:pPr><w:shd {s}/></w:pPr></w:p>")).collect();
     let doc = quire_formats::docx::read(&docx(&body, true, "")).unwrap();
     let saved = quire_formats::docx::write(&doc).unwrap();
     for doc in [&doc, &quire_formats::docx::read(&saved).unwrap()] {
         let got: Vec<Option<u32>> = doc.body.iter().map(|b| b.as_para().unwrap().props.shading.flatten().map(|c: Rgb| c.0)).collect();
-        near(&got, &[Some(0xC0504D), Some(0xE5B8B7), Some(0xB8CCE4), None, Some(0xDD8047)]);
+        assert_eq!(got, [Some(0xC0504D), Some(0xE5B8B7), Some(0xB8CCE4), None, Some(0xDD8047), Some(0xE5E5E5), Some(0x1A1A1A)]);
     }
 }
