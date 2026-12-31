@@ -305,27 +305,38 @@ impl CellShade {
 #[derive(Clone, Copy, Debug)]
 pub struct RuleGrid {
     pub offset: f32,
-    pub page_float: Option<f32>,
+    pub float: Option<RuleFloat>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RuleFloat {
+    Page { inset: f32 },
+    Margin { inset: f32, relative: f32 },
 }
 
 impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
         let origin = x - self.offset;
-        if let Some(shift) = self.page_float {
-            // Each column of a floating table at an explicit page x is rounded relative to that
-            // place, itself on the nearest dot, the lower one from halfway. Word
-            // strip-grid-000–011, -024–035 and -048–065.
-            (twips(origin) * 5.0 / 12.0 - 0.5).ceil() as i32 + grid(self.offset + delta + shift)
-        } else {
-            dot(origin) + grid(self.offset + delta)
-        }
+        let (anchor, inset) = match self.float {
+            // Explicit page positions round to the nearest dot, the lower one
+            // from halfway (strip-grid).
+            Some(RuleFloat::Page { inset }) => (((twips(origin) * 5.0 / 12.0) - 0.5).ceil() as i32, inset),
+            // Margin and adjusted tblpX round to subpoints separately before
+            // their sum goes to dots (strip-grid, margin-strips, margin-confirm).
+            Some(RuleFloat::Margin { inset, relative }) => {
+                let fine = |pt| snap(twips(pt) / quire_place::TWIPS);
+                (dots(fine(origin - relative) + fine(relative)), inset)
+            }
+            None => (dot(origin), 0.0),
+        };
+        anchor + grid(self.offset + delta + inset)
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, top_corners: [bool; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2] },
     Join { columns: RuleGrid, corner: bool },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
@@ -344,12 +355,14 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, top_corners } => {
+            Self::Across { columns, left, right, bottom, open_left, top_corners } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
                 let (left, right) = (ink(left), ink(right));
-                let inner_left = l + left / 2;
+                // A closing bar with no left side begins six dots before the grid.
+                // This is independent of the bar's thickness (open-bottom probes).
+                let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;
                 // At an outside top corner of unequal single strokes, Word

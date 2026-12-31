@@ -631,9 +631,9 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     if beside.1.is_finite() {
         b.right = None;
     }
-    let left = if beside.0.is_finite() { beside.0 } else { left };
-    let w = (if beside.1.is_finite() { beside.1 } else { right } - left).max(0.0);
-    let (left, b) = (x + left, &b);
+    let local_left = if beside.0.is_finite() { beside.0 } else { left };
+    let w = (if beside.1.is_finite() { beside.1 } else { right } - local_left).max(0.0);
+    let (left, b) = (x + local_left, &b);
     let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
     let to_pt = crate::print::dots_to_points;
     let gap = |side: Option<Border>| takes_room(side).map_or(0, border_gap_dots);
@@ -662,7 +662,18 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
     let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-    let (l_dot, r_dot) = (dot(left), dot(left + w));
+    let (l_dot, r_dot) = if !framed && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
+        // Round from the column origin. The left offset rounds in its own
+        // direction; the right edge subtracts the independently snapped indent
+        // from the snapped column width (para-box-x, para-confirm, para-signed).
+        let origin = dot(x);
+        let start = if local_left < 0.0 { -dot(-local_left) } else { dot(local_left) };
+        let snap = quire_place::snap_points;
+        let end = dot(snap(pl.width) - snap(g.right)).max(start);
+        (origin + start, origin + end)
+    } else {
+        (dot(left), dot(left + w))
+    };
     let left_inner = l_dot - room(b.left) - gap(b.left);
     let right_inner = r_dot + room(b.right) + gap(b.right);
     if let Some(c) = g.shading {

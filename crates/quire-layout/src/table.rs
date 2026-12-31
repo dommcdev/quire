@@ -8,7 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
-use crate::print::{CellShade, Rule, RuleGrid};
+use crate::print::{CellShade, Rule, RuleFloat, RuleGrid};
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -1368,13 +1368,18 @@ fn layout_table_inner(
             && r.cells.iter().all(|c| c.span() == 1 && c.props.v_merge == VMerge::None
                 && c.blocks.iter().all(|b| matches!(b, Block::Para(_))))
     });
-    let page_float = float.as_ref()
-        .filter(|f| f.h_anchor == AnchorRel::Page && f.x_align.is_none() && !nested && !rtl)
-        .map(|_| {
-            if !old && let Some(b) = first_left.filter(|b| b.size > 0 && matches!(b.style, BorderStyle::Single | BorderStyle::Thick)) {
+    let rule_float = float.as_ref()
+        .filter(|f| matches!(f.h_anchor, AnchorRel::Page | AnchorRel::Margin) && f.x_align.is_none() && !nested && !rtl)
+        .map(|f| {
+            let inset = if !old && let Some(b) = first_left.filter(|b| b.size > 0 && matches!(b.style, BorderStyle::Single | BorderStyle::Thick)) {
                 pt((i32::from(b.size) * 5 / 2 + 1) / 2) - float_shift
             } else {
                 0.0
+            };
+            if f.h_anchor == AnchorRel::Page {
+                RuleFloat::Page { inset }
+            } else {
+                RuleFloat::Margin { inset, relative: units::placed_to_pt(f.x, false) }
             }
         });
     let mut out = Vec::with_capacity(nrows);
@@ -1433,6 +1438,10 @@ fn layout_table_inner(
             };
             let cell_tops = || tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
             let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
+            // For the closing bar's outside cap, a zero, automatic-colour
+            // cell side inherits the table side (open-bottom-zero).
+            let closing_left = c.borders.left.filter(|&b| b != Border::NONE).or(borders.left);
+            let open_left = closing_left.is_none_or(|b| b == Border::NONE);
             let mut fill_at = None;
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
@@ -1699,8 +1708,8 @@ fn layout_table_inner(
             let below = down.len();
             let offset = |at| if float.is_some() || nested { 0.0 } else { x + at };
             let columns = |at| RuleGrid {
-                offset: if page_float.is_some() { float_shift + at } else { offset(at) },
-                page_float,
+                offset: if rule_float.is_some() { float_shift + at } else { offset(at) },
+                float: rule_float,
             };
             let top_corner = |at_left: bool, side: Option<Border>| {
                 if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
@@ -1798,6 +1807,7 @@ fn layout_table_inner(
                                 left: if from == x0 { edge_w(l) } else { 0.0 },
                                 right: if to == x1 { edge_w(r) } else { 0.0 },
                                 bottom: k == own_tops || k == own_tops + 4,
+                                open_left: k == own_tops && c.col == 0 && !rtl && open_left,
                                 top_corners: [left_top == Some(k), right_top == Some(k)],
                             }
                         } else {
