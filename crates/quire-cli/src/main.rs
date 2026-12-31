@@ -146,9 +146,9 @@ fn main() {
         }
         Some("pdf") => {
             let mut doc = open(&args[1]);
-            // Word exports PDFs without revision marks: compare documents with their changes accepted.
+            // Word's content-only PDF hides revision marks without accepting the changes.
             if args.iter().any(|a| a == "--accept") {
-                doc.resolve_changes(None, true);
+                doc.hide_markup_for_printing();
             }
             let mut eng = Engine::new();
             let l = eng.layout(&doc);
@@ -166,7 +166,7 @@ fn main() {
                 let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut doc = open(src);
                     if accept {
-                        doc.resolve_changes(None, true);
+                        doc.hide_markup_for_printing();
                     }
                     eng.clear_cache();
                     let l = eng.layout(&doc);
@@ -186,7 +186,7 @@ fn main() {
                 let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut doc = open(src);
                     if accept {
-                        doc.resolve_changes(None, true);
+                        doc.hide_markup_for_printing();
                     }
                     eng.clear_cache();
                     let mut out = String::new();

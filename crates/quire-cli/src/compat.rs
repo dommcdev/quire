@@ -1350,13 +1350,12 @@ fn check_one(path: &Path, stem: &str, work: &Path, dpi: u32, use_lo: bool, diff_
 
     let rt_diff = compare_pdfs(&pdf_orig, &pdf_rt, work, &format!("{stem}.rt"), dpi, diff_out)?;
 
-    // Word's PDF export leaves markup out by default (`wdExportDocumentContent`): references show
-    // the document with its tracked changes accepted.
+    // Word's content-only PDF export (`wdExportDocumentContent`) hides markup.
     let (pdf_orig, layout) = if doc.changes().is_empty() {
         (pdf_orig, layout)
     } else {
         let mut fin = doc.clone();
-        fin.resolve_changes(None, true);
+        fin.hide_markup_for_printing();
         eng.clear_cache();
         let fin_layout = eng.layout(&fin);
         let pdf_fin = work.join(format!("{stem}.final.pdf"));

@@ -134,6 +134,16 @@ impl Document {
 
     /// Accepts (or rejects) the change with `id` (`None`: every change).
     pub fn resolve_changes(&mut self, id: Option<u32>, accept: bool) {
+        self.resolve_changes_inner(id, accept, false);
+    }
+
+    /// Prepares a print copy without revision marks. Word still prints the surviving text in
+    /// separate operations at revisions, even when it would join the runs after accepting them.
+    pub fn hide_markup_for_printing(&mut self) {
+        self.resolve_changes_inner(None, true, true);
+    }
+
+    fn resolve_changes_inner(&mut self, id: Option<u32>, accept: bool, printing: bool) {
         let matches = |r: &Option<Arc<Revision>>| r.as_ref().is_some_and(|r| id.is_none_or(|i| r.id == i));
         let noted = self.noted();
         for story in self.stories() {
@@ -178,6 +188,7 @@ impl Document {
                 let mark_join = [&p.mark.rev, &p.mark.mark_move].into_iter().any(|r| {
                     matches(r) && (r.as_ref().map(|rev| rev.kind) == Some(RevKind::Delete)) == accept
                 });
+                let mut print_cuts = if printing { surviving_run_cuts(p, &remove) } else { Vec::new() };
                 // The end of a cell can't join the next cell, but its paragraph takes the properties
                 // of what the next mark ends: the next cell's first paragraph or, in a row's last
                 // cell, the row, which has the document's defaults (measured in Word).
@@ -238,17 +249,29 @@ impl Document {
                 }
                 pm.normalize_runs();
                 pm.touch();
+                let join_at = pm.len();
                 if mark_join {
                     // The paragraph the surviving mark ends keeps its formatting for the joined text,
                     // even when it's empty; at a table there is none left, only the defaults without space after
                     // (measured in Word).
                     let next = self.container(story, &path).and_then(|(blocks, i)| match blocks.get(i + 1)? {
-                        Block::Para(p) => Some((p.props.clone(), p.mark.clone())),
+                        Block::Para(p) => {
+                            if printing {
+                                print_cuts.push(join_at);
+                                print_cuts.extend(p.runs.iter().map(|r| join_at + r.end as usize));
+                            }
+                            Some((p.props.clone(), p.mark.clone()))
+                        }
                         Block::Table(_) => Some((ParaProps { space_after: Some(0), ..Default::default() }, Default::default())),
                     });
                     self.join_with_next(story, &path, false);
                     if let (Some((props, mark)), Some(p)) = (next, self.para_mut(story, &path)) {
                         (p.props, p.mark) = (props, mark);
+                    }
+                }
+                if !print_cuts.is_empty() && let Some(p) = self.para_mut(story, &path) {
+                    for at in print_cuts {
+                        p.split_run_at(at);
                     }
                 }
             }
@@ -275,6 +298,31 @@ impl Document {
             _ => None,
         }).collect()
     }
+}
+
+/// Run ends projected through the text the printer hides.
+fn surviving_run_cuts(p: &Paragraph, remove: &[(usize, usize)]) -> Vec<usize> {
+    let mut removed = remove.iter().peekable();
+    let mut gone = 0;
+    let mut cuts = Vec::new();
+    for runs in p.runs.windows(2) {
+        let (left, right) = (&runs[0], &runs[1]);
+        let end = left.end as usize;
+        while let Some(&(a, b)) = removed.next_if(|&&(_, b)| b <= end) {
+            gone += b - a;
+        }
+        // Adjacent insertions with the same author and timestamp print as one (the IDs can differ).
+        let same = left.props.rev.as_ref().zip(right.props.rev.as_ref()).is_some_and(|(a, b)| {
+            a.kind == RevKind::Insert && b.kind == RevKind::Insert && a.id != b.id && a.author == b.author && a.date == b.date
+        });
+        // A formatting-history record alone is not a text revision. Keep the cuts needed by
+        // the current formatting through normalization, without forcing every old record apart.
+        let formatting_only = left.props.rev == right.props.rev && left.props.format_change != right.props.format_change;
+        if !same && !formatting_only {
+            cuts.push(end - gone);
+        }
+    }
+    cuts
 }
 
 /// Whether text, paragraphs or rows of `blocks` are marked as deleted.

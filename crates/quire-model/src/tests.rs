@@ -359,6 +359,43 @@ fn suggesting_insert_delete_accept_reject() {
 }
 
 #[test]
+fn printing_without_markup_keeps_revision_cuts() {
+    let mut d = doc_with(&["VAVAVAVA", "Hello AV world", "Hello", " world"]);
+    let revision = |kind, id| {
+        Arc::new(Revision {
+            kind,
+            id,
+            author: "Reviewer".into(),
+            date: Some("2026-01-01T00:00:00Z".into()),
+        })
+    };
+    let p = d.para_mut(Story::Body, &[0]).unwrap();
+    p.format_range(2, 4, &|c| c.rev = Some(revision(RevKind::Insert, 1)));
+    p.format_range(4, 6, &|c| c.rev = Some(revision(RevKind::Insert, 2)));
+    d.para_mut(Story::Body, &[1])
+        .unwrap()
+        .format_range(5, 8, &|c| c.rev = Some(revision(RevKind::Delete, 3)));
+    Arc::make_mut(&mut d.para_mut(Story::Body, &[2]).unwrap().mark).rev =
+        Some(revision(RevKind::Delete, 4));
+
+    // Word's TJs start again after the two adjacent same-author insertions as a unit, at
+    // the hidden deletion, and at the hidden paragraph mark.
+    d.hide_markup_for_printing();
+    assert_eq!(texts(&d), ["VAVAVAVA", "Hello world", "Hello world"]);
+    let ends = |i| {
+        d.para(Story::Body, &[i])
+            .unwrap()
+            .runs
+            .iter()
+            .map(|r| r.end)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends(0), [2, 6, 8]);
+    assert_eq!(ends(1), [5, 11]);
+    assert_eq!(ends(2), [5, 11]);
+}
+
+#[test]
 fn adjacent_suggested_deletions_merge() {
     let mut e = Editor::new(doc_with(&["one two three"]));
     e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
