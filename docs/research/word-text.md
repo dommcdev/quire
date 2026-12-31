@@ -58,6 +58,8 @@ Every document ends with an empty paragraph, which the first two predictions lef
 
    **Between runs**, letters are kerned when font, size, bold, italic and spacing are the same. Colour, underline, highlight, strikethrough and raised position don't matter. Text in another language (`w:lang`) isn't kerned with its neighbour; Quire doesn't do this yet.
 
+   **Automatic hyphens in print.** Mode 15 kerns the last letter with the inserted hyphen, replacing its pair with the next letter of the word. Mode 11 keeps the original pair. Measured in four fonts at 12 and 49 pt; this does not settle the line-fitting threshold or manual soft hyphens.
+
 9. **Tabs** · *confirmed for left-aligned lines that don't wrap*. A tab ends a piece of text, and the correction starts afresh after it. The next piece starts at `dots(margin) + dots(tab stop)`, minus its printed width at a right tab, or half of that rounded down at a centred one. The same holds for default stops. All 2,863 tabbed pieces of the first set start where predicted, and all 2,752 of a second, unseen set (6 fonts, 8–16 pt); every number inside them matches too. Decimal and bar tabs, pieces too wide for their stop and tabs in justified lines weren't measured.
 
 ## Vertical

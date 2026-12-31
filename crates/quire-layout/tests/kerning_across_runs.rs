@@ -30,3 +30,35 @@ fn a_change_that_keeps_the_letters_keeps_their_kerning() {
     near(widths(|c| c.size = Some(72)), [28.8, 26.0]);
     near(widths(|c| c.spacing = Some(20)), [28.9, 29.8]);
 }
+
+#[test]
+fn an_automatic_hyphen_replaces_the_kerning_pair_in_mode_15() {
+    // Word's 49pt Calibri "office" probe puts the hyphen after "of" 14.541pt
+    // from the f in mode 11, and 13.660pt in mode 15 (121 and 114 dots).
+    for (mode, dots) in [(11, 121), (15, 114)] {
+        let props = CharProps {
+            fonts: Fonts::all("Calibri"),
+            size: Some(98),
+            kern: Some(2),
+            lang: Some("en-US".into()),
+            ..Default::default()
+        };
+        let mut doc = Document::default();
+        let settings = Arc::make_mut(&mut doc.settings);
+        settings.compat_mode = mode;
+        settings.auto_hyphenation = true;
+        let mut paragraph = Paragraph::new("office", Arc::new(props));
+        paragraph.props.indent_right = Some(9360 - 1190);
+        doc.body = vec![Block::para(paragraph)];
+        let layout = Engine::new().layout(&doc);
+        let pp = layout.pages[0]
+            .items
+            .iter()
+            .find_map(|i| if let Item::Para(p) = i { Some(p) } else { None })
+            .unwrap();
+        assert!(pp.layout.lines[0].hyphen, "mode {mode}, bytes {:?}, width {}", pp.layout.lines[0].bytes, pp.layout.width);
+        let glyphs = &pp.layout.printed(0).glyphs;
+        assert_eq!(glyphs.len(), 3);
+        assert_eq!(glyphs[2].x - glyphs[1].x, dots, "mode {mode}");
+    }
+}

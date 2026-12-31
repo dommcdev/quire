@@ -508,6 +508,23 @@ impl Shaped {
         }
         out.into_iter().map(|(_, t)| t).collect()
     }
+
+    /// The change in the last letter's advance when an automatic hyphen takes the place
+    /// of the next letter. A manual soft hyphen is handled separately.
+    pub(crate) fn hyphen_kern(&self, last: usize, next: usize) -> f32 {
+        let (a, b) = (&self.clusters[last], &self.clusters[next]);
+        let st = &self.styles[a.style as usize];
+        if !st.kern || b.hyphen != HYPH_AUTO || last + 1 != next || a.end != b.start
+            || st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old)
+        {
+            return 0.0;
+        }
+        let r = a.start as usize..a.end as usize;
+        let old = if same_font(st, &self.styles[b.style as usize]) { kern_after(st, &self.text, r.clone()) } else { 0.0 };
+        let new = self.text[r].chars().next().map_or(0.0, |c| crate::font_kerns::pair(st.metrics, st.bold, st.italic, c, '-'));
+        let condensed = st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family));
+        (new / condensed - old) * st.size
+    }
 }
 
 /// What shaping needs from the document for one paragraph.
