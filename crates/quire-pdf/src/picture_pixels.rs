@@ -281,6 +281,14 @@ fn fant_crop_resize<const C: usize>(
     out
 }
 
+/// What can be read of a JPEG that ends early or has errors. Without it, the whole picture would be
+/// squeezed into the frame of its crop.
+fn damaged_jpeg(source: &[u8], format: PixelFormat) -> Option<(Vec<u8>, usize, usize)> {
+    let (w, h, rgba) = quire_formats::metafile::decode_raster(source)?;
+    let channels = if format == PixelFormat::Grayscale { 1 } else { 3 };
+    Some((rgba.chunks_exact(4).flat_map(|p| &p[..channels]).copied().collect(), w as usize, h as usize))
+}
+
 /// Decode a JPEG, downsample+crop with Word's 2-pass Fant rule, and re-encode baseline Q75.
 pub(super) fn jpeg_cropped_resized(
     source: &[u8],
@@ -296,15 +304,15 @@ pub(super) fn jpeg_cropped_resized(
         ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
         _ => return None,
     };
-    let image = decoder.with_output_format(format).decode_image().ok()?;
-    if image.precision != 8 || !image.warnings.is_empty() {
-        return None;
-    }
-    let src_dim = (image.width as u32, image.height as u32);
+    let (data, width, height) = match decoder.with_output_format(format).decode_image() {
+        Ok(image) if image.precision == 8 => (image.data, image.width, image.height),
+        _ => damaged_jpeg(source, format)?,
+    };
+    let src_dim = (width as u32, height as u32);
     let out = if channels == 1 {
-        fant_crop_resize::<1>(&image.data, src_dim, rect, dst)
+        fant_crop_resize::<1>(&data, src_dim, rect, dst)
     } else {
-        fant_crop_resize::<3>(&image.data, src_dim, rect, dst)
+        fant_crop_resize::<3>(&data, src_dim, rect, dst)
     };
     compress(&out, dst.0 as usize, dst.1 as usize, format, 75, subsampling).ok()
 }
@@ -659,11 +667,11 @@ pub(super) fn jpeg_cropped(source: &[u8], rect: CropRect) -> Option<Vec<u8>> {
         ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
         _ => return None,
     };
-    let image = decoder.with_output_format(format).decode_image().ok()?;
-    if image.precision != 8 || !image.warnings.is_empty() {
-        return None;
-    }
-    let sliced = slice_bytes(&image.data, image.width, rect, bpp);
+    let (data, width, _) = match decoder.with_output_format(format).decode_image() {
+        Ok(image) if image.precision == 8 => (image.data, image.width, image.height),
+        _ => damaged_jpeg(source, format)?,
+    };
+    let sliced = slice_bytes(&data, width, rect, bpp);
     compress(&sliced, rect.w as usize, rect.h as usize, format, 75, subsampling).ok()
 }
 

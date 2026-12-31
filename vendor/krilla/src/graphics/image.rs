@@ -288,6 +288,26 @@ impl Image {
         }))
     }
 
+    /// Stands for a picture that can't be decoded: see-through if it has transparency, else white.
+    fn blank(&self) -> Repr {
+        let metadata = &self.0.metadata;
+        let pixels = metadata.size.0 as usize * metadata.size.1 as usize;
+        let (paper, components) = match metadata.color_space {
+            ImageColorspace::Luma => (255, 1),
+            ImageColorspace::Rgb => (255, 3),
+            ImageColorspace::Cmyk => (0, 4),
+        };
+        Repr::Sampled(SampledRepr {
+            color_channel: SampleBytes::compress_if_smaller(vec![paper; pixels * components]),
+            alpha_channel: metadata.has_alpha.then(|| SampleBytes::compress_if_smaller(vec![0; pixels])),
+            bits_per_component: BitsPerComponent::Eight,
+            black_matte: false,
+            bpc_override: None,
+            alpha_bpc: 8,
+            palette: None,
+        })
+    }
+
     /// Create a new bitmap image from a `.jpg` file.
     pub fn from_jpeg(data: Data, interpolate: bool) -> Result<Image, String> {
         let hash = data.as_ref().sip_hash();
@@ -591,12 +611,15 @@ impl Image {
                 return Err(KrillaError::SixteenBitImage(self.clone(), location));
             }
 
-            let repr = self
-                .0
-                .inner
-                .wait()
-                .as_ref()
-                .map_err(|e| KrillaError::Image(self.clone(), location, e.clone()))?;
+            let blank;
+            let repr = match self.0.inner.wait() {
+                Ok(repr) => repr,
+                // A damaged picture stays blank instead of failing the whole document.
+                Err(_) => {
+                    blank = self.blank();
+                    &blank
+                }
+            };
 
             let alpha_mask = match repr {
                 Repr::Sampled(sampled) => sampled.alpha_channel.as_ref().map(|mask_data| {

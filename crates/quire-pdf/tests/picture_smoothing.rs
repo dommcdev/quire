@@ -236,6 +236,24 @@ fn cropped_pictures_keep_words_slice_and_format() {
 }
 
 #[test]
+fn a_damaged_picture_does_not_stop_the_export() {
+    let files: [&[u8]; 3] = [include_bytes!("fixtures/word-alpha.png"), include_bytes!("fixtures/word-gif-trns.gif"), include_bytes!("fixtures/word-gradient.jpg")];
+    for (file, crop) in files.iter().flat_map(|f| [(f, [0.0; 4]), (f, [0.25, 0.25, 0.25, 0.0])]) {
+        for len in [file.len() / 2, file.len() * 9 / 10] {
+            let media = Media { name: "a".into(), mime: "image/png".into(), data: file[..len].into() };
+            let mut doc = Document { media: vec![media].into(), ..Default::default() };
+            let picture = Image { media: "a".into(), cx: 2_540_000, cy: 2_540_000, xfrm: [0, 0], effect: [0; 4], alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None };
+            let mut p = Paragraph::default();
+            p.insert_object(0, Inline::Image(picture), &Default::default());
+            doc.body = vec![Block::para(p)];
+            let mut engine = Engine::new();
+            let layout = engine.layout(&doc);
+            assert!(quire_pdf::export(&doc, &layout, &mut engine).is_ok());
+        }
+    }
+}
+
+#[test]
 fn cropped_and_downsampled_large_png_matches_word_lab() {
     // Word lab cds_b_only, cds_t_int, cds_outward: 500x500 impulse PNG.
     let mut raw = vec![255u8; 500 * 500 * 3];
