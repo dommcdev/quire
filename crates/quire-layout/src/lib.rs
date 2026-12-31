@@ -1422,12 +1422,11 @@ impl Engine {
     fn apply_each_page_footnotes(&mut self, doc: &Document, layout: &DocLayout) -> bool {
         let mut changed = false;
         let mut sections: Vec<&Section> = Vec::new();
-        for (i, b) in doc.body.iter().enumerate() {
+        for b in &doc.body {
             if let Block::Para(p) = b
                 && let Some(s) = &p.section
             {
                 sections.push(s);
-                let _ = i;
             }
         }
         sections.push(&doc.final_section);

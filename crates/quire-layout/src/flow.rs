@@ -5296,7 +5296,7 @@ impl<'a> Paginator<'a> {
     fn footnote_separator(&self, eng: &mut Engine, width: f32, continued: bool, at: Option<(f32, f32)>) -> (f32, Vec<Item>) {
         // Mode 15 uses the regular footnote separator even on continuation pages.
         let full = continued && self.doc.settings.compat_mode < 15;
-        let blocks = &self.doc.footnote_separators[if continued { if full { 1 } else { 0 } } else { 0 }];
+        let blocks = &self.doc.footnote_separators[full as usize];
         self.note_separator(eng, blocks, width, full, !self.footnotes_beneath_text, at)
     }
 
@@ -5807,13 +5807,14 @@ impl<'a> Paginator<'a> {
                 let Some(c) = sh.clusters[line.clusters.start as usize..line.clusters.end as usize].iter().find(|c| c.kind == crate::shape::Kind::Object(o.index)) else { continue };
                 let st = &sh.styles[c.style as usize];
                 // Word places the rule from the font's strikeout metrics in whole dots:
-                // thickness round(size/2048/0.12), bottom round((pos - size) likewise).
+                // thickness round(size/2048/dot), bottom round((pos - size) likewise).
+                let dot = crate::print::dots_to_points(1);
                 let (up, thick_pt) = eng.shaper.strikeout(st);
-                let scale = 1.0 / 0.12f32;
+                let scale = 1.0 / dot;
                 let thick = (thick_pt * scale + 0.5).floor().max(1.0);
                 let bottom = ((up - thick_pt) * scale + 0.5).floor();
                 let (mut x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
-                let mut y = pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * 0.12;
+                let mut y = pp.oy - before + line.top + line.baseline - st.shift - (bottom + thick) * dot;
                 // Before Word 2013 an auto-spaced separator's height is the larger of its run's
                 // and its paragraph mark's single line (measured in Word).
                 let mut parts = line.parts;
@@ -5840,7 +5841,7 @@ impl<'a> Paginator<'a> {
                         parts.descent = new_desc;
                         parts.extra = new_extra;
                         parts.lead = 0.0;
-                        h += (new_h - old_h) as f32 * 0.12;
+                        h += (new_h - old_h) as f32 * dot;
                     }
                 }
                 if let Some((ox, oy)) = at {
@@ -5849,9 +5850,9 @@ impl<'a> Paginator<'a> {
                     let top = quire_place::from_points(oy + pp.oy - before + line.top);
                     let after = if o.line as usize + 1 == pp.layout.lines.len() { quire_place::from_points(pp.after) } else { 0.0 };
                     let base = parts.baseline(top, after) as f32;
-                    y = (base - bottom - thick) * 0.12;
+                    y = (base - bottom - thick) * dot;
                 }
-                lines.push(Item::Line { x, y, w, h: thick * 0.12, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
+                lines.push(Item::Line { x, y, w, h: thick * dot, color: st.color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
             }
         }
         if let Some((ox, oy)) = at

@@ -2842,6 +2842,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut grid = None;
         let mut pitch = 360;
         let mut char_space = 0;
+        let (mut fn_pos, mut fn_fmt, mut fn_start, mut fn_restart) = (None, None, None, None);
+        let (mut en_fmt, mut en_start, mut en_restart) = (None, None, None);
         let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
@@ -2938,6 +2940,18 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x9031 => pitch = w as i16, // sprmSDyaLinePitch
                     // sprmSDxtCharSpace
                     0x7030 => char_space = sp.arg.first_chunk().map_or(0, |b| i32::from_le_bytes(*b)),
+                    // Section note properties: position, restart, start and format.
+                    0x303B => match b {
+                        1 => fn_pos = Some("pageBottom".into()),
+                        2 => fn_pos = Some("beneathText".into()),
+                        _ => {}
+                    },
+                    0x303C => fn_restart = Some(rnc_value(b)),
+                    0x303E => en_restart = Some(rnc_value(b)),
+                    0x503F => fn_start = Some((w.max(1)) as u32),
+                    0x5040 => fn_fmt = Some(msonfc(w as u8)),
+                    0x5041 => en_start = Some((w.max(1)) as u32),
+                    0x5042 => en_fmt = Some(msonfc(w as u8)),
                     _ => {}
                 }
             }
@@ -2947,6 +2961,12 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
             s.column_widths = columns;
         }
         s.extra = v_align_extra(v_align);
+        if fn_pos.is_some() || fn_fmt.is_some() || fn_start.is_some() || fn_restart.is_some() {
+            s.footnote_pr = Some(NoteProps { pos: fn_pos, fmt: fn_fmt, start: fn_start, restart: fn_restart });
+        }
+        if en_fmt.is_some() || en_start.is_some() || en_restart.is_some() {
+            s.endnote_pr = Some(NoteProps { pos: None, fmt: en_fmt, start: en_start, restart: en_restart });
+        }
         if let Some(kind) = grid.filter(|_| pitch > 0) {
             let extra = s.extra.as_deref().unwrap_or_default();
             let space = if char_space == 0 { String::new() } else { format!(" w:charSpace=\"{char_space}\"") };
@@ -2967,6 +2987,14 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
 }
 
 /// The number format of an MSONFC code (MS-OSHARED 2.2.1.3), as list levels and notes store it.
+fn rnc_value(code: u8) -> NoteRestart {
+    match code {
+        1 => NoteRestart::EachSect,
+        2 => NoteRestart::EachPage,
+        _ => NoteRestart::Continuous,
+    }
+}
+
 fn msonfc(code: u8) -> NumFormat {
     match code {
         1 => NumFormat::UpperRoman,
@@ -3332,9 +3360,6 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         }
     }
     for (si, (_, sect)) in sections.iter_mut().enumerate() {
-        // The DOP's note number formats apply to each section that doesn't set its own.
-        sect.footnote_pr.get_or_insert_with(|| NoteProps { fmt: doc.settings.footnote_fmt.clone(), ..Default::default() });
-        sect.endnote_pr.get_or_insert_with(|| NoteProps { fmt: doc.settings.endnote_fmt.clone(), ..Default::default() });
         for (slot, kind, is_header, which) in [
             (0, HfKind::Header, true, 2),
             (1, HfKind::Header, true, 0),
@@ -3750,6 +3775,35 @@ mod tests {
     fn negative_doc_page_margins_are_exact() {
         assert_eq!(exact_margin(142), (142, false));
         assert_eq!(exact_margin((-142i16) as u16), (142, true));
+    }
+
+    #[test]
+    fn section_footnote_sprms_carry_note_properties() {
+        // MS-DOC SEP: sprmSFpc beneathText, sprmSRncFtn eachSect, sprmSNFtn 5, sprmSNfcFtnRef 1
+        // (upperRoman); endnotes lowerRoman start 3 continuous.
+        let grp = [
+            0x3B, 0x30, 0x02, 0x3C, 0x30, 0x01, 0x3F, 0x50, 0x05, 0x00, 0x40, 0x50, 0x01, 0x00,
+            0x3E, 0x30, 0x00, 0x41, 0x50, 0x03, 0x00, 0x42, 0x50, 0x02, 0x00,
+        ];
+        let sepx = 10usize;
+        let mut word = vec![0u8; sepx + 2 + grp.len()];
+        word[sepx..sepx + 2].copy_from_slice(&(grp.len() as i16).to_le_bytes());
+        word[sepx + 2..].copy_from_slice(&grp);
+        let mut table = vec![0u8; 20];
+        table[4..8].copy_from_slice(&1u32.to_le_bytes());
+        table[10..14].copy_from_slice(&(sepx as u32).to_le_bytes());
+        let sections = read_sections(&word, &table, 0, 20);
+        assert_eq!(sections.len(), 1);
+        let fp = sections[0].1.footnote_pr.clone().unwrap();
+        assert_eq!(
+            (fp.pos.as_deref(), fp.fmt, fp.start, fp.restart),
+            (Some("beneathText"), Some(NumFormat::UpperRoman), Some(5), Some(NoteRestart::EachSect))
+        );
+        let ep = sections[0].1.endnote_pr.clone().unwrap();
+        assert_eq!(
+            (ep.fmt, ep.start, ep.restart),
+            (Some(NumFormat::LowerRoman), Some(3), Some(NoteRestart::Continuous))
+        );
     }
 
     #[test]

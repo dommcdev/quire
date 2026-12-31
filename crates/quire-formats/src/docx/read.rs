@@ -265,8 +265,8 @@ pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<
             let child = if id_type { "w:footnote" } else { "w:endnote" };
             let listed = |id: i64| settings_xml.as_ref().and_then(|s| s.child(pr)).is_some_and(|p| p.elements().any(|l| l.local() == child.trim_start_matches("w:") && l.int("w:id") == Some(id)));
             for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
-                if listed(if i == 0 { -1 } else { 0 })
-                    && let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty))
+                if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty))
+                    && n.int("w:id").is_some_and(listed)
                 {
                     let mut blocks = Vec::new();
                     r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));

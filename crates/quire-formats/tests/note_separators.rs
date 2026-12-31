@@ -21,14 +21,21 @@ fn separators_without_a_source_part_keep_their_formatting() {
 }
 
 fn reading_docx(settings: &str) -> Document {
+    reading_docx_ids(settings, -1, 0)
+}
+
+fn reading_docx_ids(settings: &str, sep: i32, cont: i32) -> Document {
     use std::io::{Cursor, Write};
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let footnotes = format!(
+        r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:type="separator" w:id="{sep}"><w:p><w:pPr><w:spacing w:after="90" w:line="200" w:lineRule="exact"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="{cont}"><w:p><w:pPr><w:spacing w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote></w:footnotes>"#
+    );
     let parts = [
-        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
-        ("word/document.xml", r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:body></w:document>"#),
-        ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>"#),
-        ("word/footnotes.xml", r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="90" w:line="200" w:lineRule="exact"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote></w:footnotes>"#),
-        ("word/settings.xml", settings),
+        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+        ("word/document.xml", r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:body></w:document>"#.to_owned()),
+        ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>"#.to_owned()),
+        ("word/footnotes.xml", footnotes),
+        ("word/settings.xml", settings.to_owned()),
     ];
     for (name, xml) in parts {
         zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -49,4 +56,12 @@ fn only_a_separator_listed_in_settings_is_used() {
     assert_eq!(line(&empty, 0), Some(LineSpacing::Multiple(1.0)));
     let unlisted = reading_docx(r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#);
     assert_eq!(line(&unlisted, 0), Some(LineSpacing::Multiple(1.0)));
+    // Word matches the settings list against each separator note's own w:id, not -1/0.
+    let ids01 = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="0"/><w:footnote w:id="1"/></w:footnotePr></w:settings>"#;
+    let both = reading_docx_ids(ids01, 0, 1);
+    assert_eq!((line(&both, 0), line(&both, 1)), (Some(LineSpacing::Exact(200)), Some(LineSpacing::Exact(400))));
+    let only0 = reading_docx_ids(r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="0"/></w:footnotePr></w:settings>"#, 0, 1);
+    assert_eq!((line(&only0, 0), line(&only0, 1)), (Some(LineSpacing::Exact(200)), Some(LineSpacing::Multiple(1.0))));
+    let only1 = reading_docx_ids(r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnotePr><w:footnote w:id="1"/></w:footnotePr></w:settings>"#, 0, 1);
+    assert_eq!((line(&only1, 0), line(&only1, 1)), (Some(LineSpacing::Multiple(1.0)), Some(LineSpacing::Exact(400))));
 }

@@ -1259,7 +1259,7 @@ impl Shaper {
                             .iter()
                             .position(|n| n.id == *id)
                             .map_or(*id as usize, |i| i + 1);
-                        let n = (idx as u32).saturating_add(1);
+                        let n = idx as u32;
                         n.to_string().into()
                     };
                     note_marks.push(k as u16);
@@ -1278,7 +1278,7 @@ impl Shaper {
                             .iter()
                             .position(|n| n.id == *id)
                             .map_or(*id as usize, |i| i + 1);
-                        let n = (idx as u32).saturating_add(1);
+                        let n = idx as u32;
                         numbering::NumFormat::LowerRoman.format(n).into()
                     };
                     note_marks.push(k as u16);
