@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use quire_layout::{Engine, Item};
+use quire_layout::{Engine, Item, ObjBox};
 use quire_model::*;
 
 #[test]
@@ -108,4 +108,36 @@ fn a_page_field_uses_its_printed_width_for_alignment() {
     let page = quire_place::pdf::Page::new(12240.0, 15840.0);
     let points: Vec<_> = positions.into_iter().map(|dot| page.x(dot)).collect();
     assert_eq!(points, ["299.81", "527.26", "378.91", "373.27"]);
+}
+
+#[test]
+fn the_words_in_one_field_are_drawn_together() {
+    // Word's words-15-Calibri probe, unkerned IF result at 11pt, starts at 70.824pt.
+    let phrase = "Very fine waffles for Word";
+    let style = Arc::new(CharProps { fonts: Fonts::all("Calibri"), size: Some(22), kern: Some(0), ..Default::default() });
+    let mut p = Paragraph::new("", style.clone());
+    p.insert_object(0, Inline::Field(Field {
+        kind: FieldKind::Other,
+        instr: " IF 1 = 1 \"Very fine waffles for Word\" \"empty\" ".into(),
+        result: phrase.into(),
+        form: None,
+    }), &style);
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.final_section).margin_left = 1417;
+    doc.body = vec![Block::para(p)];
+    let mut engine = Engine::new();
+    let layout = engine.layout(&doc);
+    let pp = layout.pages[0].items.iter().find_map(|item| if let Item::Para(p) = item { Some(p) } else { None }).unwrap();
+    let [obj] = pp.layout.objs.as_slice() else { panic!("field should be drawn in one piece") };
+    assert_eq!(obj.field_words.as_deref(), Some(phrase));
+    let line = pp.layout.printed(0);
+    let start = pp.text_object_x(Some(&line), obj.index, obj.x);
+    let page = quire_place::pdf::Page::new(12240.0, 15840.0);
+    assert_eq!(page.x(quire_place::dots(quire_place::from_points(start))), "70.824");
+    let shaped = &pp.layout.shaped;
+    let Some(ObjBox::Text { style, .. }) = shaped.objects.get(obj.index as usize) else { unreachable!() };
+    let style = &shaped.styles[*style as usize];
+    let glyphs = engine.shaper.glyph_runs(phrase, style);
+    let advances = style.alone(phrase, &glyphs, None).unwrap();
+    assert_eq!(&advances[..25], &[52, 46, 32, 42, 21, 28, 21, 48, 45, 21, 66, 44, 28, 28, 20, 46, 36, 21, 27, 49, 32, 21, 81, 49, 32]);
 }

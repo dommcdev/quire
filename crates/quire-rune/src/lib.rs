@@ -631,7 +631,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
                     let x = pp.text_object_x(printed, o.index, o.x);
-                    letters(t, st, alone, x, baseline, k, out);
+                    letters(o.field_words.as_deref().unwrap_or(t), st, alone, x, baseline, k, out);
                 }
                 Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                     let x0 = pp.x + o.x;

@@ -160,6 +160,12 @@ impl Chars {
     }
 }
 
+enum TextPlacement {
+    Alone,
+    Leader(i32),
+    Field { mode15: bool },
+}
+
 struct Ctx<'a> {
     doc: &'a Doc,
     engine: &'a mut Engine,
@@ -492,17 +498,17 @@ impl Ctx<'_> {
 
     /// Text standing by itself, on whole dots if its letters' places are known.
     fn text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32) {
-        if self.turned || !self.placed_text(s, text, st, x, baseline, None) {
+        if self.turned || !self.placed_text(s, text, st, x, baseline, TextPlacement::Alone) {
             self.text_across(s, text, st, x, baseline, None);
         }
     }
 
-    /// `step`: each letter takes this many dots.
-    fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, step: Option<i32>) -> bool {
+    fn placed_text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, placement: TextPlacement) -> bool {
         if !st.prints(text) {
             return false;
         }
         let runs = self.engine.shaper.glyph_runs(text, st);
+        let step = if let TextPlacement::Leader(dots) = placement { Some(dots) } else { None };
         let Some(advances) = st.alone(text, &runs, step) else { return false };
         let run = &runs[0];
         let Some((font, widths)) = self.font(&run.font, st) else { return false };
@@ -511,7 +517,12 @@ impl Ctx<'_> {
         s.set_fill(Some(fill.clone()));
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - to_dots(st.shift));
-        placed::draw(s, &self.page.0, self.page.1, &placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs, skew: runs[0].skew, embolden: runs[0].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill });
+        let run = placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
+        if let TextPlacement::Field { mode15 } = placement {
+            placed::draw_field(s, &self.page.0, self.page.1, run, mode15);
+        } else {
+            placed::draw(s, &self.page.0, self.page.1, &run);
+        }
         true
     }
 
@@ -874,7 +885,7 @@ impl Ctx<'_> {
                 let mut st = sh.styles[ld.style as usize].clone();
                 let (x, t, extra) = ld.on_page(pp.x);
                 let step = ld.w / ld.text.chars().count().max(1) as f32;
-                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, Some(to_dots(step))) {
+                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, TextPlacement::Leader(to_dots(step))) {
                     continue;
                 }
                 st.letter_spacing += extra / st.scale_x;
@@ -980,9 +991,14 @@ impl Ctx<'_> {
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
-                        let t = text.to_string();
                         let x = pp.text_object_x(printed.as_ref(), o.index, o.x);
-                        self.text(s, &t, &st, x, baseline);
+                        if let Some(words) = &o.field_words {
+                            if self.turned || !self.placed_text(s, words, &st, x, baseline, TextPlacement::Field { mode15: !pl.geom.legacy }) {
+                                self.text_across(s, words, &st, x, baseline, None);
+                            }
+                        } else {
+                            self.text(s, text, &st, x, baseline);
+                        }
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;

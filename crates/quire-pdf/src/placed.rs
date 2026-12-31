@@ -113,3 +113,20 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
     }
     s.pop();
 }
+
+/// Word uses the ordinary PDF operation cuts inside a computed field's result.
+pub(crate) fn draw_field(s: &mut Surface, page: &Page, height: f32, run: Run<'_>, mode15: bool) {
+    let (offsets, chars): (Vec<_>, Vec<_>) = run.text.char_indices().unzip();
+    let starts = pdf::operations(&chars, 0..chars.len(), &[0], mode15);
+    let ends = starts.into_iter().skip(1).map(|i| run.glyphs.partition_point(|g| g.text.start < offsets[i]))
+        .chain(std::iter::once(run.glyphs.len()));
+    let (mut start, mut x) = (0, run.at.0);
+    for end in ends {
+        if end > start {
+            let glyphs = &run.glyphs[start..end];
+            draw(s, page, height, &Run { glyphs, at: (x, run.at.1), paint: run.paint.clone(), ..run });
+            x += glyphs.iter().map(|g| g.advance).sum::<i32>();
+            start = end;
+        }
+    }
+}

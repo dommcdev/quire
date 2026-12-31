@@ -317,6 +317,8 @@ impl Frag {
 pub struct ObjPlace {
     pub line: u32,
     pub index: u16,
+    /// The words of this field that share a line, put back together for drawing.
+    pub field_words: Option<String>,
     pub x: f32,
     pub w: f32,
     /// How much higher than its line's baseline it stands.
@@ -2417,7 +2419,7 @@ fn hyphen_width(shaped: &Shaped, k: usize) -> f32 {
 fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
     let cl = &shaped.clusters;
     let mut frags = Vec::new();
-    let mut objs = Vec::new();
+    let mut objs: Vec<ObjPlace> = Vec::new();
     let mut leaders = Vec::new();
     for (li, l) in lines.iter().enumerate() {
         let mut trim_end = l.clusters.end as usize;
@@ -2515,7 +2517,27 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     Some(ObjBox::Image { .. } | ObjBox::Shape { .. }) => shaped.styles[c.style as usize].raise,
                     _ => 0.0,
                 };
-                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise });
+                // Word wraps field results by word, then draws the words on each line together.
+                if k > l.clusters.start as usize
+                    && cl[k - 1].start == c.start
+                    && !c.is_rtl()
+                    && (xs[k - 1] + advs[k - 1] - xs[k]).abs() < EPS
+                    && shaped.field_text.contains(&o)
+                    && let Some(last) = objs.last_mut()
+                    && let Some(ObjBox::Text { text: first, style: own, .. }) = shaped.objects.get(last.index as usize)
+                    && let Some(ObjBox::Text { text, style, .. }) = shaped.objects.get(o as usize)
+                    && own == style
+                    && let st = &shaped.styles[*style as usize]
+                    // The starting advances of made-up faces have not been measured here.
+                    && !st.metrics.is_some_and(|family| crate::word_fonts::made_from(family, st.bold, st.italic).is_some())
+                    && st.prints(first)
+                    && st.prints(text)
+                {
+                    last.field_words.get_or_insert_with(|| first.to_string()).push_str(text);
+                    last.w = xs[k] + advs[k] - last.x;
+                } else {
+                    objs.push(ObjPlace { line: li as u32, index: o, field_words: None, x: xs[k], w: advs[k], rise });
+                }
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
             // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
