@@ -464,6 +464,8 @@ pub struct Shaped {
     pub(crate) wrap_kerns: Vec<(u32, f32)>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
+    /// Objects that are field results, whose text joins a line's printer correction window.
+    pub(crate) field_text: Vec<u16>,
     /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
     pub(crate) blank_fields: Vec<u16>,
     /// The en spaces of text form fields that aren't filled in, which do size it.
@@ -1118,6 +1120,7 @@ impl Shaper {
         let mut field_east: Vec<(usize, u16)> = Vec::new();
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
+        let mut field_text = Vec::new();
         let mut places = para.text.match_indices(OBJ).map(|(at, _)| at);
         // Equations with nothing else, not even a space, between line breaks are displayed, others
         // set as text, whether they're `m:oMathPara` or `m:oMath` (measured in Word).
@@ -1237,6 +1240,7 @@ impl Shaper {
                             field_east.push((k, i as u16));
                         }
                     }
+                    field_text.push(k as u16);
                     ObjBox::Text {
                         text: t,
                         style,
@@ -1349,6 +1353,8 @@ impl Shaper {
                 && !t.is_empty()
             {
                 let (t, style) = (t.clone(), *style);
+                // Word places following text after the field's printed native advances (e.g. a
+                // Calibri 11 digit takes 47 dots), not its exact layout width (measured in Word).
                 let w = self.measure(&t, &styles[style as usize].clone());
                 if let ObjBox::Text { w: ow, .. } = &mut objects[k] {
                     *ow = w;
@@ -1835,8 +1841,10 @@ impl Shaper {
                         objects[k as usize] = ObjBox::Text { text: (*piece).into(), style, w };
                         k
                     } else {
+                        let idx = objects.len() as u16;
                         objects.push(ObjBox::Text { text: (*piece).into(), style, w });
-                        (objects.len() - 1) as u16
+                        field_text.push(idx);
+                        idx
                     };
                     out.push(Cluster { adv: w, kind: Kind::Object(idx), break_before: if n == 0 { c.break_before } else { spaced }, hyphen: 0, ascent, descent, ..c.clone() });
                 }
@@ -1910,6 +1918,7 @@ impl Shaper {
             fonts,
             styles,
             objects,
+            field_text,
             blank_fields,
             form_blanks,
             outlines,

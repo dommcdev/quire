@@ -900,7 +900,8 @@ impl Ctx<'_> {
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
                         let t = text.to_string();
-                        self.text(s, &t, &st, pp.x + o.x, baseline);
+                        let x = printed.as_ref().and_then(|p| p.field_x.iter().find(|&&(obj, _)| obj == o.index).map(|&(_, x)| x as f32 * quire_place::DOT as f32)).unwrap_or(o.x);
+                        self.text(s, &t, &st, pp.x + x, baseline);
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;
