@@ -236,6 +236,70 @@ fn cropped_pictures_keep_words_slice_and_format() {
 }
 
 #[test]
+fn cropped_and_downsampled_large_png_matches_word_lab() {
+    // Word lab cds_b_only, cds_t_int, cds_outward: 500x500 impulse PNG.
+    let mut raw = vec![255u8; 500 * 500 * 3];
+    for y in (0..500).step_by(25) {
+        for x in 0..250 {
+            let i = (y * 500 + x) * 3;
+            raw[i..i + 3].fill(0);
+        }
+    }
+    let mut png_bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png_bytes, 500, 500);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&raw).unwrap();
+    }
+    let export_case = |cx: i64, cy: i64, crop: [f32; 4]| {
+        let media = Media {
+            name: "a".into(),
+            mime: "image/png".into(),
+            data: png_bytes.clone().into(),
+        };
+        let mut doc = Document {
+            media: vec![media].into(),
+            ..Default::default()
+        };
+        let picture = Image {
+            media: "a".into(),
+            cx,
+            cy,
+            xfrm: [0, 0],
+            effect: [0, 0, 0, 0],
+            alt: None,
+            crop,
+            adjust: Default::default(),
+            anchor: None,
+            source_xml: None,
+        };
+        let mut p = Paragraph::default();
+        p.insert_object(0, Inline::Image(picture), &Default::default());
+        doc.body = vec![Block::para(p)];
+        let mut engine = Engine::new();
+        let layout = engine.layout(&doc);
+        quire_pdf::export(&doc, &layout, &mut engine).unwrap()
+    };
+    let has = |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+
+    // cds_b_only: b=20000 at 1440x1152 twips -> 199x159.
+    let b_only = export_case(1440 * 635, 1152 * 635, [0.0, 0.0, 0.0, 0.2]);
+    assert!(has(&b_only, b"/Width 199"));
+    assert!(has(&b_only, b"/Height 159"));
+
+    // cds_t_int: t=25000 at 1440x1085 twips -> 199x150 (full_h=200, exact integer shift 50).
+    let t_int = export_case(1440 * 635, 1085 * 635, [0.0, 0.25, 0.0, 0.0]);
+    assert!(has(&t_int, b"/Width 199"));
+    assert!(has(&t_int, b"/Height 150"));
+
+    // cds_outward: l=-10000, t=-15000 at 1440x1440 twips -> 181x173.
+    let outward = export_case(1440 * 635, 1440 * 635, [-0.1, -0.15, 0.0, 0.0]);
+    assert!(has(&outward, b"/Width 181"));
+    assert!(has(&outward, b"/Height 173"));
+}
+
+#[test]
 fn stroke_only_shape_does_not_show_a_rectangular_picture() {
     let embeds_image = |fill| {
         let part = ShapePart {

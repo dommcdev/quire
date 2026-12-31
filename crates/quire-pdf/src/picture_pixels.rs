@@ -129,6 +129,266 @@ fn slice_packed_bits(src: &[u8], src_w: usize, rect: CropRect, bpc: u8) -> Vec<u
     out
 }
 
+/// Word's P7 crop+downsampling target dimension on one axis.
+/// Uses integer `vis` for inward crops (`a >= 0, b >= 0`) and continuous
+/// `V = src * (1 - a - b)` whenever either side is outward (`a < 0 || b < 0`).
+fn crop_target_axis(src: u32, vis: u32, a: f32, b: f32, twips: u32) -> u32 {
+    if src == 0 || vis == 0 || twips == 0 {
+        return vis;
+    }
+    let af = f64::from(a);
+    let bf = f64::from(b);
+    let v_frac = 1.0 - af - bf;
+    if v_frac <= 0.0 {
+        return vis;
+    }
+    let c_frac = 1.0 - af.max(0.0) - bf.max(0.0);
+    let s_px = if af < 0.0 || bf < 0.0 {
+        f64::from(src) * v_frac
+    } else {
+        f64::from(vis)
+    };
+    if 1440.0 * s_px < 275.0 * f64::from(twips) {
+        return vis;
+    }
+    let target = if af < 0.0 || bf < 0.0 {
+        ((5.0 * f64::from(twips) * (c_frac / v_frac) - 1.0) / 36.0)
+            .floor()
+            .max(1.0) as u32
+    } else {
+        ((u64::from(twips) * 5).saturating_sub(1) / 36).max(1) as u32
+    };
+    target.min(vis)
+}
+
+/// Target `(w, h)` for a cropped raster drawn in a `(w_pt, h_pt)` frame.
+pub(super) fn crop_target_size(
+    src: (u32, u32),
+    rect: CropRect,
+    crop: [f32; 4],
+    w_pt: f32,
+    h_pt: f32,
+) -> (u32, u32) {
+    let tw_x = (f64::from(w_pt) * 20.0).round().max(1.0) as u32;
+    let tw_y = (f64::from(h_pt) * 20.0).round().max(1.0) as u32;
+    (
+        crop_target_axis(src.0, rect.w, crop[0], crop[2], tw_x),
+        crop_target_axis(src.1, rect.h, crop[1], crop[3], tw_y),
+    )
+}
+
+/// Two-pass crop+downsampling plan measured in Word (`cds_*`, `fdo78659`, `57e757ddb608`):
+/// 1. Pass 1 Fant box-resamples the full source `(src_w, src_h)` to
+///    `full = (round(src_w * dst_w / vis_w), round(src_h * dst_h / vis_h))`.
+/// 2. Pass 2 extracts `[dx, dx + span_x] x [dy, dy + span_y]` into `(dst_w, dst_h)`
+///    with `dx = x0 * dst_w / vis_w` (clamped at `full - dx`), using an exact slice
+///    when integer-aligned and 2D 1/2048-grid bilinear interpolation otherwise.
+fn fant_crop_resize<const C: usize>(
+    src: &[u8],
+    src_dim: (u32, u32),
+    rect: CropRect,
+    dst: (u32, u32),
+) -> Vec<u8> {
+    let full_w = if dst.0 < rect.w {
+        ((u64::from(src_dim.0) * u64::from(dst.0) * 2 + u64::from(rect.w))
+            / (2 * u64::from(rect.w)))
+            .max(1) as u32
+    } else {
+        src_dim.0
+    };
+    let full_h = if dst.1 < rect.h {
+        ((u64::from(src_dim.1) * u64::from(dst.1) * 2 + u64::from(rect.h))
+            / (2 * u64::from(rect.h)))
+            .max(1) as u32
+    } else {
+        src_dim.1
+    };
+    let full = fant_box_resize::<C>(src, src_dim.0, src_dim.1, full_w, full_h);
+
+    let dx = if dst.0 < rect.w {
+        f64::from(rect.x0) * f64::from(dst.0) / f64::from(rect.w)
+    } else {
+        f64::from(rect.x0)
+    };
+    let dy = if dst.1 < rect.h {
+        f64::from(rect.y0) * f64::from(dst.1) / f64::from(rect.h)
+    } else {
+        f64::from(rect.y0)
+    };
+    let span_x = f64::from(dst.0).min((f64::from(full_w) - dx).max(0.0));
+    let span_y = f64::from(dst.1).min((f64::from(full_h) - dy).max(0.0));
+
+    let exact_x = (dx - dx.round()).abs() < 1e-9 && (span_x - f64::from(dst.0)).abs() < 1e-9;
+    let exact_y = (dy - dy.round()).abs() < 1e-9 && (span_y - f64::from(dst.1)).abs() < 1e-9;
+    if exact_x && exact_y {
+        let sx = (dx.round() as u32).min(full_w.saturating_sub(dst.0));
+        let sy = (dy.round() as u32).min(full_h.saturating_sub(dst.1));
+        if sx == 0 && sy == 0 && dst == (full_w, full_h) {
+            return full;
+        }
+        return slice_bytes(
+            &full,
+            full_w as usize,
+            CropRect {
+                x0: sx,
+                y0: sy,
+                w: dst.0,
+                h: dst.1,
+            },
+            C,
+        );
+    }
+
+    let fw = full_w as usize;
+    let fh = full_h as usize;
+    let dw = dst.0 as usize;
+    let dh = dst.1 as usize;
+    let step_x = span_x / f64::from(dst.0);
+    let step_y = span_y / f64::from(dst.1);
+
+    let mut x_taps = Vec::with_capacity(dw);
+    for i in 0..dw {
+        let u = (dx + i as f64 * step_x).clamp(0.0, (fw - 1) as f64);
+        let k0 = u.floor() as usize;
+        let k1 = (k0 + 1).min(fw - 1);
+        let w1 = ((u - k0 as f64) * 2048.0).round() as i64;
+        x_taps.push((k0, k1, 2048 - w1, w1));
+    }
+
+    let mut out = vec![0u8; dw * dh * C];
+    for j in 0..dh {
+        let v = (dy + j as f64 * step_y).clamp(0.0, (fh - 1) as f64);
+        let ky0 = v.floor() as usize;
+        let ky1 = (ky0 + 1).min(fh - 1);
+        let wy1 = ((v - ky0 as f64) * 2048.0).round() as i64;
+        let wy0 = 2048 - wy1;
+        let r0 = &full[ky0 * fw * C..(ky0 + 1) * fw * C];
+        let r1 = &full[ky1 * fw * C..(ky1 + 1) * fw * C];
+        let drow = &mut out[j * dw * C..(j + 1) * dw * C];
+        for (i, &(kx0, kx1, wx0, wx1)) in x_taps.iter().enumerate() {
+            let p00 = &r0[kx0 * C..kx0 * C + C];
+            let p01 = &r0[kx1 * C..kx1 * C + C];
+            let p10 = &r1[kx0 * C..kx0 * C + C];
+            let p11 = &r1[kx1 * C..kx1 * C + C];
+            let dp = &mut drow[i * C..i * C + C];
+            for c in 0..C {
+                let top = i64::from(p00[c]) * wx0 + i64::from(p01[c]) * wx1;
+                let bot = i64::from(p10[c]) * wx0 + i64::from(p11[c]) * wx1;
+                dp[c] = ((top * wy0 + bot * wy1 + (1 << 21)) >> 22).clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Decode a JPEG, downsample+crop with Word's 2-pass Fant rule, and re-encode baseline Q75.
+pub(super) fn jpeg_cropped_resized(
+    source: &[u8],
+    rect: CropRect,
+    dst: (u32, u32),
+) -> Option<Vec<u8>> {
+    let decoder = Decoder::new(source).ok()?;
+    if decoder.exif_orientation().is_some_and(|o| o != 1) {
+        return None;
+    }
+    let (format, subsampling, channels) = match decoder.jpeg_color_space() {
+        ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
+        ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
+        _ => return None,
+    };
+    let image = decoder.with_output_format(format).decode_image().ok()?;
+    if image.precision != 8 || !image.warnings.is_empty() {
+        return None;
+    }
+    let src_dim = (image.width as u32, image.height as u32);
+    let out = if channels == 1 {
+        fant_crop_resize::<1>(&image.data, src_dim, rect, dst)
+    } else {
+        fant_crop_resize::<3>(&image.data, src_dim, rect, dst)
+    };
+    compress(&out, dst.0 as usize, dst.1 as usize, format, 75, subsampling).ok()
+}
+
+/// Decode a PNG, downsample+crop with Word's 2-pass Fant rule, and return a `WordLossless`.
+pub(super) fn png_cropped_resized(
+    source: &[u8],
+    rect: CropRect,
+    dst: (u32, u32),
+) -> Result<WordLossless, String> {
+    let mut decoder = png::Decoder::new(Cursor::new(source));
+    decoder.set_transformations(Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+    let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let data = &buf[..frame.buffer_size()];
+    let src_dim = (frame.width, frame.height);
+
+    let (color, alpha) = match frame.color_type {
+        ColorType::Rgb => (fant_crop_resize::<3>(data, src_dim, rect, dst), None),
+        ColorType::Grayscale => {
+            let mut rgb = Vec::with_capacity(data.len() * 3);
+            for &g in data {
+                rgb.extend_from_slice(&[g, g, g]);
+            }
+            (fant_crop_resize::<3>(&rgb, src_dim, rect, dst), None)
+        }
+        ColorType::Rgba | ColorType::GrayscaleAlpha => {
+            let comps = if frame.color_type == ColorType::Rgba { 4 } else { 2 };
+            let px_count = (src_dim.0 as usize) * (src_dim.1 as usize);
+            let has_trans = data.chunks_exact(comps).any(|p| p[comps - 1] != 255);
+            if !has_trans {
+                let mut rgb = Vec::with_capacity(px_count * 3);
+                for p in data.chunks_exact(comps) {
+                    if comps == 2 {
+                        rgb.extend_from_slice(&[p[0], p[0], p[0]]);
+                    } else {
+                        rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+                    }
+                }
+                (fant_crop_resize::<3>(&rgb, src_dim, rect, dst), None)
+            } else {
+                let mut pm_rgb = Vec::with_capacity(px_count * 3);
+                let mut src_alpha = Vec::with_capacity(px_count);
+                for p in data.chunks_exact(comps) {
+                    let a = u16::from(p[comps - 1]);
+                    let c = if comps == 2 { [p[0]; 3] } else { [p[0], p[1], p[2]] };
+                    pm_rgb.extend(c.map(|v| ((u16::from(v) * a + 127) / 255) as u8));
+                    src_alpha.push(p[comps - 1]);
+                }
+                let mut q = fant_crop_resize::<3>(&pm_rgb, src_dim, rect, dst);
+                let smask = fant_crop_resize::<1>(&src_alpha, src_dim, rect, dst);
+                if smask.iter().all(|&a| a == 255) {
+                    (q, None)
+                } else {
+                    for (rgb, &a) in q.chunks_exact_mut(3).zip(&smask) {
+                        if a == 0 {
+                            rgb.fill(0);
+                        } else {
+                            let a32 = u32::from(a);
+                            let inv_a = (255u32 << 16) / a32;
+                            for c in rgb.iter_mut() {
+                                let u = ((u32::from(*c) * inv_a) >> 16).min(255);
+                                *c = (u * a32 / 255) as u8;
+                            }
+                        }
+                    }
+                    (q, Some(smask))
+                }
+            }
+        }
+        other => return Err(format!("unsupported png color type: {other:?}")),
+    };
+    let black_matte = alpha.is_some();
+    Ok(WordLossless {
+        color,
+        bpc: 8,
+        palette: None,
+        alpha,
+        alpha_bpc: 8,
+        black_matte,
+    })
+}
+
 /// Word's per-axis downsampling trigger and target pixel count.
 /// Triggers iff source resolution is at least 275 ppi (`1440 * src >= 275 * tw`),
 /// targeting `max(1, (5 * tw - 1) / 36)` without upscaling (`p4a`, `r2x_eq288`, `r2x_gt289`).
@@ -257,7 +517,7 @@ fn fant_box_horizontal<const C: usize>(src: &[u8], src_w: usize, h: usize, dst_w
         spans.push((
             ((u0 >> 16) as usize).min(src_w - 1),
             u0 & 0xFFFF,
-            ((u1 >> 16) as usize).min(src_w - 1),
+            ((u1 >> 16) as usize).min(src_w),
             u1 & 0xFFFF,
             (u0 >> 16) == (u1 >> 16),
         ));
@@ -285,7 +545,7 @@ fn fant_box_horizontal<const C: usize>(src: &[u8], src_w: usize, h: usize, dst_w
                         acc[c] += u64::from(pk[c]) << 16;
                     }
                 }
-                if f1 > 0 {
+                if f1 > 0 && k1 < src_w {
                     let p1 = &srow[k1 * C..k1 * C + C];
                     for c in 0..C {
                         acc[c] += u64::from(p1[c]) * f1;
@@ -315,7 +575,7 @@ fn fant_box_vertical<const C: usize>(src: &[u8], w: usize, src_h: usize, dst_h: 
         let u0 = i as u64 * step;
         let u1 = u0 + step;
         let k0 = ((u0 >> 16) as usize).min(src_h - 1);
-        let k1 = ((u1 >> 16) as usize).min(src_h - 1);
+        let k1 = ((u1 >> 16) as usize).min(src_h);
         let f0 = u0 & 0xFFFF;
         let f1 = u1 & 0xFFFF;
 
@@ -336,7 +596,7 @@ fn fant_box_vertical<const C: usize>(src: &[u8], w: usize, src_h: usize, dst_h: 
                     *a += u64::from(p) << 16;
                 }
             }
-            if f1 > 0 {
+            if f1 > 0 && k1 < src_h {
                 let srow = &src[k1 * row_len..(k1 + 1) * row_len];
                 for (a, &p) in acc.iter_mut().zip(srow) {
                     *a += u64::from(p) * f1;
@@ -840,5 +1100,42 @@ mod tests {
         assert_eq!(&alpha[2 * 333 + 223..2 * 333 + 229], &[91, 115, 142, 166, 193, 218]);
         assert_eq!(&rgb[(9 * 333 + 93) * 3..(9 * 333 + 94) * 3], &[179, 148, 37]);
         assert_eq!(&rgb[(2 * 333 + 226) * 3..(2 * 333 + 227) * 3], &[32, 142, 57]);
+    }
+
+    #[test]
+    fn crop_and_downsample_matches_word_lab_cds_samples() {
+        // 500x500 RGB with 1-px black horizontal lines every 25 rows in x<250 (lab cds_*).
+        let mut raw = vec![255u8; 500 * 500 * 3];
+        for y in (0..500).step_by(25) {
+            for x in 0..250 {
+                let i = (y * 500 + x) * 3;
+                raw[i..i + 3].fill(0);
+            }
+        }
+        // cds_t_int: t=25000, tw=1440x1085 -> dst=199x150, full=199x200 (tests k1 boundary on 500->200).
+        let rect = crop_rect((500, 500), [0.0, 0.25, 0.0, 0.0]).unwrap();
+        assert_eq!(rect, CropRect { x0: 0, y0: 125, w: 500, h: 375 });
+        let dst = crop_target_size((500, 500), rect, [0.0, 0.25, 0.0, 0.0], 1440.0 / 20.0, 1085.0 / 20.0);
+        assert_eq!(dst, (199, 150));
+        let out = fant_crop_resize::<3>(&raw, (500, 500), rect, dst);
+        assert_eq!(out[(0 * 199 + 10) * 3], 153);
+        assert_eq!(out[(10 * 199 + 10) * 3], 153);
+        assert_eq!(out[(149 * 199 + 10) * 3], 255); // final row stays white (k1 includes row 499)
+
+        // cds_b_only: b=20000, tw=1440x1152 -> dst=199x159, full=199x199.
+        let rect_b = crop_rect((500, 500), [0.0, 0.0, 0.0, 0.2]).unwrap();
+        let dst_b = crop_target_size((500, 500), rect_b, [0.0, 0.0, 0.0, 0.2], 1440.0 / 20.0, 1152.0 / 20.0);
+        assert_eq!(dst_b, (199, 159));
+        let out_b = fant_crop_resize::<3>(&raw, (500, 500), rect_b, dst_b);
+        assert_eq!(out_b[(0 * 199 + 10) * 3], 154);
+        assert_eq!(out_b[(9 * 199 + 10) * 3], 242);
+        assert_eq!(out_b[(10 * 199 + 10) * 3], 166);
+        assert_eq!(out_b[(39 * 199 + 10) * 3], 204);
+        assert_eq!(out_b[(40 * 199 + 10) * 3], 204);
+
+        // cds_outward: l=-10000, t=-15000, tw=1440x1440 -> dst=181x173.
+        let rect_o = crop_rect((500, 500), [-0.1, -0.15, 0.0, 0.0]).unwrap();
+        let dst_o = crop_target_size((500, 500), rect_o, [-0.1, -0.15, 0.0, 0.0], 72.0, 72.0);
+        assert_eq!(dst_o, (181, 173));
     }
 }

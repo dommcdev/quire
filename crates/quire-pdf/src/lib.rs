@@ -1142,9 +1142,31 @@ impl Ctx<'_> {
     }
 
     /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`,
-    /// preserving Word's data format (Q75 JPEG, lossless/black-matted PNG, `/Indexed` GIF).
-    fn cropped_raster(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, crop: [f32; 4]) -> Option<Image> {
-        let key: Arc<str> = format!("{}\u{1f}crop{:.6},{:.6},{:.6},{:.6}|{}", media, crop[0], crop[1], crop[2], crop[3], adjust.key()).into();
+    /// preserving Word's data format (Q75 JPEG, lossless/black-matted PNG, `/Indexed` GIF)
+    /// and downsampling large-regime (`max(vis_w, vis_h) >= 420`) pictures via Word's
+    /// 2-pass Fant + sub-pixel crop rule when triggered.
+    fn cropped_raster(
+        &mut self,
+        media: &Arc<str>,
+        adjust: &quire_model::ImageAdjust,
+        crop: [f32; 4],
+        w: f32,
+        h: f32,
+    ) -> Option<Image> {
+        let tw_x = (f64::from(w) * 20.0).round().max(1.0) as u32;
+        let tw_y = (f64::from(h) * 20.0).round().max(1.0) as u32;
+        let key: Arc<str> = format!(
+            "{}\u{1f}crop{:.6},{:.6},{:.6},{:.6}|{}x{}|{}",
+            media,
+            crop[0],
+            crop[1],
+            crop[2],
+            crop[3],
+            tw_x,
+            tw_y,
+            adjust.key()
+        )
+        .into();
         if let Some(img) = self.images.get(&key) {
             return img.clone();
         }
@@ -1153,6 +1175,19 @@ impl Ctx<'_> {
             let native = if bytes.starts_with(&[0xFF, 0xD8]) {
                 picture_pixels::jpeg_resample_info(bytes).and_then(|(src, cs)| {
                     let rect = picture_pixels::crop_rect(src, crop)?;
+                    let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
+                    if dst != rect.size() && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN {
+                        let data: krilla::Data = bytes.to_vec().into();
+                        let tag = rect.hash_tag() ^ ((u64::from(dst.0) << 32) | u64::from(dst.1)) ^ 0x4344_534A;
+                        return Some(Some(Image::from_word_jpeg(
+                            data,
+                            src,
+                            dst,
+                            cs,
+                            tag,
+                            move |b| picture_pixels::jpeg_cropped_resized(b, rect, dst),
+                        )));
+                    }
                     if rect.is_full(src) {
                         return Some(None);
                     }
@@ -1169,6 +1204,22 @@ impl Ctx<'_> {
             } else if bytes.starts_with(b"\x89PNG") {
                 picture_pixels::png_lossless_info(bytes).and_then(|(src, cs, has_alpha)| {
                     let rect = picture_pixels::crop_rect(src, crop)?;
+                    let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
+                    if dst != rect.size()
+                        && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN
+                        && let Some((_, rs_alpha)) = picture_pixels::png_resample_info(bytes)
+                    {
+                        let data: krilla::Data = bytes.to_vec().into();
+                        let tag = rect.hash_tag() ^ ((u64::from(dst.0) << 32) | u64::from(dst.1)) ^ 0x4344_5350;
+                        return Some(Some(Image::from_word_lossless(
+                            data,
+                            dst,
+                            krilla::image::ImageColorspace::Rgb,
+                            rs_alpha,
+                            tag,
+                            move |b| picture_pixels::png_cropped_resized(b, rect, dst),
+                        )));
+                    }
                     if rect.is_full(src) {
                         return Some(None);
                     }
@@ -1262,7 +1313,7 @@ impl Ctx<'_> {
             && adjust.background.is_none() && adjust.effects.camera.is_none()
             && adjust.effects.soft <= 0.0 && adjust.effects.glow.is_none() && adjust.effects.reflection.is_none();
         let (img, fx, fy, fw, fh, frame_clip) = if plain_raster {
-            let Some(img) = self.cropped_raster(media, adjust, crop) else { return };
+            let Some(img) = self.cropped_raster(media, adjust, crop, w, h) else { return };
             let (il, it, ir, ib) = (crop[0].max(0.0), crop[1].max(0.0), crop[2].max(0.0), crop[3].max(0.0));
             let (scx, scy) = (w / sx, h / sy);
             let fx = x + (il - crop[0]) * scx;
