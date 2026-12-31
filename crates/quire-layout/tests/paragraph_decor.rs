@@ -31,9 +31,30 @@ fn header_edges(props: ParaProps) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     for item in &layout.pages[0].hf_items {
         let (x, y, w, h) = match item {
-            Item::Rect { x, y, w, h, grid: true, .. }
-            | Item::Pattern { x, y, w, h, grid: true, .. }
-            | Item::Line { x, y, w, h, grid: true, .. } => (*x, *y, *w, *h),
+            Item::Rect {
+                x,
+                y,
+                w,
+                h,
+                grid: true,
+                ..
+            }
+            | Item::Pattern {
+                x,
+                y,
+                w,
+                h,
+                grid: true,
+                ..
+            }
+            | Item::Line {
+                x,
+                y,
+                w,
+                h,
+                grid: true,
+                ..
+            } => (*x, *y, *w, *h),
             _ => continue,
         };
         let (x0, y0) = (dot(x), dot(y));
@@ -53,10 +74,51 @@ fn paragraph_shading_edges() {
         shading: Some(Some(Rgb(0xDDDDDD))),
         ..Default::default()
     };
-    assert_eq!(
-        header_edges(props),
-        [[70.584, 741.0, 470.95, 15.0]]
-    );
+    assert_eq!(header_edges(props), [[70.584, 741.0, 470.95, 15.0]]);
+}
+
+#[test]
+fn paragraph_box_edges_round_from_the_column() {
+    // Word para-box-x-032/-033: with 1417 twips on both sides, the
+    // column starts at dot 590 and spans 3919 dots before box padding.
+    let mut doc = Document::default();
+    let section = Arc::make_mut(&mut doc.final_section);
+    section.margin_left = 1417;
+    section.margin_right = 1417;
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        ..Default::default()
+    });
+    let color = Rgb(0xBBFFDD);
+    let side = Some(Border {
+        space: 4,
+        ..Border::single(4, Rgb(0x008800))
+    });
+    let borders = Borders {
+        left: side,
+        right: side,
+        ..Default::default()
+    };
+    for (borders, expected) in [(None, [578, 4521]), (Some(borders), [545, 4554])] {
+        let mut para = Paragraph::new("Shaded", style.clone());
+        para.props.shading = Some(Some(color));
+        para.props.borders = borders;
+        doc.body = vec![Block::para(para)];
+        let layout = Engine::new().layout(&doc);
+        let edges = layout.pages[0].items.iter().find_map(|item| match item {
+            Item::Rect {
+                x,
+                w,
+                color: ink,
+                grid: true,
+                ..
+            } if *ink == color => {
+                Some([*x, x + w].map(|pt| quire_place::dots(quire_place::from_points(pt))))
+            }
+            _ => None,
+        });
+        assert_eq!(edges, Some(expected));
+    }
 }
 
 #[test]
@@ -77,10 +139,7 @@ fn paragraph_bottom_border() {
         }),
         ..Default::default()
     };
-    assert_eq!(
-        header_edges(props),
-        [[70.584, 739.08, 470.95, 0.96]]
-    );
+    assert_eq!(header_edges(props), [[70.584, 739.08, 470.95, 0.96]]);
 }
 
 #[test]
@@ -105,9 +164,6 @@ fn paragraph_side_borders() {
     };
     assert_eq!(
         header_edges(props),
-        [
-            [65.664, 741.0, 0.96, 15.0],
-            [545.5, 741.0, 0.96, 15.0]
-        ]
+        [[65.664, 741.0, 0.96, 15.0], [545.5, 741.0, 0.96, 15.0]]
     );
 }

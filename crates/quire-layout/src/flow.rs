@@ -662,7 +662,19 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
     let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-    let (l_dot, r_dot) = (dot(left), dot(left + w));
+    let (l_dot, r_dot) = if !framed && !exact_frame && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
+        // Word rounds the column origin and the paragraph's offsets in it
+        // separately (para-box-x). Right edges exactly on a half dot can go
+        // either way; keep the existing placement there until measured.
+        let points_to_dots = |p| crate::print::twips(p) * 5.0 / 12.0;
+        let round_dot = |d: f64| (d + 0.5).floor() as i32;
+        let origin = round_dot(points_to_dots(x));
+        let local_right = points_to_dots(right);
+        let right_at = if local_right.fract() == 0.5 { dot(left + w) } else { origin + round_dot(local_right) };
+        (origin + round_dot(points_to_dots(left - x)), right_at)
+    } else {
+        (dot(left), dot(left + w))
+    };
     let left_inner = l_dot - room(b.left) - gap(b.left);
     let right_inner = r_dot + room(b.right) + gap(b.right);
     if let Some(c) = g.shading {
