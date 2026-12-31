@@ -49,7 +49,7 @@ impl SoftEffects {
     /// The sharp copy that a plain shadow is.
     pub(crate) fn sharp(&self) -> Option<ShadowCopy> {
         let s = self.shadow.filter(plain)?;
-        Some(ShadowCopy { dx: s.dx, dy: s.dy, color: quire_model::Rgb(s.color >> 8), alpha: (s.color & 0xFF) as f32 / 255.0 })
+        Some(ShadowCopy { dx: s.dx, dy: s.dy, color: quire_model::Rgb(s.color >> 8), alpha: (s.color & 0xFF) as f32 / 255.0, legacy: false })
     }
 
     /// How far below the baseline letters are reflected.

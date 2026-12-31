@@ -204,8 +204,10 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
     - Hue: `(g − b) × 255 / d` if red is largest, `510 + (b − r) × 255 / d` for green, `1020 + (r − g) × 255 / d` for blue, cut towards zero. Saturation: `1530 d / min(sum, 510 − sum)`.
     - Lightness: `L = 3 sum × k / 255`, plus `1530 − 6k` for a tint, with `k` of `themeTint` or `themeShade`. `FF` changes nothing.
     - `high = L + L S / 1530`, or `L + S − L S / 1530` above half. `low = 2L − high`. Channels between them are `low + (high − low) × h / 255`. Each is divided by 6 at the end.
+- **DrawingML colour changes** (`a:` in shapes and charts, `w14:` in text effects) · *built, exact* for 500 fills. The colour is linear light, rounded to 1/100,000 before the first and after the last change; only then does it become 8 bits again, rounded. `tint` and `shade` scale the light, up to white or down to black. `lumMod` and `lumOff` change the lightness of the sRGB colour with hue and saturation kept. `satMod` moves each sRGB channel away from the lightness by its factor, past full saturation, and cuts off at the end.
 - **Percent shadings** · *built, exact* for 24 patterns and 360 colour pairs: each channel of the fill moves towards the pattern's colour by its share, rounded with halves up. So a tenth of black on white is 229 and of white on black 26.
-- **Links in DOC files** · *built*, from 27 web documents. They look as their own runs say, mostly through the Hyperlink character style (built-in style 85, whatever its name). A link gets no colour of its own. In a table of contents that style isn't applied, as in DOCX.
+- **Links in DOC files** · *built*, from 27 web documents. They look as their own runs say, mostly through the Hyperlink character style (built-in style 85, whatever its name). A link gets no colour of its own. In a table of contents that style isn't applied, as in DOCX, whatever ID it has there and from the first entry on.
+- **Shadows** (`w:shadow`) · *built*, from five real documents. Each letter is written twice, first in C0C0C0 and then in its colour. The grey one is to the right and below by a 24th of the letters' printed size in dots, rounded: 2 dots at 7 pt, 3 at 8 and 10, 4 at 11, 5 at 14 to 15, 6 at 18, 13 at 36. Small capitals go by their own size.
 
 ## Compatibility modes
 

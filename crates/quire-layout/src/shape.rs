@@ -84,6 +84,8 @@ pub struct ShadowCopy {
     pub dy: f32,
     pub color: Rgb,
     pub alpha: f32,
+    /// From `w:shadow`: Word writes it as text.
+    pub legacy: bool,
 }
 
 /// Emboss (raised) or imprint (sunken) letters: copies in black and grey offset to either side.
@@ -1045,6 +1047,7 @@ impl Shaper {
                 // points (measured in Word).
                 let mut small_st = st.clone();
                 small_st.size = (small_st.size * 1.6).round() / 2.0;
+                small_st.fx.shadow = small_st.fx.shadow.map(|s| if s.legacy { legacy_shadow(small_st.size) } else { s });
                 let (big, little) = (intern(st.clone()), intern(small_st.clone()));
                 let mut seg_start = r.start;
                 let mut cur_lower: Option<bool> = None;
@@ -3377,6 +3380,7 @@ fn mark_hyphens(text: &str, clusters: &mut [Cluster], langs: &[(std::ops::Range<
 }
 
 /// A shaped run of glyphs in one font (see [`Shaper::glyph_runs`]).
+#[derive(Clone)]
 pub struct GlyphRunOut {
     pub font: parley::FontData,
     pub size: f32,
@@ -3683,8 +3687,15 @@ fn numbers(text: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// The effects a run's properties draw with its glyphs. Word's legacy shadow is grey, offset by
-/// about 0.045 of the font size; a `w14:shadow` is its colour, offset by 0.62 of its distance.
+/// Word's shadow of `w:shadow`: grey, a 24th of the letters' size to the right and down in whole
+/// dots (right for 11 sizes in five real documents).
+fn legacy_shadow(size: f32) -> ShadowCopy {
+    let d = ((size / 0.12).round() / 24.0).round() * 0.12;
+    ShadowCopy { dx: d, dy: d, color: Rgb(0xC0C0C0), alpha: 1.0, legacy: true }
+}
+
+/// The effects a run's properties draw with its glyphs. A `w14:shadow` is a copy in its colour,
+/// offset by 0.62 of its distance.
 fn text_effects(c: &CharProps, size: f32) -> TextEffects {
     let soft = crate::SoftEffects::new(c.text_glow, c.text_cast.as_deref().copied(), c.text_reflection, size);
     let shadow = if soft.shadow.is_some() {
@@ -3693,10 +3704,9 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
         // A blurred shadow is soft: a sharp copy of it would be wrong, so it isn't drawn.
         let d = sh.dist as f32 / 12_700.0 * 0.62;
         let dir = sh.dir.to_radians();
-        (sh.dist > 0 && sh.blur == 0).then(|| ShadowCopy { dx: d * dir.cos(), dy: d * dir.sin(), color: sh.color, alpha: sh.alpha })
+        (sh.dist > 0 && sh.blur == 0).then(|| ShadowCopy { dx: d * dir.cos(), dy: d * dir.sin(), color: sh.color, alpha: sh.alpha, legacy: false })
     } else if c.shadow == Some(true) {
-        let d = size * 0.045;
-        Some(ShadowCopy { dx: d, dy: d, color: Rgb(0xC0C0C0), alpha: 1.0 })
+        Some(legacy_shadow(size))
     } else {
         None
     };
