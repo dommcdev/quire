@@ -13,7 +13,8 @@ quire-place.workspace = true
 quire-formats.workspace = true
 parley.workspace = true
 skrifa.workspace = true
-krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
+krilla = { version = "0.8", default-features = false, features = ["raster-images", "rayon"] }
+libjpeg-turbo-rs = "0.10.3"
 
 [[test]]
 name = "all"

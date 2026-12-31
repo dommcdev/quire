@@ -223,6 +223,35 @@ impl Image {
         })))
     }
 
+    /// Rewrite a JPEG without changing dimensions or color space. Encoding is
+    /// deferred like other image processing. Returning `None` keeps the input.
+    #[doc(hidden)]
+    pub fn from_jpeg_reencoded(
+        data: Data,
+        reencode: fn(&[u8]) -> Option<Vec<u8>>,
+    ) -> Result<Image, String> {
+        let mut metadata = jpeg_metadata(data.as_ref())?;
+        if metadata.color_space == ImageColorspace::Cmyk {
+            return Self::from_jpeg(data, true);
+        }
+        let hash = (data.as_ref().sip_hash(), reencode as usize).sip_hash();
+        metadata.icc = None;
+        let inner = Deferred::new(move || {
+            let data = reencode(data.as_ref()).map_or(data, Data::from);
+            Ok(Repr::Jpeg(JpegRepr {
+                data,
+                bits_per_component: BitsPerComponent::Eight,
+                invert_cmyk: false,
+            }))
+        });
+        Ok(Self(Arc::new(ImageRepr {
+            inner,
+            metadata,
+            sip: hash,
+            interpolate: true,
+        })))
+    }
+
     /// Create a new bitmap image from a `.jpg` file with custom ICC profile.
     #[doc(hidden)]
     pub fn from_jpeg_with_icc(

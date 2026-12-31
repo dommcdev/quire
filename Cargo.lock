@@ -3026,6 +3026,7 @@ dependencies = [
  "indexmap",
  "pdf-writer",
  "png",
+ "rayon",
  "rustc-hash 2.1.4",
  "siphasher",
  "skrifa 0.42.1",
@@ -3063,6 +3064,15 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libjpeg-turbo-rs"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bc2c5a17f52e166ad57eb35e1faafcd403c529ff6370c1acccad5ca3ea3fff0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "libloading"
@@ -4089,6 +4099,7 @@ name = "quire-pdf"
 version = "0.8.0"
 dependencies = [
  "krilla",
+ "libjpeg-turbo-rs",
  "parley",
  "quire-formats",
  "quire-layout",
