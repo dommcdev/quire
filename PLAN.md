@@ -19,6 +19,8 @@ Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.m
 13. **A field's saved result is ordinary text between two marks.** Quire shows it like the text around it, so formatting, links, bookmarks, pictures, tracked changes and nested fields in it need no special care, and tables of contents already worked this way. The marks hold the field's code as read. Only fields whose result Quire works out itself (page numbers, captions, plain references) or that show nothing stay objects. Those are saved as they were, with only the changed formatting replaced, until their result changes.
 14. **Pasting into another document does what Word does by default.** A style of the same name stays the document's, a missing one comes with its whole look, theme colours and fonts follow the document's theme, and lists, notes and bookmarks come along. The clipboard carries a small DOCX of the copied content for this, in a format of Quire's own (`docx/clip.rs`).
 15. **A part of a file that wasn't edited is written back as it was**, and edits keep the source's run cuts, because Word places text a little differently depending on them.
+16. **Tests compare using exactly the font files Word had** (`quire-corpus/fonts/reference.conf`). Outside tests, Quire uses the fonts people have installed.
+17. **PDF pictures are encoded as Word does it**, including its JPEG recompression, so that pixels match.
 
 ## Why we restarted · 28 December 2026
 
@@ -93,6 +95,8 @@ Work through the [common set](docs/features.md) from the bottom up: characters, 
 **Done when** every feature in the common set is exact on unseen cases. Then score fresh real documents, which decides whether the approach works.
 
 **Mismatch finder** (tried and dropped by Dominic, 30 December 2026): random documents compared with Word and shrunk without AI. It found 5 of 14 known errors again, and 61% of its differences were known already. Common errors hid the rare ones. Its 14 best new finds are test cases for phase 3, in `quire-corpus/leads/finder/`. The tool and its scorecard stay on the unmerged branch `mismatch-finder`.
+
+**Progress, 31 December 2026:** 542 of 2,235 real documents are exact. What is measured and what is built is listed in [docs/research/README.md](docs/research/README.md).
 
 ### 4. Widen
 

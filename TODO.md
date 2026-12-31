@@ -1,31 +1,30 @@
 # Current work
 
-Phases are defined in [PLAN.md](PLAN.md). The previous queue is in Git at `d3f8931`.
+Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checklists are in Git at `1a979ad7`. **Phase 3 is under way.**
 
-## 1. Find what to measure
+## Start here
 
-Done on 28 December 2026. The ranked list, common set, status of each feature and causes of the 11 failures are in [docs/features.md](docs/features.md).
+As of 31 December 2026 (v0.9.0), 542 of 2,235 real documents match Word's PDF exactly.
 
-## 2. Go back and lay the foundation
+1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
+2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
+3. `../quire-corpus/sweep/BUILD.md` is the brief for a builder. Each area's `../quire-corpus/sweep/build-*/HANDOFF.md` says what was built last and what comes next. For table lines read `RESUME.md` there too: a step on paragraph borders is unfinished.
+4. Run `../quire-corpus/sweep/check.sh BRANCH` before merging a branch. It must report `worse 0`. Read the code too. Afterwards move `swarm/main` to `main`, push both and run `python3 tools/gate.py baseline`.
+5. Word runs in a Windows VM: see [the reference environment](docs/reference-environment.md). Its updates stay off.
 
-- [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
-- [x] Record the reference environment and test that Word's exports repeat. See [docs/reference-environment.md](docs/reference-environment.md).
-- [x] Turn off Word and Windows updates (`updates-off.ps1` in the lab; `updates-on.ps1` undoes it).
-- [x] Export the 1,730 LibreOffice references of 17 December again, keeping the old copies. 87 had changed.
-- [x] Print the 904 web references again: 46 replaced and 12 more unusable on 30 December 2026. See [docs/reference-environment.md](docs/reference-environment.md).
-- [x] Build and validate the exact comparison tool: `tools/exact.py`.
-- [x] Build the new merge gate: [docs/gate.md](docs/gate.md).
-- [x] Review it and switch over: `tools/gate.py submit` replaces `swarm.py submit`.
-- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; scaled text and other scripts. Page breaks, column edges, underlines, highlights and letter spacing are now measured too.
-- [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
-  - [x] Fonts: same layout with real fonts and substitutes, wherever there is data. What isn't covered is in [docs/features.md](docs/features.md#font-data).
-    - [ ] Data for equations without Cambria Math, for Thai, and for letters Word takes from another font.
-    - [ ] Kerning stops where the language changes. Double underlines are up to 0.7 pt from Word's.
-  - [x] Precision: line measurements as fine as Word's.
-  - [ ] Placement: one printer-dot step shared by the PDF and the screen. Done in both. Page ends and tables are in the same units.
-  - [x] Pages and tables: same units.
-- [x] Recheck old rules that may only hide the errors fixed above. What's in doubt is in [docs/research/placement-plan.md](docs/research/placement-plan.md#old-tolerances).
-- [x] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages. Done on 29 December 2026: 24 new documents, 62 pages, exact at 150 and 600 dpi through `quire-cli pdf`.
+## Next, by number of documents
+
+Documents where only this is wrong, so fixing it makes them exact:
+
+- [ ] **Letters** (122): the space between letters. Then line starts (25, and 33 with both).
+- [ ] **Table lines** (67): paragraph borders, cell shading, joins, theme colours.
+- [ ] **Pixels only** (56): same layout, different pixels. Not sorted by cause yet.
+- [ ] **Pictures** (about 60, for content or position): pictures printed smaller than their pixels, wrapping, text boxes. Rules are in [word-images.md](docs/research/word-images.md).
+- [ ] **Line heights and spacing** (16, and more together with others).
+
+Then the measured rules that aren't built: the document grid, vertical alignment, how notes split, and rows split across pages (after cells that span columns).
+
+- [ ] **Clean up old rules.** Turn off each layout rule from before 28 December 2026 in turn and see which documents change. Delete it if none do. Otherwise measure it properly or label it as a workaround. Suggested to Dominic, not approved yet.
 
 ## Keep for later
 
@@ -44,6 +43,6 @@ Done on 28 December 2026. The ranked list, common set, status of each feature an
 - Earlier experiments are in `quire-corpus/sweep/Q*26/` and `quire-corpus/swarm/found.md`. Reuse their Word measurements where the environment is known.
 - Held-back rules to revisit: 600 dpi font sizes (`QV26`) and multi-row merged cells (`QAC26/full.patch`).
 - Menu shortcuts almost touch the menu's right edge since the Rune update of 29 December 2026. The spacing is inside Rune's menu.
-- The Rune update wasn't run on macOS or in a real Wayland window.
 - Unfinished edits remain in the `QBH26` and `QBI26` worktrees.
-- Dominic still needs to choose an app icon. The Apple Silicon download needs checking at the next release.
+- Dominic still needs to choose an app icon. The macOS build is only smoke-tested by the release workflow; nobody has used it on a Mac.
+- Offered to Dominic, no answer yet: a PDF export that keeps JPEGs at full quality. Quire re-encodes them as Word does.
