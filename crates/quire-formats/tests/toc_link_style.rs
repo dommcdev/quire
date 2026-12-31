@@ -21,7 +21,7 @@ fn only_links_inside_toc_results_suppress_hyperlink_style() {
             "word/styles.xml",
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
             <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
-            <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:sz w:val="40"/></w:rPr></w:style>
+            <w:style w:type="character" w:styleId="Hiperhivatkozs"><w:name w:val="Hyperlink"/><w:rPr><w:sz w:val="40"/></w:rPr></w:style>
         </w:styles>"#,
         ),
         (
@@ -29,9 +29,9 @@ fn only_links_inside_toc_results_suppress_hyperlink_style() {
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
             <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \h </w:instrText></w:r>
             <w:r><w:fldChar w:fldCharType="separate"/></w:r>
-            <w:hyperlink w:anchor="Target"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Probe</w:t></w:r></w:hyperlink>
+            <w:hyperlink w:anchor="Target"><w:r><w:rPr><w:rStyle w:val="Hiperhivatkozs"/></w:rPr><w:t>Probe</w:t></w:r></w:hyperlink>
             <w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
-            <w:p><w:hyperlink w:anchor="Target"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Probe</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:hyperlink w:anchor="Target"><w:r><w:rPr><w:rStyle w:val="Hiperhivatkozs"/></w:rPr><w:t>Probe</w:t></w:r></w:hyperlink></w:p>
         </w:body></w:document>"#,
         ),
     ] {
@@ -40,14 +40,14 @@ fn only_links_inside_toc_results_suppress_hyperlink_style() {
         zip.write_all(xml.as_bytes()).unwrap();
     }
     let doc = quire_formats::open(&zip.finish().unwrap().into_inner(), "toc.docx").unwrap();
-    // Word renders the TOC result at 12 pt and the ordinary link at 20 pt.
+    // (The ID of a translated Word: only the name counts.) Word renders the TOC result at 12 pt and the ordinary link at 20 pt.
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let reopened = quire_formats::open(&saved, "toc.docx").unwrap();
     for doc in [&doc, &reopened] {
         for (index, size) in [(0, 24), (1, 40)] {
             let p = doc.para(Story::Body, &[index]).unwrap();
             let props = p.props_at(0);
-            assert_eq!(props.style.as_deref(), Some("Hyperlink"));
+            assert_eq!(props.style.as_deref(), Some("Hiperhivatkozs"));
             assert_eq!(props.link.as_deref(), Some("#Target"));
             assert_eq!(doc.styles.resolve_char(None, &props).size, Some(size));
         }
