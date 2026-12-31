@@ -308,7 +308,7 @@ impl RuleGrid {
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, top_corners: [bool; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2] },
     Join { columns: RuleGrid, corner: bool },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
@@ -327,12 +327,14 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, top_corners } => {
+            Self::Across { columns, left, right, bottom, open_left, top_corners } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
                 let (left, right) = (ink(left), ink(right));
-                let inner_left = l + left / 2;
+                // A closing bar with no left side begins six dots before the grid.
+                // This is independent of the bar's thickness (open-bottom probes).
+                let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;
                 // At an outside top corner of unequal single strokes, Word

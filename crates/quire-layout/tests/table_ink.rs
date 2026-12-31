@@ -37,6 +37,7 @@ fn single_borders_on_letter() {
             left: 0.5,
             right: 0.5,
             bottom: false,
+            open_left: false,
             top_corners: [false; 2],
         },
         72.25,
@@ -138,6 +139,53 @@ fn floating_table_snaps_anchor_before_columns() {
         }
         strips.sort_unstable();
         assert_eq!(strips, expected);
+    }
+}
+
+#[test]
+fn bottom_rule_reaches_left_without_a_side() {
+    // Word open-bottom-012/-016: no side extends the bottom to dot 623;
+    // explicit nil stops it at the column edge (629).
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 11;
+    Arc::make_mut(&mut doc.final_section).margin_left = 1440;
+    let mut table = Table::new(2, 1, 2431, Arc::default());
+    table.props.width = TblWidth {
+        w: 2431,
+        kind: WidthType::Dxa,
+    };
+    table.props.fixed_layout = true;
+    table.props.indent = Some(70);
+    table.props.cell_margins.left = Some(0);
+    for row in &mut table.rows {
+        row.props.height = Some((601, HeightRule::Exact));
+    }
+    for (left, expected) in [(None, 623), (Some(Border::NIL), 629)] {
+        table.props.borders = Some(Borders {
+            top: Some(Border::single(4, Rgb(0x00AA00))),
+            between: Some(Border::single(4, Rgb(0xAA0000))),
+            bottom: Some(Border::single(4, Rgb(0xAA00AA))),
+            left,
+            ..Default::default()
+        });
+        doc.body = vec![Block::Table(Arc::new(table.clone()))];
+        let layout = Engine::new().layout(&doc);
+        let mut starts = Vec::new();
+        for item in &layout.pages[0].items {
+            if let Item::Line {
+                x,
+                y,
+                w,
+                h,
+                color,
+                style: rule @ Rule::Across { bottom: true, .. },
+                ..
+            } = item
+            {
+                rule.bars(*x, *y, *w, *h, *color, |bar| starts.push(bar.edges[0]));
+            }
+        }
+        assert_eq!(starts, [expected]);
     }
 }
 

@@ -1438,6 +1438,10 @@ fn layout_table_inner(
             };
             let cell_tops = || tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
             let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
+            // For the closing bar's outside cap, a zero, automatic-colour
+            // cell side inherits the table side (open-bottom-zero).
+            let closing_left = c.borders.left.filter(|&b| b != Border::NONE).or(borders.left);
+            let open_left = closing_left.is_none_or(|b| b == Border::NONE);
             let mut fill_at = None;
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
@@ -1803,6 +1807,7 @@ fn layout_table_inner(
                                 left: if from == x0 { edge_w(l) } else { 0.0 },
                                 right: if to == x1 { edge_w(r) } else { 0.0 },
                                 bottom: k == own_tops || k == own_tops + 4,
+                                open_left: k == own_tops && c.col == 0 && !rtl && open_left,
                                 top_corners: [left_top == Some(k), right_top == Some(k)],
                             }
                         } else {
