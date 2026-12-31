@@ -174,7 +174,7 @@ pub fn soft_copies(pl: &ParaLayout, f: &Frag) -> Vec<Halo> {
         });
         of.filter_map(|k| Some((pl.xs[k], pl.shaped.outlines.get(&pl.shaped.clusters[k].start)?)))
             .map(|(x, paths)| {
-                let contour = |p: &Vec<[f32; 2]>| Contour { points: p.iter().map(|p| at([p[0] + x, p[1]])).collect(), closed: true, fill: true, stroke: false, fill_mod: Default::default() };
+                let contour = |p: &Vec<[f32; 2]>| Contour { points: p.iter().map(|p| at([p[0] + x, p[1]])).collect(), curves: Vec::new(), closed: true, fill: true, stroke: false, fill_mod: Default::default() };
                 paths.iter().map(contour).collect()
             })
             .collect()

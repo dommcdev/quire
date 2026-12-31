@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
+use std::ops::Range;
 use std::sync::Arc;
 
 use quire_model::numbering::*;
@@ -87,6 +88,26 @@ fn decode_colorref(b: &[u8]) -> Option<Rgb> {
         return None;
     }
     Some(Rgb((b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32))
+}
+
+/// Where the tables of contents are: from each one's field start to its end.
+fn tables_of_contents(chars: &[(u16, u32)]) -> Vec<Range<usize>> {
+    let mut open = Vec::new();
+    let mut found = Vec::new();
+    for (cp, &(c, _)) in chars.iter().enumerate() {
+        match c {
+            0x13 => open.push(cp),
+            0x15 => {
+                let Some(start) = open.pop() else { continue };
+                let code: String = chars[start + 1..cp].iter().filter_map(|c| char::from_u32(c.0 as u32)).skip_while(|c| *c == ' ').take(4).collect();
+                if code.trim_end().eq_ignore_ascii_case("TOC") {
+                    found.push(start..cp);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// A shading from its foreground and background (0xRRGGBB) and pattern: the pattern's share of the
@@ -1138,6 +1159,8 @@ fn style_id(def: &StyleDef) -> String {
     match def.sti {
         0 => "Normal".into(),
         1..=9 => format!("Heading{}", def.sti),
+        // Named in the language of the Word that wrote the file.
+        85 => "Hyperlink".into(),
         _ => {
             // Word's DOCX ids for built-in names: each word capitalized, spaces dropped
             // ("line number" -> "LineNumber"), so lookups like the line-number style match.
@@ -1356,6 +1379,7 @@ struct Text {
     /// End of the initial uninterrupted encoding and file range. Word's 512-CP grid
     /// changes at encoding switches and relocated pieces.
     first_extent_end: usize,
+    tocs: Vec<Range<usize>>,
 }
 
 fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len: usize, fc_min: u32) -> Text {
@@ -1404,7 +1428,8 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
         }
         first_extent_end = fallback_len;
     }
-    Text { chars, first_extent_end }
+    let tocs = tables_of_contents(&chars);
+    Text { chars, first_extent_end, tocs }
 }
 
 struct Ctx<'a> {
@@ -1547,7 +1572,7 @@ impl Pictures<'_> {
         if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
             let color = b.color.rgb().map_or(0xFF, |c| c.0 << 8 | 0xFF);
             let width = b.size as f32 / 8.0;
-            adjust.outline = Some(PictureOutline { color, width, dash: LineDash::Solid });
+            adjust.outline = Some(PictureOutline { color, width, dash: LineDash::Solid, pen: OLD_PICTURE_PEN });
             effect = [units::pt_to_emu(width); 4];
         }
         if let Some(s) = shapes.first() {
@@ -1630,14 +1655,14 @@ impl Pictures<'_> {
                 let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
                 let width = shape.line_w as f32 / 12700.0;
                 effect = [units::pt_to_emu(width); 4];
-                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), ..shape.adjust }
+                ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash, pen: OLD_PICTURE_PEN }), ..shape.adjust }
             }
             _ => shape.adjust,
         } };
         Some(Image {
             media,
-            cx: units::twips_to_emu((spa.right - spa.left).max(1)),
-            cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
+            cx: units::twips_to_emu((spa.right - spa.left).max(0)),
+            cy: units::twips_to_emu((spa.bottom - spa.top).max(0)),
             xfrm: [0, 0],
             effect,
             alt: None,
@@ -1763,6 +1788,9 @@ impl Pictures<'_> {
         }
     }
 }
+
+/// Pictures have the sharp corners of a VML rectangle.
+const OLD_PICTURE_PEN: LinePen = LinePen { cap: PenEnd::Flat, join: PenEnd::Sharp, old: true };
 
 /// A WordArt shape `w` by `h` twips large, floating or in line, as the VML Word saves it as.
 fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Option<Drawing> {
@@ -2214,7 +2242,7 @@ impl Ctx<'_> {
                         let mut props = own.or(props).unwrap_or_default();
                         if let Some(l) = &link {
                             props.link = Some(l.clone());
-                            props.style = Some("Hyperlink".into());
+                            props.toc_link = self.text.tocs.iter().any(|t| t.contains(&cp));
                         }
                         if props.rev.is_some() {
                             // Tracked changes keep their text, as in DOCX.
@@ -2290,7 +2318,7 @@ impl Ctx<'_> {
             let mut props = self.chp_at(fc, pap.istd);
             if let Some(l) = &link {
                 props.link = Some(l.clone());
-                props.style = Some("Hyperlink".into());
+                props.toc_link = self.text.tocs.iter().any(|t| t.contains(&cp));
             }
             if cur.as_ref() != Some(&props) {
                 flush(&mut p, &mut buf, &cur);
@@ -2498,7 +2526,7 @@ impl Ctx<'_> {
             return Some(d);
         }
         let blocks = story.map(|&(a, b)| self.blocks(a, b.saturating_sub(1).max(a), &[])).unwrap_or_default();
-        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
+        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(0)), units::twips_to_pt((spa.bottom - spa.top).max(0)));
         let mut d = crate::docx::rich_text_box(&self.xml_doc, blocks, w, h);
         // COLORREF 0x00BBGGRR (palette/scheme/system colours fall back to black or white).
         let rgb = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
@@ -2531,7 +2559,7 @@ impl Ctx<'_> {
             ends.reverse();
         }
         let [(head_end, head_size), (tail_end, tail_size)] = ends;
-        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end, tail_end, head_size, tail_size, upright: Upright::WithInsets, ..Default::default() };
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, pen: shape.pen(), head_end, tail_end, head_size, tail_size, upright: Upright::WithInsets, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
         let (v_align, anchor) = match shape.text_anchor {
             1 | 4 => (VAlign::Center, "ctr"),
@@ -3264,6 +3292,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         n.is_default = true;
         styles.push(n);
     }
+    // For links added later.
     if !styles.iter().any(|s| &*s.id == "Hyperlink")
         && let Some(h) = StyleSheet::google_docs_defaults().get("Hyperlink")
     {
@@ -3752,7 +3781,7 @@ mod tests {
     #[test]
     fn shading_patterns_blend_fore_and_back() {
         // A 10% pattern of black on white is light grey; solid takes the foreground, clear the back.
-        assert_eq!(shade(0, 0xFFFFFF, 3), Some(Rgb(0xE6E6E6)));
+        assert_eq!(shade(0, 0xFFFFFF, 3), Some(Rgb(0xE5E5E5)));
         assert_eq!(shade(0xFF0000, 0x0000FF, 1), Some(Rgb(0xFF0000)));
         assert_eq!(shade(0xFF0000, 0x0000FF, 0), Some(Rgb(0x0000FF)));
         assert_eq!(shade(0, 0xFFFFFF, 0), None);

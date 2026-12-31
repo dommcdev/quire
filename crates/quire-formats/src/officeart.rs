@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use quire_model::{ArrowEnd, ArrowSize, Geom, LineDash};
+use quire_model::{LinePen, PenEnd, ArrowEnd, ArrowSize, Geom, LineDash};
 
 /// One OfficeArt record: version, instance, type and body.
 #[derive(Clone, Copy)]
@@ -219,6 +219,9 @@ pub struct Shape {
     /// Opacity of the fill (16.16 fixed point).
     pub fill_opacity: u32,
     pub dash: LineDash,
+    /// `lineJoinStyle` (bevelled, mitred or round) and `lineEndCapStyle` (round, square or flat).
+    pub join: Option<u32>,
+    pub cap: Option<u32>,
     /// An offset shadow: its colour (`COLORREF`), opacity (16.16) and offset in EMUs, if it's on.
     pub shadow: Option<(u32, u32, i32, i32)>,
     pub head_end: ArrowEnd,
@@ -306,6 +309,29 @@ pub struct Rule {
     pub width: u32,
     pub standard: bool,
     pub no_shade: bool,
+}
+
+impl Shape {
+    /// The ends and corners of its outline. Rectangles and ovals have corners of their own
+    /// (measured in Word for VML).
+    pub fn pen(&self) -> LinePen {
+        let cap = match self.cap {
+            Some(0) => PenEnd::Round,
+            Some(1) => PenEnd::Sharp,
+            _ => PenEnd::Flat,
+        };
+        let join = match (self.kind, self.join) {
+            (1 | 202, _) => PenEnd::Sharp,
+            (3, _) => PenEnd::Round,
+            (_, Some(0)) => PenEnd::Flat,
+            (_, Some(1)) => PenEnd::Sharp,
+            (_, Some(_)) => PenEnd::Round,
+            // Round shapes, lines, freeforms and WordArt have round corners, as their VML types do.
+            (0 | 2 | 19 | 20 | 32..=40 | 136..=175, _) => PenEnd::Round,
+            _ => PenEnd::Sharp,
+        };
+        LinePen { cap, join, old: true }
+    }
 }
 
 /// `MSOLINEDASHING`.
@@ -608,6 +634,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x018C => s.art.fill_focus = v as i32,
                                     0x0182 => s.fill_opacity = v,
                                     0x01CE => s.dash = dash(v),
+                                    0x01D6 => s.join = Some(v),
+                                    0x01D7 => s.cap = Some(v),
                                     0x01D0 => s.head_end = arrow(v),
                                     0x01D1 => s.tail_end = arrow(v),
                                     0x01D2 => s.head_size.width = v.min(2) as u8,

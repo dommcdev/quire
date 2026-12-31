@@ -223,7 +223,48 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
      - **Mode 15:** `free = max(0, inner_tw / 2.4 - C)` dots; vertical anchor offset `0` (`t`), `free / 2` (`ctr`), `free` (`b`). Pass the entire `free` (in twips) as extra `after` spacing on the last paragraph's last line (triggers the `below > 0` baseline branch of `word-text.md` rule 14).
      - **Modes 14/12/11:** content height acts **1 twip taller**: `old_free = max(0, (inner_tw - (C * 2.4 + 1)) / 2.4)` dots; unquantized offset `0` / `old_free / 2` / `old_free`; pass `old_free` as trailing `after` on the last line.
 
+### 3.8 Outlines: ends, corners and dashes · *built*
+Measured on 31 December 2026 in mode 15 with every combination (`build-objects/tools/pens_lab.py`: `pen_dml`, `pen_vml`, `dash_dml`, `dash_vml`, `presets_*`), all as predicted except the list of presets.
+- **DrawingML:** ends (`cap`) and corners as written, else from the theme's line style. Without a word the ends are flat (`0 J`) and the corners round (`1 j`).
+- **Presets that never have round corners:** 31, among them the plain arrows, most stars and the maths signs (`geom::MITRED`). They are mitred even with `<a:round/>`; `<a:bevel/>` works.
+- **VML and DOC:** a solid outline whose every part is closed has round ends (`1 J`) whatever `endcap` says; others are as written. Corners are round unless the shape or its type says otherwise, but `v:rect` is always mitred and `v:oval` always round. Built-in types in a DOC are mitred like their VML types (seen in real documents, not measured by type).
+- **Dashes** are PDF dashes in line widths. Round or square ends count as part of the dash: it is one width shorter and the gap one longer. Square ends on a closed outline are drawn flat, with the plain pattern.
+- The thinnest outline is 0.14 pt (3.6).
+
+### 3.9 Outlines: paths, curves and arrow heads · *built*
+Measured with every preset and with 255 heads (`presets_none`, `pen_*`, `head_*` in `build-objects/tools/pens_lab.py`). All heads agree but three with an extra zero-length step; all presets but the accent bar of the six accent callouts and one more outline.
+- **One path of the preset's definition is one PDF path**, with all its pieces, filled and stroked separately. Letters of WordArt and lines of page art are strokes of their own.
+- **Curves stay curves.** An arc is a Bézier curve for each quarter from its start and one for the rest. An upright rectangle goes from the bottom left along the bottom.
+- **VML ovals and round rectangles** go the other way round than DrawingML's, from the left end of the top.
+- **A straight line with heads** is filled: the shaft's outline, then the head at its start and the one at its end, each from the side on the line's right as seen from the tip. An open head's strokes end in two quarters, and their inner edges go on past each other to where the strokes start.
+
 ---
+
+### 3.10 Shapes on their side · *built*
+
+Measured in `turn_15`, `turn_14`, `turn_12`, `turn_11` and `turn_none`, 80 random DrawingML shapes each, floating by offsets and turned by 45, 60, 90, 180 or 270°. All five are exact.
+
+- **On its side** is a shape turned by 45° up to 135°, or 225° up to 315°. It takes a box of `h` by `w` with the same centre.
+- **Its place is that box's**, cut to whole twips from the uncut EMUs: left `floor((x + (w − h) / 2) / 635)`, top `floor((y + (h − w) / 2) / 635)`. Its width and height are each cut on their own.
+- **Mode 12, and files without a compatibility mode,** cut the upright box instead and turn it about its centre, which may leave half twips. Mode 11 does as 14 and 15.
+- Not measured: VML (`n751117` has its half twips cut too, but its top is rounded up), negative offsets, parts of groups, sizes relative to the page, and wrapping in mode 11.
+
+### 3.11 VML WordArt and watermarks · *built*
+
+Measured on 31 December 2026 in `wm_letters` (79 page-filling letters of 8 fonts, mode 15) and six real watermarks. Only text between two straight lines was measured, not text on an arch or between curves. The rules were fitted to these letters, not predicted beforehand.
+
+- **Letters** are the font's outlines at 2048 units an em, hinted for black and white at that size (Calibri's N moves by 9 units, Arial's hardly at all). Points are cut to whole units, points halfway between two curves are halved after that and rounded, and so are the handles of the curves.
+- **The em** reaches down by the font's Windows descent (`usWinDescent`), not the one in `hhea`. The text's advance width fills the box's width, the em its height.
+- **Every edge is a curve**, a straight one too, with handles a third of its length. Each handle is then stretched by 50/49 up and down, in the box's final proportions before it's turned, and brought back to its length. So upright and level edges stay straight and slanted ones bend a little (576 edges and 800 curves within 0.1 unit).
+- **Open:** Word's points are about 0.006 pt further left than ours, with a spread of 0.008 pt either way. It looks like a grid of its own besides the PDF's two decimals.
+
+### 3.12 Aligned VML shapes · *built, but for outlines*
+
+Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes, turns and alignments. The modes agree.
+
+- **What's drawn beyond the box counts**, with the handles of its curves. The near side goes out to a whole pixel (0.75 pt) from the box's corner. The far side does too, counted from that same corner, so the box and what's past it are rounded together.
+- **Centring** halves in 65536ths of a point (each edge and the size rounded to them, the half cut) and then rounds to whole twips. That decides 35 of 37 half twips; the two others are on their side.
+- **Not right yet:** turned shapes with an outline (up to 2 pt too little room), unturned shapes without one (up to 0.3 pt, as if their size were in whole pixels), and some on their side.
 
 ## Rules discovered that are NOT about pictures (for other builders)
 

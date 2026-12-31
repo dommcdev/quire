@@ -286,6 +286,120 @@ pub(crate) fn glyph_path(outlines: &[Vec<[f32; 2]>], bend: Option<f32>, place: i
     (!d.is_empty()).then(|| d.into())
 }
 
+/// A letter's outline of WordArt: where it starts, then two handles and an end for each of its
+/// edges, straight ones too, in 2048ths of an em with y down.
+type Letter = Vec<Vec<[f32; 2]>>;
+
+/// A letter as polygons, for text that is bent.
+fn letter_polygons(letter: &Letter) -> Letter {
+    let polygon = |c: &Vec<[f32; 2]>| {
+        let mut out = vec![c[0]];
+        for i in (0..c.len() - 1).step_by(3) {
+            let [from, a, b, to] = [c[i], c[i + 1], c[i + 2], c[i + 3]];
+            let bulge = |p: [f32; 2]| ((to[0] - from[0]) * (p[1] - from[1]) - (to[1] - from[1]) * (p[0] - from[0])).abs();
+            let steps = if bulge(a).max(bulge(b)) < 1.0 { 1 } else { 8 };
+            out.extend((1..=steps).map(|s| {
+                let t = s as f32 / steps as f32;
+                let u = 1.0 - t;
+                std::array::from_fn(|k| u * u * u * from[k] + 3.0 * u * u * t * a[k] + 3.0 * u * t * t * b[k] + t * t * t * to[k])
+            }));
+        }
+        out
+    };
+    letter.iter().map(polygon).collect()
+}
+
+/// A letter as path data, each point moved to its `place`. Between straight lines Word stretches
+/// every handle by 50/49 up and down and keeps its length, so straight edges aren't quite straight
+/// (576 edges and 800 curves within 0.1 of a 2048th of an em in Word).
+fn letter_path(letter: &Letter, stretched: bool, place: impl Fn([f32; 2]) -> [f32; 2]) -> Option<Arc<str>> {
+    let mut d = String::new();
+    for c in letter {
+        let c: Vec<[f32; 2]> = c.iter().map(|&p| place(p)).collect();
+        let handle = |from: [f32; 2], to: [f32; 2]| {
+            let (x, y) = (to[0] - from[0], to[1] - from[1]);
+            let tall = if stretched { y * 50.0 / 49.0 } else { y };
+            let k = x.hypot(y) / x.hypot(tall).max(1e-9);
+            [from[0] + x * k, from[1] + tall * k]
+        };
+        write!(d, "M {:.4} {:.4} ", c[0][0], c[0][1]).ok();
+        for i in (0..c.len() - 1).step_by(3) {
+            let (a, b, to) = (handle(c[i], c[i + 1]), handle(c[i + 3], c[i + 2]), c[i + 3]);
+            write!(d, "C {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} ", a[0], a[1], b[0], b[1], to[0], to[1]).ok();
+        }
+        d.push_str("Z ");
+    }
+    (!d.is_empty()).then(|| d.into())
+}
+
+/// Collects a glyph as `Letter`s, y up, the way Windows gives Word its outlines: points cut to whole
+/// units, those between two curves halfway between them, and handles rounded.
+#[derive(Default)]
+struct LetterPen {
+    done: Letter,
+    /// The curve being drawn: its control point, and where it ends if that isn't known to be a
+    /// point halfway to the next curve's.
+    quad: Option<([f32; 2], [f32; 2])>,
+}
+
+/// To the nearest whole number, halves away from zero.
+fn whole(p: [f32; 2]) -> [f32; 2] {
+    p.map(f32::round)
+}
+
+impl LetterPen {
+    fn edge(&mut self, a: [f32; 2], b: [f32; 2], to: [f32; 2]) {
+        if let Some(c) = self.done.last_mut() {
+            c.extend([a, b, to]);
+        }
+    }
+
+    fn line(&mut self, to: [f32; 2]) {
+        if let Some(&from) = self.done.last().and_then(|c| c.last()) {
+            let at = |f: f32| std::array::from_fn(|k| from[k] + (to[k] - from[k]) * f);
+            self.edge(at(1.0 / 3.0), at(2.0 / 3.0), to);
+        }
+    }
+
+    /// Ends the curve being drawn, before one with the control point `next` or something else.
+    fn end_quad(&mut self, next: Option<[f32; 2]>) {
+        let Some((q, end)) = self.quad.take() else { return };
+        let Some(&from) = self.done.last().and_then(|c| c.last()) else { return };
+        let cut = q.map(f32::floor);
+        let halfway = next.filter(|n| (0..2).all(|k| ((q[k] + n[k]) / 2.0 - end[k]).abs() < 0.02));
+        let to = halfway.map_or(end.map(f32::floor), |n| whole(std::array::from_fn(|k| (cut[k] + n[k].floor()) / 2.0)));
+        let toward = |p: [f32; 2]| whole(std::array::from_fn(|k| p[k] + (cut[k] - p[k]) * 2.0 / 3.0));
+        self.edge(toward(from), toward(to), to);
+    }
+}
+
+impl skrifa::outline::OutlinePen for LetterPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.done.push(vec![[x.floor(), y.floor()]]);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.end_quad(None);
+        self.line([x.floor(), y.floor()]);
+    }
+
+    fn quad_to(&mut self, ax: f32, ay: f32, x: f32, y: f32) {
+        self.end_quad(Some([ax, ay]));
+        self.quad = Some(([ax, ay], [x, y]));
+    }
+
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        self.edge(whole([ax, ay]), whole([bx, by]), whole([x, y]));
+    }
+
+    fn close(&mut self) {
+        self.end_quad(None);
+        if let Some(c) = self.done.last() && c.last() != c.first() {
+            self.line(c[0]);
+        }
+    }
+}
+
 /// Where shares of a line's length are on it; straight on past its ends.
 pub(crate) fn along(line: &[[f32; 2]]) -> impl Fn(f32) -> [f32; 2] {
     let mut lengths = vec![0.0f32];
@@ -2206,8 +2320,8 @@ impl Shaper {
     /// one that makes the widest line fill the path, the block of text centred on it (measured in
     /// Word).
     pub(crate) fn text_path_outlines(&mut self, doc: &Document, part: &ShapePart, path: &TextPath, w: f32, h: f32) -> Option<Geom> {
-        use skrifa::{MetadataProvider, instance::{LocationRef, Size}};
-        const EM: f32 = 100.0;
+        use skrifa::{MetadataProvider, raw::TableProvider, instance::{LocationRef, Size}};
+        const EM: f32 = 2048.0;
         let flat = ShapePart { geom: path.lines.clone(), rot: 0.0, flip_h: false, flip_v: false, ..part.clone() };
         let curves: Vec<Vec<[f32; 2]>> = crate::geom::part_paths(&flat, w, h).into_iter().flatten().map(|c| c.points).collect();
         if curves.is_empty() || curves.iter().any(|c| c.len() < 2) {
@@ -2228,7 +2342,7 @@ impl Shaper {
         /// A line's outlines (each glyph's own, with its place and advance), its ink from left to right and top to bottom, and
         /// its advance width.
         struct Row {
-            glyphs: Vec<(Vec<Vec<[f32; 2]>>, f32, f32)>,
+            glyphs: Vec<(Letter, f32, f32)>,
             ink: Option<[f32; 4]>,
             width: f32,
         }
@@ -2243,17 +2357,18 @@ impl Shaper {
             let mut spread = 0.0;
             for run in runs {
                 let font = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
-                let size = Size::new(run.size);
-                let m = font.metrics(size, LocationRef::default());
-                (ascent, descent) = (ascent.max(m.ascent), descent.max(-m.descent));
-                for (mut paths, &(_, x, ..)) in run.outlines()?.into_iter().zip(&run.glyphs) {
+                let m = font.metrics(Size::new(EM), LocationRef::default());
+                let windows = font.os2().ok().map(|o| [o.us_win_ascent(), o.us_win_descent()].map(|v| v as f32 * EM / m.units_per_em as f32));
+                let [up, down] = windows.unwrap_or([m.ascent, -m.descent]);
+                (ascent, descent) = (ascent.max(up), descent.max(down));
+                for (mut paths, &(_, x, ..)) in run.letters()?.into_iter().zip(&run.glyphs) {
                     let adv = next.next()? - x;
                     paths.iter_mut().flatten().for_each(|p| p[0] += spread);
                     let x = x + spread;
                     spread += adv * (path.spacing - 1.0);
                     let blank = paths.is_empty();
                     // (A space's ink is its width.)
-                    let edges = if blank { vec![[x, f32::NAN], [x + adv, f32::NAN]] } else { paths.concat() };
+                    let edges = if blank { vec![[x, f32::NAN], [x + adv, f32::NAN]] } else { letter_polygons(&paths).concat() };
                     for [px, py] in edges {
                         let ink = row.ink.get_or_insert([px, px, f32::MAX, f32::MIN]);
                         *ink = [ink[0].min(px), ink[1].max(px), ink[2].min(py), ink[3].max(py)];
@@ -2292,7 +2407,7 @@ impl Shaper {
                             let (px, py) = ((px - x - adv / 2.0) * k, (py + i as f32 * pitch - mid) * k);
                             [cx + px * cos - py * sin, cy + px * sin + py * cos]
                         };
-                        out.extend(glyph_path(paths, None, place).map(|d| (w, h, d, true, true)));
+                        out.extend(letter_path(paths, false, place).map(|d| (w, h, d, true, true)));
                     }
                 }
             }
@@ -2337,7 +2452,10 @@ impl Shaper {
                     let (a, b) = (along[0](u), along[1](u));
                     [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v]
                 };
-                out.extend(row.glyphs.iter().filter_map(|(paths, ..)| glyph_path(paths, bend, place)).map(|d| (w, h, d, true, true)));
+                out.extend(row.glyphs.iter().filter_map(|(paths, ..)| match bend {
+                    Some(_) => glyph_path(&letter_polygons(paths), bend, place),
+                    None => letter_path(paths, true, place),
+                }).map(|d| (w, h, d, true, true)));
             }
         }
         Some(Geom::Paths(out))
@@ -3271,6 +3389,33 @@ pub struct GlyphRunOut {
 }
 
 impl GlyphRunOut {
+    /// Each glyph's outlines as WordArt has them, for text set at 2048 units an em: hinted at that
+    /// size for black and white (measured in Word).
+    fn letters(&self) -> Option<Vec<Letter>> {
+        use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}};
+        use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions, OutlineGlyphFormat, Target};
+        let font = skrifa::FontRef::from_index(self.font.data.as_ref(), self.font.index).ok()?;
+        let outlines = font.outline_glyphs();
+        let size = Size::new(self.size);
+        let hints = (outlines.format() == Some(OutlineGlyphFormat::Glyf))
+            .then(|| HintingInstance::new(&outlines, size, LocationRef::default(), HintingOptions { engine: Engine::Interpreter, target: Target::Mono }).ok())
+            .flatten();
+        let slant = self.skew.to_radians().tan();
+        let glyphs = self.glyphs.iter().map(|&(id, x, y, ..)| {
+            let mut pen = LetterPen::default();
+            if let Some(g) = outlines.get(GlyphId::new(id)) {
+                let hinted = hints.as_ref().is_some_and(|h| g.draw(DrawSettings::hinted(h, false), &mut pen).is_ok());
+                if !hinted {
+                    pen = LetterPen::default();
+                    g.draw(DrawSettings::unhinted(size, LocationRef::default()), &mut pen).ok()?;
+                }
+            }
+            pen.done.iter_mut().flatten().for_each(|p| *p = [x.round() + (p[0] + p[1] * slant) * self.squeeze, -y - p[1]]);
+            Some(pen.done)
+        });
+        glyphs.collect()
+    }
+
     /// Each glyph's outlines as polygons from the start of the text's baseline, y down.
     pub fn outlines(&self) -> Option<Vec<Vec<Vec<[f32; 2]>>>> {
         use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}, outline::DrawSettings};
@@ -3595,4 +3740,20 @@ fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
         }
     }
     if d.source_xml.contains("<v:group") { room } else { [0.0, 0.0, room[0] + room[2], room[1] + room[3]] }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The left side of an Arial A in WordArt 950 pt square, as Word printed it (`wm_letters`).
+    #[test]
+    fn straight_edges_of_wordart_bend_as_in_word() {
+        let edge = vec![vec![[17.913, 768.71], [148.425, 542.033], [278.938, 315.357], [409.45, 88.68]]];
+        let d = super::letter_path(&edge, true, |p| p).unwrap();
+        let got: Vec<f32> = d.split(' ').filter_map(|v| v.parse().ok()).collect();
+        for (got, word) in got.iter().zip([17.913, 768.71, 146.45, 540.92, 280.91, 316.49, 409.45, 88.68]) {
+            assert!((got - word).abs() < 0.03, "{d}");
+        }
+        // Without the stretching the handles stay where they are.
+        assert!(super::letter_path(&edge, false, |p| p).unwrap().contains("C 148.4250 542.0330"));
+    }
 }

@@ -848,9 +848,13 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
             out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
         let gradient = quire_layout::geom::painted_gradient(part);
+        // Rune paints an outline's soft edge twice where three of its points are almost in line, which
+        // see-through colours show. They're painted solid, and the shape as a whole is see-through.
+        let through = part.fill.map(|f| f as u8).filter(|a| *a < 255 && part.line.is_none() && gradient.is_none());
+        let solid = |f: u32| if through.is_some() { f | 0xFF } else { f };
         for mut contours in paths {
             if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                sh = sh.fill_path_with(&compound(contours.iter().map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(f));
+                sh = sh.fill_path_with(&compound(contours.iter().map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(solid(f)));
             } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
                 for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw * k, ph * k) {
                     sh = sh.fill_path_with(&compound(cut.iter().map(|c| &c[..])), rune::FillRule::EvenOdd, rgba(col));
@@ -864,7 +868,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                             sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
                         }
                     } else if let Some(f) = part.fill {
-                        sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
+                        sh = sh.fill(c.points.clone(), rgba(solid(c.fill_mod.apply(f))));
                     }
                 }
                 if c.stroke
@@ -885,13 +889,17 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 }
             }
         }
-        out.push(match part.effects.clip {
+        let drawn = match part.effects.clip {
             Some([cx, cy, cw, ch]) => {
                 let (cx, cy) = (x + cx * w, y + cy * h);
                 let inner = el().absolute((px - cx) * k, (py - cy) * k).size(pw * k, ph * k).shape(sh).inert();
                 el().absolute(cx * k, cy * k).size(cw * w * k, ch * h * k).clip_soft(0.0).children(vec![inner]).inert()
             }
             None => el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert(),
+        };
+        out.push(match through {
+            Some(a) => drawn.opacity(f32::from(a) / 255.0),
+            None => drawn,
         });
     }
 }

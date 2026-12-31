@@ -164,7 +164,7 @@ pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<
         }
     }
     r.legacy = settings.no_compat_mode || settings.compat_mode < 15;
-    r.turns = !settings.no_compat_mode && settings.compat_mode >= 14;
+    r.turns = !settings.no_compat_mode && settings.compat_mode != 12;
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
@@ -1164,8 +1164,8 @@ struct Reader<'a> {
     next_wrap_id: u32,
     /// The document lays out as before Word 2013.
     legacy: bool,
-    /// Turned drawings nearer to lying on their side take the room they do then: from Word 2010 on
-    /// (measured in Word).
+    /// Turned drawings nearer to lying on their side take the room they do then: in every mode but
+    /// Word 2007's, 12, which files without one have too (measured in Word).
     turns: bool,
     /// The names and ids of the document's styles, in lower case.
     style_names: std::collections::HashSet<String>,
@@ -1631,9 +1631,8 @@ impl Reader<'_> {
         })
     }
 
-    /// A theme colour by the document's own names for them (`w:clrSchemeMapping`), with that much
-    /// (of 255, in hex) of its lightness left, up to white for a tint or down to black for a shade.
-    /// A tint wins over a shade (measured in Word).
+    /// A theme colour by the document's own names for them (`w:clrSchemeMapping`), lightened or
+    /// darkened. A tint wins over a shade (measured in Word).
     fn theme_color(&self, name: &str, tint: Option<&str>, shade: Option<&str>) -> Option<Rgb> {
         let own = match name {
             "text1" => "w:t1",
@@ -1644,15 +1643,12 @@ impl Reader<'_> {
         };
         let mapped = self.color_names.as_ref().and_then(|m| self.theme.color(m.attr(own)?));
         let rgb = mapped.or_else(|| self.theme.color(name))?;
-        let share = |v: Option<&str>| u8::from_str_radix(v?, 16).ok().map(|v| v as f32 / 255.0);
-        let (h, s, l) = rgb_to_hsl((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
-        let l = match (share(tint), share(shade)) {
-            (Some(k), _) => l * k + 1.0 - k,
-            (None, Some(k)) => l * k,
-            _ => return Some(rgb),
-        };
-        let (r, g, b) = hsl_to_rgb(h, s, l);
-        Some(Rgb(r << 16 | g << 8 | b))
+        let share = |v: Option<&str>| u8::from_str_radix(v?, 16).ok();
+        Some(match (share(tint), share(shade)) {
+            (Some(k), _) => lightened(rgb, k, true),
+            (None, Some(k)) => lightened(rgb, k, false),
+            _ => rgb,
+        })
     }
 
     /// A `w:shd` with the theme's colours filled in, and those it gave in [`FILE_COLORS`].
@@ -3417,6 +3413,26 @@ impl Reader<'_> {
         }
     }
 
+    /// The ends and corners of a VML outline, its own or its type's. Rectangles and ovals have
+    /// corners of their own (measured in Word).
+    fn vml_pen(el: &El, types: &HashMap<String, El>) -> LinePen {
+        let own = el.child("v:stroke");
+        let part = |name: &str| own.and_then(|s| s.attr(name)).or_else(|| types.get(Self::vml_type(el)?)?.child("v:stroke")?.attr(name));
+        let cap = match part("endcap") {
+            Some("round") => PenEnd::Round,
+            Some("square") => PenEnd::Sharp,
+            _ => PenEnd::Flat,
+        };
+        let join = match (el.local(), part("joinstyle")) {
+            ("rect", _) => PenEnd::Sharp,
+            ("oval", _) => PenEnd::Round,
+            (_, Some("miter")) => PenEnd::Sharp,
+            (_, Some("bevel")) => PenEnd::Flat,
+            _ => PenEnd::Round,
+        };
+        LinePen { cap, join, old: true }
+    }
+
     fn vml_outline(&self, el: &El) -> Option<PictureOutline> {
         let parse_dash = |v: Option<&str>| -> LineDash {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
@@ -3447,7 +3463,8 @@ impl Reader<'_> {
             .and_then(units::parse_length_twips)
             .map(units::twips_to_pt)
             .unwrap_or(0.75);
-        Some(PictureOutline { color: rgb << 8 | alpha, width, dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))) })
+        let pen = Self::vml_pen(el, &self.vml_types);
+        Some(PictureOutline { color: rgb << 8 | alpha, width, dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))), pen })
     }
 
     /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
@@ -3668,7 +3685,7 @@ impl Reader<'_> {
             no_wrap: false,
             text_rot: 0.0,
             warp: None,
-            effects: ShapeEffects { gradient, gradient_blend, shadow, text_path, ..Default::default() },
+            effects: ShapeEffects { gradient, gradient_blend, shadow, text_path, pen: Self::vml_pen(shape, types), ..Default::default() },
         })
     }
 
@@ -3858,6 +3875,7 @@ impl Reader<'_> {
                 gradient_path: None,
                 text_path: None,
                 line_dash: outline.map_or(LineDash::Solid, |o| o.dash),
+                pen: outline.map_or_else(Default::default, |o| o.pen),
                 dashes: None,
                 head_end,
                 tail_end,
@@ -4463,7 +4481,8 @@ impl Reader<'_> {
             adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
             adjust.effects = self.picture_effects(sp_pr);
             if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
-                adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
+                let eff = self.dml_effects(Some(sp_pr), None);
+                adjust.outline = Some(PictureOutline { color, width, dash: eff.line_dash, pen: eff.pen });
             }
         }
         let mut effect = [0; 4];
@@ -4891,6 +4910,24 @@ impl Reader<'_> {
         (None, 0.0)
     }
 
+    /// The ends and corners of an outline: its own, or the theme's.
+    fn dml_pen(&self, sp_pr: &El, style: Option<&El>) -> LinePen {
+        let idx = style.and_then(|s| s.child("a:lnRef")).and_then(|r| r.int("idx")).unwrap_or(0) as usize;
+        let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
+        let lines = [sp_pr.child("a:ln"), themed];
+        let cap = match lines.iter().flatten().find_map(|l| l.attr("cap")) {
+            Some("rnd") => PenEnd::Round,
+            Some("sq") => PenEnd::Sharp,
+            _ => PenEnd::Flat,
+        };
+        let join = match lines.iter().flatten().flat_map(|l| l.elements()).map(|e| e.local()).find(|n| matches!(*n, "round" | "bevel" | "miter")) {
+            Some("bevel") => PenEnd::Flat,
+            Some("miter") => PenEnd::Sharp,
+            _ => PenEnd::Round,
+        };
+        LinePen { cap, join, old: false }
+    }
+
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
     fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
@@ -4905,6 +4942,7 @@ impl Reader<'_> {
         if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
             (eff.gradient, eff.gradient_path) = dml_gradient(g, &|gs| self.dml_color(gs, placeholder));
         }
+        eff.pen = self.dml_pen(p, style);
         if let Some(ln) = p.child("a:ln") {
             if let Some(d) = ln.child("a:prstDash") {
                 eff.line_dash = preset_dash(d.attr("val"));
@@ -6108,6 +6146,44 @@ fn rel_extent(a: &Anchor, s: &Section, margins: PageMargins, cx: i64, cy: i64) -
         rel.map_or(own, |(from, pct)| (from.length(size as f32, start as f32, end as f32, down, false) as i64 * pct as i64 + 50_000) / 100_000 * 635)
     };
     (share(a.rel_size[0], cx, s.page_w, left, right, false), share(a.rel_size[1], cy, s.page_h, top, bottom, true))
+}
+
+/// `rgb` with `share` (of 255) of its lightness left, up to white for a tint or down to black for a
+/// shade. Word reckons in whole steps, 1530 (six times 255) to a turn of hue, full saturation and
+/// white, and cuts off every remainder: right for all 2400 colours measured, in text, fills and rules.
+fn lightened(rgb: Rgb, share: u8, tint: bool) -> Rgb {
+    const FULL: i32 = 1530;
+    let [r, g, b] = [16, 8, 0].map(|at| (rgb.0 >> at & 0xFF) as i32);
+    let (max, min, share) = (r.max(g).max(b), r.min(g).min(b), share as i32);
+    if share == 255 {
+        return rgb;
+    }
+    let (d, sum) = (max - min, max + min);
+    let (hue, sat) = if d == 0 {
+        (0, 0)
+    } else {
+        let hue = if max == r {
+            (g - b) * 255 / d
+        } else if max == g {
+            510 + (b - r) * 255 / d
+        } else {
+            1020 + (r - g) * 255 / d
+        };
+        (hue, d * FULL / sum.min(510 - sum))
+    };
+    let light = 3 * sum * share / 255 + if tint { FULL - 6 * share } else { 0 };
+    let high = light + if 2 * light <= FULL { light * sat / FULL } else { sat - light * sat / FULL };
+    let low = 2 * light - high;
+    let channel = |hue: i32| {
+        let v = match hue.rem_euclid(FULL) {
+            h @ ..255 => low + (high - low) * h / 255,
+            255..765 => high,
+            h @ 765..1020 => low + (high - low) * (1020 - h) / 255,
+            _ => low,
+        };
+        (v / 6) as u32
+    };
+    Rgb(channel(hue + 510) << 16 | channel(hue) << 8 | channel(hue - 510))
 }
 
 /// Hue (0..1), saturation and lightness (0..1) of an RGB colour.

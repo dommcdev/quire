@@ -531,6 +531,21 @@ impl LineCompound {
     }
 }
 
+/// The ends and corners of a shape's outline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinePen {
+    pub cap: PenEnd,
+    pub join: PenEnd,
+    /// It's of the old kind (VML or a DOC), whose solid closed outlines are drawn with round ends.
+    pub old: bool,
+}
+
+impl Default for LinePen {
+    fn default() -> Self {
+        Self { cap: PenEnd::Flat, join: PenEnd::Round, old: false }
+    }
+}
+
 /// The ends of an outline's dashes, or its corners.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PenEnd {

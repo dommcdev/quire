@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 598 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 666 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -31,7 +31,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 - Saving a DOCX still takes links and references apart that go on past a paragraph. `docx/stretch.rs` stops counting there.
 - The result of a field Quire works out (`PAGE`, `SEQ`, `PAGEREF`, plain `REF`) is still one object, so nothing can be typed inside it, and formatting applies to all of it.
 - Rare losses once a header or footer is edited (the body has them on every save): `w:displacedByCustomXml`, bookmarks that end between a table and a paragraph, `w:cr` (saved as `w:br`), the row and cell properties of a few tables and fractions in line spacing. A tracked change on a tracked paragraph mark (`tdf123460`) changes on every save.
-- Colours the user picks are always plain RGB: there are no theme colours to pick from. Quire's own tints and shades are one unit off Word's for over half of the tinted colours, so a colour is saved with the value its file had.
+- Colours the user picks are always plain RGB: there are no theme colours to pick from. A themed colour is saved with the value its file had, also where that isn't the one its tint or shade gives.
 - Pasting into another document: section breaks don't come along (Word brings them with their headers). A built-in style the document doesn't list comes with the source's look, where Word uses its own. A theme colour's saved value stays the source's until Word opens the file. Word also adds 10 pt after pasted list items.
 - Once a document is edited: moved text (`w:moveFrom`, `w:moveTo`) is saved as deleted and inserted, `thaiDistribute` alignment as left, and the paper code of `w:pgSz` is lost. A tracked change inside a field's code stays when all changes are accepted or rejected.
 - Dash-dot and other rare underlines, about 170 decorative borders and rare page number formats are kept, but drawn as the nearest kind Quire has. Binary DOC still turns them into that kind.

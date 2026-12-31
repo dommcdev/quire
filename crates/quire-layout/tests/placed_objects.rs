@@ -5,7 +5,7 @@ use quire_model::*;
 
 /// Where a floating drawing is drawn (left, top, width, height), offset from its column and paragraph
 /// at the top of a page with margins of an inch.
-fn drawn(extent: [i64; 2], offset: [i64; 2]) -> [f32; 4] {
+fn drawn(extent: [i64; 2], offset: [i64; 2], on_side: bool) -> [f32; 4] {
     let anchor = Anchor {
         x: offset[0],
         y: offset[1],
@@ -14,7 +14,26 @@ fn drawn(extent: [i64; 2], offset: [i64; 2]) -> [f32; 4] {
         wrap: Wrap::None,
         ..Default::default()
     };
-    let drawing = Drawing { cx: extent[0], cy: extent[1], anchor: Some(anchor), parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "<w:drawing/>".into() };
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 1.0,
+        image: None,
+        text: Vec::new(),
+        insets: [0.0; 4],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects { on_side, ..Default::default() },
+    };
+    let drawing = Drawing { cx: extent[0], cy: extent[1], anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "<w:drawing/>".into() };
     let mut p = Paragraph::new("", Default::default());
     p.insert_object(0, Inline::Shape(Arc::new(drawing)), &Default::default());
     let mut doc = Document::default();
@@ -34,9 +53,18 @@ fn a_shapes_size_and_offset_are_cut_to_whole_twips() {
         ([2876550, 738188], [0, 0], [72.0, 72.0, 226.5, 58.1]),
         ([1089965, 877824], [3781933, 0], [369.75, 72.0, 85.8, 69.1]),
     ] {
-        let quire = drawn(extent, offset);
+        let quire = drawn(extent, offset, false);
         assert!(quire.iter().zip(word).all(|(a, b)| (a - b).abs() < 0.001), "{quire:?} instead of {word:?}");
     }
+}
+
+#[test]
+fn a_shape_on_its_side_has_that_box_cut_to_whole_twips() {
+    // Word 16.0.20729 draws this one, turned by 270°, at 434.2, 34.6pt from its reference, 36.05 × 27.5pt
+    // large. Its upright box has the same centre.
+    let quire = drawn([349460, 458177], [5569287, 385579], true);
+    let word = [72.0 + 438.475, 72.0 + 30.325, 27.5, 36.05];
+    assert!(quire.iter().zip(word).all(|(a, b)| (a - b).abs() < 0.001), "{quire:?} instead of {word:?}");
 }
 
 #[test]

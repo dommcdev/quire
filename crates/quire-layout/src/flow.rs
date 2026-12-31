@@ -631,9 +631,9 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     if beside.1.is_finite() {
         b.right = None;
     }
-    let left = if beside.0.is_finite() { beside.0 } else { left };
-    let w = (if beside.1.is_finite() { beside.1 } else { right } - left).max(0.0);
-    let (left, b) = (x + left, &b);
+    let local_left = if beside.0.is_finite() { beside.0 } else { left };
+    let w = (if beside.1.is_finite() { beside.1 } else { right } - local_left).max(0.0);
+    let (left, b) = (x + local_left, &b);
     let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
     let to_pt = crate::print::dots_to_points;
     let gap = |side: Option<Border>| takes_room(side).map_or(0, border_gap_dots);
@@ -662,7 +662,18 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
     let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-    let (l_dot, r_dot) = (dot(left), dot(left + w));
+    let (l_dot, r_dot) = if !framed && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
+        // Round from the column origin. The left offset rounds in its own
+        // direction; the right edge subtracts the independently snapped indent
+        // from the snapped column width (para-box-x, para-confirm, para-signed).
+        let origin = dot(x);
+        let start = if local_left < 0.0 { -dot(-local_left) } else { dot(local_left) };
+        let snap = quire_place::snap_points;
+        let end = dot(snap(pl.width) - snap(g.right)).max(start);
+        (origin + start, origin + end)
+    } else {
+        (dot(left), dot(left + w))
+    };
     let left_inner = l_dot - room(b.left) - gap(b.left);
     let right_inner = r_dot + room(b.right) + gap(b.right);
     if let Some(c) = g.shading {
@@ -1339,9 +1350,18 @@ fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
     }
 }
 
+/// Where something `size` long starts, centred from `lo` to `hi`: Word halves in 65536ths of a point,
+/// then rounds to whole twips (35 of the 37 cases a half twip off in `wmpos_*` and watermarks; the
+/// other two are on their side).
+fn centred(lo: f32, hi: f32, size: f32) -> f32 {
+    let fixed = |v: f32| ((v as f64 * 20.0).round() * 3276.8).round();
+    let (lo, hi) = (fixed(lo), fixed(hi));
+    (((lo + ((hi - lo - fixed(size)) / 2.0).floor()) / 3276.8).round() / 20.0) as f32
+}
+
 /// The room an aligned VML shape takes beyond its box, or that box on its side: up to the bounds of
-/// what's drawn, outline included and, but for WordArt, its shadow, in whole pixels of 0.75pt
-/// (measured in Word).
+/// what's drawn and its curves' handles, outline included and, but for WordArt, its shadow, in whole
+/// pixels of 0.75pt from the box's top left corner (measured in Word).
 fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> Option<[f32; 4]> {
     let [part] = &d.parts[..] else { return None };
     if !d.is_vml() {
@@ -1354,10 +1374,14 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
     let (sw, sh) = if d.on_side() { (h, w) } else { (w, h) };
     let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
     let mut room = [0.0f32; 4];
-    for p in crate::geom::part_paths(&part, w, h).iter().flatten().flat_map(|c| &c.points) {
+    for p in crate::geom::part_paths(&part, w, h).iter().flatten().flat_map(|c| c.points.iter().chain(c.curves.iter().flat_map(|c| &c.control))) {
         let past = [(w - sw) / 2.0 - p[0], (h - sh) / 2.0 - p[1], p[0] - (w + sw) / 2.0, p[1] - (h + sh) / 2.0];
         for i in 0..4 {
-            room[i] = room[i].max(((past[i] + half - 0.01) / 0.75).ceil() * 0.75);
+            let size = [0.0, 0.0, sw, sh][i];
+            let edge = past[i] + half - 0.01;
+            if edge > 0.0 {
+                room[i] = room[i].max(((size + edge) / 0.75).ceil() * 0.75 - size);
+            }
         }
     }
     if let Some(s) = part.effects.shadow.filter(|_| part.effects.text_path.is_none()) {
@@ -1792,6 +1816,7 @@ fn floating_images(
         }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
+            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) => centred(lo, hi, size),
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
             // Numeric offsets are whole twips by truncation toward zero (measured in Word).
@@ -1958,7 +1983,10 @@ fn floating_images(
                 out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w: iw, h: ih, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
                 out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, layer));
             }
-            Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), layer)),
+            Inline::Shape(d) => {
+                let [dx, dy] = if on_side && fitted.is_none() && a.rel_size == [None; 2] && !d.is_vml() { side_shift(d, a) } else { [0.0; 2] };
+                out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x + dx - fr.ox, y + dy - fr.oy, Some(src), layer))
+            }
             _ => {}
         }
         if a.wrap != Wrap::None {
@@ -2241,6 +2269,16 @@ fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x
     }
     (own.cx, own.cy) = (d.cx, d.cy);
     Item::Shape { x, y, w, h, drawing: Arc::new(own), text, src, front: layer.0, height: layer.1 }
+}
+
+/// How far a shape on its side is drawn from where its upright box would put it, by its offsets.
+/// Word cuts the place of the box it takes on its side to whole twips, not that of the upright one
+/// (measured in modes 15, 14 and 11; in 12 none counts as on its side).
+fn side_shift(d: &Drawing, a: &Anchor) -> [f32; 2] {
+    let (spare, cut) = (d.cx - d.cy, d.cx / 635 - d.cy / 635);
+    let shift = |offset: units::Emu, sign: i64| ((2 * offset + sign * spare) / 1270 - offset / 635) as f32 / 20.0 - (sign * cut) as f32 / 40.0;
+    let by_offset = |aligned: bool, v: f32| if aligned { 0.0 } else { v };
+    [by_offset(a.align_x.is_some() || a.pct_x.is_some(), shift(a.x, 1)), by_offset(a.align_y.is_some() || a.pct_y.is_some(), shift(a.y, -1))]
 }
 
 /// A drawing at `(x, y)` with each part's text laid out inside it.
@@ -8389,4 +8427,16 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
 fn float_table_y_align(f: &TableFloat, even: bool) -> (Option<PosAlign>, f32) {
     let sided = matches!(f.y_align, Some(PosAlign::Inside | PosAlign::Outside));
     (f.y_align.map(|al| al.on_page(even)), if sided && f.v_anchor == AnchorRel::Page { INSIDE_PAGE } else { 0.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Word's places of centred VML shapes a half twip off, in twips (`wmpos_*`).
+    #[test]
+    fn centred_shapes_round_half_twips_as_word_does() {
+        for (from, to, size, word) in [(0, 11_907, 6770, 2569), (0, 16_839, 492, 8173), (0, 16_839, 8040, 4399), (0, 16_839, 6144, 5348), (1417, 10_489, 3171, 4368), (1417, 10_489, 4713, 3596)] {
+            let pt = |v: i32| v as f32 / 20.0;
+            assert_eq!((super::centred(pt(from), pt(to), pt(size)) * 20.0).round() as i32, word);
+        }
+    }
 }

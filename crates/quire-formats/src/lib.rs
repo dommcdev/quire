@@ -205,9 +205,14 @@ pub fn save(doc: &Document, format: SaveFormat) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// `share` thousandths of `fore` over `back`, which is how Word's halftone patterns look.
+/// `share` thousandths of `fore` over `back`, which is how Word's halftone patterns look. Halves go
+/// towards `fore` (measured in Word).
 fn halftone(fore: Rgb, back: Rgb, share: u32) -> Rgb {
-    let mix = |sh: u32| ((((fore.0 >> sh) & 0xFF) * share + ((back.0 >> sh) & 0xFF) * (1000 - share) + 500) / 1000) << sh;
+    let mix = |at: u32| {
+        let [fore, back] = [fore, back].map(|c| c.0 >> at & 0xFF);
+        let step = (fore.abs_diff(back) * share + 500) / 1000;
+        (if fore > back { back + step } else { back - step }) << at
+    };
     Rgb(mix(16) | mix(8) | mix(0))
 }
 
