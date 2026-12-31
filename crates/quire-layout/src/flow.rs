@@ -1782,7 +1782,7 @@ fn floating_images(
         // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
         // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
         if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(raw_align_x, Some(PosAlign::Start | PosAlign::End)) {
-            let ppr = crate::para_props(doc, para, 0.0, 0.0);
+            let ppr = crate::para_props(doc, para, 0.0, 0);
             rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
             rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
         }
@@ -2959,7 +2959,8 @@ fn layout_unpaged_pass(
                 let p = &shown;
                 let label = label_for(eng, doc, p, counter);
                 let grid = if in_cell {
-                    crate::DocGrid { line: if doc.settings.grid_in_tables { fr.grid.pitch } else { 0.0 }, char_pitch: 0.0, ..fr.grid }
+                    let line = if doc.settings.grid_in_tables && fr.grid.pitch > 0 { crate::LineGrid::Pitch(fr.grid.pitch) } else { crate::LineGrid::None };
+                    crate::DocGrid { line, char_pitch: 0.0, ..fr.grid }
                 } else {
                     fr.grid
                 };
@@ -4936,7 +4937,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        let grid = crate::DocGrid { line: 0.0, char_pitch: 0.0, ..self.grid };
+        let grid = crate::DocGrid { line: crate::LineGrid::None, char_pitch: 0.0, ..self.grid };
         // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
         // going on on it (measured in Word).
         let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
@@ -6216,7 +6217,16 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
-        let own_before = kept_before.unwrap_or_else(|| space_left(g.before, self.above_after));
+        let own_before = if lead > 0 {
+            0.0
+        } else if let Some(b) = kept_before {
+            b
+        } else if !self.explicit_top || (self.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk) {
+            // Rule 16 (`word-text.md`): space before dropped at a page break still rounds in rule 14.
+            if g.cumulative_spacing { g.before } else { space_left(g.before, self.above_after) }
+        } else {
+            before
+        };
         let above_gap = self.y;
         self.y += before;
         let chain_y = self.y;

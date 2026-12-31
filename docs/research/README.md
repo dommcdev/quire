@@ -5,7 +5,7 @@ Each file holds rules measured in Word under the [reference environment](../refe
 | Rules | Evidence | In Quire |
 | --- | --- | --- |
 | [Plain text](word-text.md): sizes, letters, lines, page ends | Blind | Built. The four plain pages are exact |
-| [Pages](word-pages.md): paper, headers, footers, sections, notes, document grid | Blind, 61 of 62 typical documents on text and pages | Page scale, most note rules and left-aligned field results are built. The document grid, vertical alignment, right and centred field results and how notes split aren't |
+| [Pages](word-pages.md): paper, headers, footers, sections, notes, document grid | Blind, 61 of 62 typical documents on text and pages | Page scale, the document grid, most note rules and left-aligned field results are built. Vertical alignment, right and centred field results and how notes split aren't |
 | [Pictures](word-images.md): size, position, wrapping, pixels | Blind, 59 of 64 on placement | Size, position, crops, JPEG and transparency are built. Wrapping, text boxes, shrinking, palettes and recolouring aren't |
 | [Rows split across pages](word-row-splits.md) | Blind, 44 of 60 on lines. Each rule says whether it is confirmed | Not built |
 | [Lists, tabs, indents, paragraph borders](word-lists.md) | Mostly blind | Labels, tabs, leaders, paragraph borders and shading are built |

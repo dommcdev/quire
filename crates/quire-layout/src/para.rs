@@ -90,13 +90,12 @@ pub struct ParaGeom {
     /// `w:doNotUseHTMLParagraphAutoSpacing`: space after and the next paragraph's space before
     /// add up instead of the larger one winning.
     pub cumulative_spacing: bool,
-    /// Document line grid pitch in points (`w:docGrid`); 0 = no grid. Set by the paginator for
-    /// body paragraphs that snap to it.
-    pub grid: f32,
+    /// Document line grid (`w:docGrid`). Set by the paginator for paragraphs that snap to it.
+    pub grid: crate::LineGrid,
     /// Extra horizontal character spacing in points under `w:docGrid w:type="linesAndChars"`.
     pub char_space: f32,
-    /// The document grid's pitch, which space in lines goes by; 0 = no grid.
-    pub line_pitch: f32,
+    /// The document grid's active `w:linePitch` in twips, for space in lines; 0 = 240-twip default.
+    pub line_pitch: units::Twips,
     /// Horizontal character grid pitch in points under `w:docGrid w:type="linesAndChars"`
     /// (`Normal` font size + `char_space`; 0 = no character grid).
     pub char_grid: f32,
@@ -180,9 +179,9 @@ impl ParaGeom {
             decimal_room: 0.0,
             hang_punctuation: !p.extra.as_deref().and_then(|x| x.split_once("<w:overflowPunct ")).is_some_and(|(_, tail)| ["w:val=\"0\"", "w:val=\"false\"", "w:val=\"off\""].iter().any(|v| tail.starts_with(v))),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
-            grid: 0.0,
+            grid: crate::LineGrid::None,
             char_space: 0.0,
-            line_pitch: 0.0,
+            line_pitch: 0,
             char_grid: 0.0,
         };
         // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
@@ -1708,7 +1707,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // spacing, as an inline object does (measured in Word).
         let own = (text_asc, text_desc);
         let ordinary_h = if own.0 + own.1 > 0.0 { own.0 + own.1 } else { shaped.mark_ascent + shaped.mark_descent };
-        let proportional_leading = geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0);
+        let proportional_leading = geom.grid == crate::LineGrid::None && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0);
         let tall_label = lbl_asc > text_asc + EPS && proportional_leading && has_content && own.0 + own.1 > 0.0;
         // Built-up math reserves space above and below the baseline. Word applies the
         // proportional leading to the text line rather than multiplying those extents.
@@ -1743,7 +1742,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         if text_alignment.is_none() && plain_height > 0.0 && lbl_asc == 0.0 && math_asc == 0.0 && obj_h == 0.0 {
             text_nat = plain_height;
         }
-        if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
+        if obj_h > 0.0 && geom.grid == crate::LineGrid::None && matches!(geom.line, LineSpacing::Multiple(_)) {
             // Proportional spacing also makes room for a line of text beside an object, however
             // small: from Word 2013 on in the font of the object's run, before only where there is
             // text, or else whitespace before the object or what ends the line (measured in Word).
@@ -1766,7 +1765,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
         let lead_h = if (tall_label || tall_math) && obj_h <= text_asc { ordinary_h } else { text_nat };
         let mut asc_pic = text_asc.max(obj_h_pic);
-        if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
+        if obj_h > 0.0 && geom.grid == crate::LineGrid::None && matches!(geom.line, LineSpacing::Multiple(_)) {
             asc_pic = asc_pic.max(text_nat - desc);
         }
         let pic_baseline = (obj_h_pic > 0.0).then(|| {
@@ -1800,7 +1799,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let far = cl[range.clone()].iter().map(room_of).fold(0.0, f32::max);
         // Calibri's height.
         let (tall, deep) = (asc.max(far * 1950.0 / 2048.0), desc.max(far * 550.0 / 2048.0));
-        let late = if far > 0.0 && geom.grid == 0.0 { (line_height_leading(&geom, tall, deep, text_nat + tall + deep - asc - desc).0 - height).max(0.0) } else { 0.0 };
+        let late = if far > 0.0 && geom.grid == crate::LineGrid::None { (line_height_leading(&geom, tall, deep, text_nat + tall + deep - asc - desc).0 - height).max(0.0) } else { 0.0 };
         // From Word 2013 on the leading below a line may run into an object. Before, only a line's
         // text keeps clear of wrap polygons (measured in Word).
         let exact = matches!(geom.line, LineSpacing::Exact(_));
@@ -2088,43 +2087,25 @@ fn drawn(parts: &Parts) -> (f32, f32) {
 fn line_parts(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> Parts {
     let spacing = match geom.line {
         LineSpacing::Exact(t) => Spacing::Exact(t.max(20).into()),
-        _ if geom.grid > 0.0 => {
-            // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
-            // it needs, with its content centred vertically; proportional spacing then scales the
-            // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
-            // space off).
-            let (p, natural) = (geom.grid, asc + desc);
-            let mut h = (snap_points(natural) / snap_points(p)).ceil().max(1.0) * p;
-            match geom.line {
-                LineSpacing::AtLeast(t) => {
-                    if t == 0 {
-                        h = natural;
-                    }
-                    h = h.max(units::twips_to_pt(t));
-                }
-                // Proportional spacing scales one pitch; a line taller than that keeps its whole
-                // pitches.
-                LineSpacing::Multiple(m) => h = h.max(p * m),
-                LineSpacing::Exact(_) => {}
-            }
-            let parts = drawn_parts((h, asc + (h - natural) / 2.0), desc);
-            return Parts { lead: parts.ascent - from_points(asc), ..parts };
-        }
         LineSpacing::AtLeast(t) => Spacing::AtLeast(t.into()),
         // (From `w:line`, a whole number of 240ths.)
         LineSpacing::Multiple(m) => Spacing::Multiple((f64::from(m.max(1.0 / 240.0)) * 240.0 * 256.0).round() / 256.0),
     };
-    Parts::new(from_points(asc), from_points(desc), from_points(lead), spacing, 0.0)
+    match geom.grid {
+        crate::LineGrid::Pitch(tw) => Parts::grid(from_points(asc), from_points(desc), Some(tw), spacing, 0.0),
+        crate::LineGrid::Natural => Parts::grid(from_points(asc), from_points(desc), None, spacing, 0.0),
+        crate::LineGrid::None => Parts::new(from_points(asc), from_points(desc), from_points(lead), spacing, 0.0),
+    }
 }
 
 /// Those of a line with this height and baseline.
 fn drawn_parts((height, baseline): (f32, f32), desc: f32) -> Parts {
     let [ascent, descent, height] = [baseline, desc, height].map(from_points);
-    Parts { before: 0.0, ascent, lead: 0.0, descent: descent.min(height - ascent), extra: (height - ascent - descent).max(0.0) }
+    Parts { before: 0.0, ascent, lead: 0.0, descent: descent.min(height - ascent), extra: (height - ascent - descent).max(0.0), snap_down: false }
 }
 
 fn blank_parts() -> Parts {
-    Parts { before: 0.0, ascent: 0.0, lead: 0.0, descent: 0.0, extra: 0.0 }
+    Parts { before: 0.0, ascent: 0.0, lead: 0.0, descent: 0.0, extra: 0.0, snap_down: false }
 }
 
 fn empty_parts(shaped: &Shaped, geom: &ParaGeom) -> Parts {
@@ -2139,8 +2120,8 @@ fn marked_line_height(geom: &ParaGeom, asc: f32, desc: f32, room: f32, plain: (f
     let natural = asc + desc;
     match geom.line {
         LineSpacing::Exact(_) => return plain,
-        LineSpacing::Multiple(m) if m >= 1.0 && geom.grid == 0.0 => {}
-        LineSpacing::AtLeast(_) if geom.grid == 0.0 => {}
+        LineSpacing::Multiple(m) if m >= 1.0 && geom.grid == crate::LineGrid::None => {}
+        LineSpacing::AtLeast(_) if geom.grid == crate::LineGrid::None => {}
         _ => return line_height(geom, asc, desc),
     }
     let h = if plain.0 >= natural { plain.0 } else { plain.0 + room };
