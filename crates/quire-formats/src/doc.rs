@@ -2946,8 +2946,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                         2 => fn_pos = Some("beneathText".into()),
                         _ => {}
                     },
-                    0x303C => fn_restart = Some(rnc_value(b)),
-                    0x303E => en_restart = Some(rnc_value(b)),
+                    0x303C => fn_restart = Some(note_restart(b)),
+                    0x303E => en_restart = Some(note_restart(b)),
                     0x503F => fn_start = Some((w.max(1)) as u32),
                     0x5040 => fn_fmt = Some(msonfc(w as u8)),
                     0x5041 => en_start = Some((w.max(1)) as u32),
@@ -2986,8 +2986,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
     out
 }
 
-/// The number format of an MSONFC code (MS-OSHARED 2.2.1.3), as list levels and notes store it.
-fn rnc_value(code: u8) -> NoteRestart {
+/// When note numbers restart, from an Rnc code, in sections and the DOP.
+fn note_restart(code: u8) -> NoteRestart {
     match code {
         1 => NoteRestart::EachSect,
         2 => NoteRestart::EachPage,
@@ -2995,6 +2995,7 @@ fn rnc_value(code: u8) -> NoteRestart {
     }
 }
 
+/// The number format of an MSONFC code (MS-OSHARED 2.2.1.3), as list levels and notes store it.
 fn msonfc(code: u8) -> NumFormat {
     match code {
         1 => NumFormat::UpperRoman,
@@ -3071,19 +3072,14 @@ fn read_dop(dop: &[u8]) -> Settings {
     // and nEdn; then Dop97's number formats for each (nfcFtnRef, nfcEdnRef). Endnotes count in
     // Arabic numerals unless the DOP says otherwise (not lowerRoman, which is only the OOXML default).
     if dop.len() >= 496 {
-        let note_restart = |r: u16| match r {
-            1 => NoteRestart::EachSect,
-            2 => NoteRestart::EachPage,
-            _ => NoteRestart::Continuous,
-        };
         let ftn = u16_at(dop, 2);
         st.footnote_fmt = Some(msonfc(u8_at(dop, 492)));
         st.footnote_start = (ftn >> 2).max(1) as u32;
-        st.footnote_restart = note_restart(ftn & 3);
+        st.footnote_restart = note_restart((ftn & 3) as u8);
         let edn = u16_at(dop, 44);
         st.endnote_fmt = Some(msonfc(u8_at(dop, 494)));
         st.endnote_start = (edn >> 2).max(1) as u32;
-        st.endnote_restart = note_restart(edn & 3);
+        st.endnote_restart = note_restart((edn & 3) as u8);
     }
     st.even_and_odd_headers = dop[0] & 1 != 0;
     st.mirror_margins = dop[6] & 0x20 != 0;
