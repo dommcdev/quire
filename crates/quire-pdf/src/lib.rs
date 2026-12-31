@@ -989,7 +989,7 @@ impl Ctx<'_> {
                                 }
                                 Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
-                                Piece::Fill(pts) => draw_poly(s, [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
+                                Piece::Fill(pts) => draw_poly(s, pdf_page_h(s, self.page.1), [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
                                 Piece::Line(pts, w) => {
                                     let mut pb = PathBuilder::new();
                                     for (i, p) in pts.iter().enumerate() {
@@ -1165,9 +1165,11 @@ impl Ctx<'_> {
         let (layers, instead) = quire_layout::picture::layers(adjust, crop, w, h);
         let own = layers.len() - instead as usize;
         layers[..own].iter().for_each(|l| self.draw_layer(s, media, x, y, l));
+        let h_box = h;
+        let pdf_h = pdf_page_h(s, self.page.1);
         if adjust.effects.camera.is_some() {
         } else if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
-            draw_shadow(s, &part, x, y, w, h);
+            draw_shadow(s, pdf_h, &part, x, y, w, h);
         } else if let Some(sh) = adjust.shadow {
             self.draw_image_shadow(s, media, x, y, w, h, crop, adjust, sh);
         }
@@ -1216,44 +1218,48 @@ impl Ctx<'_> {
         };
         // Turned and mirrored about the picture's centre.
         let turned = adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v;
-        if turned {
-            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
-            // x' = a·x + c·y + e, y' = b·x + d·y + f: rotation after mirroring, about (cx, cy).
-            let (sn, cs) = adjust.rot.to_radians().sin_cos();
-            let (a, b, c, d) = (cs * sx, sn * sx, -sn * sy, cs * sy);
-            let t = Transform::from_row(a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy);
-            s.push_transform(&t);
-        }
-        if let Some(c) = &clip {
-            s.push_clip_path(c, &FillRule::NonZero);
-        }
-        s.push_transform(&Transform::from_translate(fx, fy));
-        s.draw_image(img, size);
-        s.pop();
-        if clip.is_some() {
-            s.pop();
-        }
-        if turned {
-            s.pop();
-        }
-        if let Some((o, lines, closed)) = quire_layout::geom::picture_outline(adjust, x, y, w, h) {
-            let paint = paint_u8((o.color >> 24) as u8, (o.color >> 16) as u8, (o.color >> 8) as u8);
-            let opacity = NormalizedF32::new((o.color & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE);
-            s.set_fill(None);
-            s.set_stroke(Some(Stroke { paint, opacity, ..pen_stroke(o.pen, closed, &[], o.width.max(THINNEST)) }));
-            for line in lines {
-                let mut pb = PathBuilder::new();
-                pb.move_to(line[0][0], line[0][1]);
-                line[1..].iter().for_each(|p| pb.line_to(p[0], p[1]));
-                if closed {
-                    pb.close();
-                }
-                if let Some(path) = pb.finish() {
-                    s.draw_path(&path);
-                }
+        let pdf_h = pdf_page_h(s, self.page.1);
+        if let Some(h) = pdf_h && (clip.is_none() || !turned) {
+            if let Some(c) = &clip {
+                s.push_clip_path(c, &FillRule::NonZero);
             }
-            s.set_stroke(None);
+            let [a, b, c, d, e, f] = pdf_image_matrix(h, fx, fy, fw, fh, x, y, w, h_box, adjust, turned);
+            s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
+            s.push_transform(&Transform::from_row(a, b, -c, -d, e + c, f + d));
+            s.draw_image(img, Size::from_wh(1.0, 1.0).unwrap());
+            s.pop();
+            s.pop();
+            if clip.is_some() {
+                s.pop();
+            }
+        } else {
+            if turned {
+                let (cx, cy) = (x + w / 2.0, y + h_box / 2.0);
+                let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
+                // x' = a·x + c·y + e, y' = b·x + d·y + f: rotation after mirroring, about (cx, cy).
+                let (sn, cs) = adjust.rot.to_radians().sin_cos();
+                let (a, b, c, d) = (cs * sx, sn * sx, -sn * sy, cs * sy);
+                let t = Transform::from_row(a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy);
+                s.push_transform(&t);
+            }
+            if let Some(c) = &clip {
+                s.push_clip_path(c, &FillRule::NonZero);
+            }
+            s.push_transform(&Transform::from_translate(fx, fy));
+            s.draw_image(img, size);
+            s.pop();
+            if clip.is_some() {
+                s.pop();
+            }
+            if turned {
+                s.pop();
+            }
+        }
+        if let Some((o, lines, closed)) = quire_layout::geom::picture_outline(adjust, x, y, w, h_box) {
+            let stroke = pen_stroke(o.pen, closed, &[], o.width.max(THINNEST));
+            for line in lines {
+                draw_poly(s, pdf_h, [0.0, 0.0], &line, &[], closed, None, Some((o.color, stroke.clone())));
+            }
         }
     }
 
@@ -1390,6 +1396,7 @@ impl Ctx<'_> {
     /// A drawing: each part's outline filled and stroked, pictures, then its text.
     fn shape(&mut self, s: &mut Surface, it: &Item) {
         let Item::Shape { x, y, w, h, drawing, text, .. } = it else { return };
+        let pdf_h = pdf_page_h(s, self.page.1);
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
@@ -1399,7 +1406,7 @@ impl Ctx<'_> {
             if let Some(c) = &clip {
                 s.push_clip_path(c, &FillRule::NonZero);
             }
-            draw_shadow(s, part, px, py, pw, ph);
+            draw_shadow(s, pdf_h, part, px, py, pw, ph);
             if let Some(m) = &part.image {
                 self.picture_fill(s, m, part, &paths, px, py, pw.max(0.1), ph.max(0.1));
             }
@@ -1407,10 +1414,10 @@ impl Ctx<'_> {
             let closed = paths.iter().flatten().all(|c| c.closed || !c.stroke);
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                    draw_compound(s, [px, py], &mut contours.iter().map(|c| (&c.points[..], &c.curves[..])), f);
+                    draw_compound(s, pdf_h, [px, py], &mut contours.iter().map(|c| (&c.points[..], &c.curves[..])), f);
                 } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
                     for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
-                        draw_compound(s, [px, py], &mut cut.iter().map(|c| (&c[..], &[][..])), col);
+                        draw_compound(s, pdf_h, [px, py], &mut cut.iter().map(|c| (&c[..], &[][..])), col);
                     }
                     contours.iter_mut().for_each(|c| c.fill = false);
                 }
@@ -1418,10 +1425,10 @@ impl Ctx<'_> {
                     if c.fill && c.points.len() >= 3 {
                         if let Some(grad) = &gradient {
                             for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                                draw_poly(s, [px, py], &strip, &[], true, Some(c.fill_mod.apply(col)), None);
+                                draw_poly(s, pdf_h, [px, py], &strip, &[], true, Some(c.fill_mod.apply(col)), None);
                             }
                         } else if let Some(f) = part.fill {
-                            draw_poly(s, [px, py], &c.points, &c.curves, true, Some(c.fill_mod.apply(f)), None);
+                            draw_poly(s, pdf_h, [px, py], &c.points, &c.curves, true, Some(c.fill_mod.apply(f)), None);
                         }
                     }
                 }
@@ -1435,7 +1442,7 @@ impl Ctx<'_> {
                         contours.retain(|c| c.stroke);
                         // (Not the letters of WordArt.)
                         let pieces = if part.effects.text_path.is_some() { 1 } else { contours.len().max(1) };
-                        contours.chunks(pieces).for_each(|c| draw_outline(s, [px, py], c, None, Some(pen(closed))));
+                        contours.chunks(pieces).for_each(|c| draw_outline(s, pdf_h, [px, py], c, None, Some(pen(closed))));
                         continue;
                     }
                     for c in contours.iter().filter(|c| c.stroke) {
@@ -1444,13 +1451,13 @@ impl Ctx<'_> {
                             && let Some(shaft) = shaft(quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw).as_deref().unwrap_or(std::slice::from_ref(&points)), lw)
                         {
                             let heads = heads.iter().map(|h| (&h.points[..], &h.curves[..]));
-                            fill_outlines(s, [px, py], shaft.iter().map(|q| (&q[..], &[][..])).chain(heads), l, FillRule::NonZero);
+                            fill_outlines(s, pdf_h, [px, py], shaft.iter().map(|q| (&q[..], &[][..])).chain(heads), l, FillRule::NonZero);
                             continue;
                         }
                         let curves = if heads.is_empty() { &c.curves[..] } else { &[] };
-                        draw_poly(s, [px, py], &points, curves, c.closed, None, Some(pen(closed)));
+                        draw_poly(s, pdf_h, [px, py], &points, curves, c.closed, None, Some(pen(closed)));
                         for head in heads {
-                            draw_poly(s, [px, py], &head.points, &head.curves, true, Some(l), None);
+                            draw_poly(s, pdf_h, [px, py], &head.points, &head.curves, true, Some(l), None);
                         }
                     }
                 }
@@ -1680,35 +1687,103 @@ fn line_join(end: PenEnd) -> LineJoin {
     }
 }
 
+/// Word formats PDF path and image operands as `f32` to 5 significant digits (measured in Word,
+/// `px_tri_ties`, `px_oval_ties`, `px_rects`, `px_img_*`).
+fn pdf_num(v: f64) -> f32 {
+    if v.abs() < 1e-9 || !v.is_finite() {
+        return 0.0;
+    }
+    let v = f64::from(v as f32);
+    let places = (4 - v.abs().log10().floor() as i32).max(0);
+    let scale = 10f64.powi(places);
+    ((v * scale).round_ties_even() / scale) as f32
+}
+
+/// Returns `Some(page_h)` when no outer transform (e.g. rotated text box or vertical page) is
+/// active on `s`, so paths and images can be written directly in PDF bottom-up coordinates without
+/// krilla's Y-flipping `1 0 0 -1 0 H cm` matrix (Word never emits a Y-flipping CTM).
+fn pdf_page_h(s: &Surface, page_h: f32) -> Option<f32> {
+    (s.cur_transform() == Transform::identity()).then_some(page_h)
+}
+
+/// The 6-entry PDF `cm` matrix for an image box `(fx, fy, fw, fh)` rotated/mirrored about
+/// `(x + w/2, y + h/2)`, rounded to Word's 5 significant digits.
+#[allow(clippy::too_many_arguments)]
+fn pdf_image_matrix(page_h: f32, fx: f32, fy: f32, fw: f32, fh: f32, x: f32, y: f32, w: f32, h: f32, adjust: &quire_model::ImageAdjust, turned: bool) -> [f32; 6] {
+    if !turned {
+        return [
+            pdf_num(f64::from(fw)),
+            0.0,
+            0.0,
+            pdf_num(f64::from(fh)),
+            pdf_num(f64::from(fx)),
+            pdf_num(f64::from(page_h) - f64::from(fy) - f64::from(fh)),
+        ];
+    }
+    let (cx, cy) = (f64::from(x) + f64::from(w) / 2.0, f64::from(y) + f64::from(h) / 2.0);
+    let sx = if adjust.flip_h { -1.0 } else { 1.0 };
+    let sy = if adjust.flip_v { -1.0 } else { 1.0 };
+    let (sn, cs) = f64::from(adjust.rot).to_radians().sin_cos();
+    let (ta, tb, tc, td) = (cs * sx, sn * sx, -sn * sy, cs * sy);
+    let (te, tf) = (cx - ta * cx - tc * cy, cy - tb * cx - td * cy);
+    let (fx, fy, fw, fh) = (f64::from(fx), f64::from(fy), f64::from(fw), f64::from(fh));
+    [
+        pdf_num(ta * fw),
+        pdf_num(-tb * fw),
+        pdf_num(-tc * fh),
+        pdf_num(td * fh),
+        pdf_num(ta * fx + tc * (fy + fh) + te),
+        pdf_num(f64::from(page_h) - (tb * fx + td * (fy + fh) + tf)),
+    ]
+}
+
 /// The stroke of an outline `width` wide with `dashes` in line widths, still without its colour.
 fn pen_stroke(pen: LinePen, closed: bool, dashes: &[f32], width: f32) -> Stroke {
     let (cap, join, dashes) = quire_layout::geom::outline_pen(pen, closed, dashes, width);
+    let dashes: Vec<f32> = dashes.into_iter().map(|d| pdf_num(f64::from(d))).collect();
     let dash = (!dashes.is_empty()).then_some(StrokeDash { array: dashes, offset: 0.0 });
-    Stroke { width, line_cap: line_cap(cap), line_join: line_join(join), dash, ..Default::default() }
+    Stroke { width: pdf_num(f64::from(width)), line_cap: line_cap(cap), line_join: line_join(join), dash, ..Default::default() }
 }
 
 /// An outline from `[px, py]`, filled and stroked.
-fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], curves: &[Curve], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
+#[allow(clippy::too_many_arguments)]
+fn draw_poly(s: &mut Surface, page_h: Option<f32>, [px, py]: [f32; 2], pts: &[[f32; 2]], curves: &[Curve], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
     if pts.len() < 2 {
         return;
     }
     let mut pb = PathBuilder::new();
-    let around = quire_layout::geom::box_corners(pts, closed);
-    trace(&mut pb, [px, py], around.as_ref().map_or(pts, |a| &a[..]), curves, closed);
-    paint_path(s, pb, fill_col, stroke_col);
+    let around = curves.is_empty().then(|| quire_layout::geom::box_corners(pts, closed)).flatten();
+    if let (Some(h), Some(c)) = (page_h, around) {
+        // Upright rectangles in Word are `x y w h re` with 5-sig-fig operands (`px_rects`).
+        // Tracing `(x0, y0) -> (x0+rw, y0+rh)` produces identical vertices without a Y-flip CTM.
+        let x0 = pdf_num(f64::from(px) + f64::from(c[0][0]));
+        let y_bot = f64::from(py) + f64::from(c[0][1]);
+        let y_top = f64::from(py) + f64::from(c[2][1]);
+        let rw = pdf_num(f64::from(c[2][0]) - f64::from(c[0][0]));
+        let rh = pdf_num(y_bot - y_top);
+        let y0 = pdf_num(f64::from(h) - y_bot);
+        pb.move_to(x0, y0);
+        pb.line_to(x0 + rw, y0);
+        pb.line_to(x0 + rw, y0 + rh);
+        pb.line_to(x0, y0 + rh);
+        pb.close();
+    } else {
+        trace(&mut pb, page_h, [px, py], around.as_ref().map_or(pts, |a| &a[..]), curves, closed);
+    }
+    paint_path(s, page_h, pb, fill_col, stroke_col);
 }
 
 /// The pieces of one path from `at`, filled and stroked together.
-fn draw_outline(s: &mut Surface, at: [f32; 2], contours: &[Contour], fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
+fn draw_outline(s: &mut Surface, page_h: Option<f32>, at: [f32; 2], contours: &[Contour], fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
     if let [c] = contours {
-        return draw_poly(s, at, &c.points, &c.curves, c.closed, fill_col, stroke_col);
+        return draw_poly(s, page_h, at, &c.points, &c.curves, c.closed, fill_col, stroke_col);
     }
     let mut pb = PathBuilder::new();
-    contours.iter().for_each(|c| trace(&mut pb, at, &c.points, &c.curves, c.closed));
-    paint_path(s, pb, fill_col, stroke_col);
+    contours.iter().for_each(|c| trace(&mut pb, page_h, at, &c.points, &c.curves, c.closed));
+    paint_path(s, page_h, pb, fill_col, stroke_col);
 }
 
-fn paint_path(s: &mut Surface, pb: PathBuilder, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
+fn paint_path(s: &mut Surface, page_h: Option<f32>, pb: PathBuilder, fill_col: Option<u32>, stroke_col: Option<(u32, Stroke)>) {
     let Some(path) = pb.finish() else { return };
     let fill = fill_col.map(|f| {
         let (paint, opacity) = paint(f);
@@ -1721,15 +1796,21 @@ fn paint_path(s: &mut Surface, pb: PathBuilder, fill_col: Option<u32>, stroke_co
     if fill.is_none() && stroke.is_none() {
         return;
     }
+    if let Some(h) = page_h {
+        s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
+    }
     s.set_fill(fill);
     s.set_stroke(stroke);
     s.draw_path(&path);
     s.set_stroke(None);
+    if page_h.is_some() {
+        s.pop();
+    }
 }
 
 /// Outlines filled together, with holes where they overlap.
-fn draw_compound<'a>(s: &mut Surface, at: [f32; 2], outlines: &mut dyn Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32) {
-    fill_outlines(s, at, outlines, color, FillRule::EvenOdd);
+fn draw_compound<'a>(s: &mut Surface, page_h: Option<f32>, at: [f32; 2], outlines: &mut dyn Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32) {
+    fill_outlines(s, page_h, at, outlines, color, FillRule::EvenOdd);
 }
 
 /// The outlines of straight strokes `width` wide, to fill as one with their arrow heads as Word
@@ -1745,20 +1826,27 @@ fn shaft(lines: &[Vec<[f32; 2]>], width: f32) -> Option<Vec<[[f32; 2]; 4]>> {
 }
 
 /// Adds the outline through `points` and along its `curves` to a path.
-fn trace(pb: &mut PathBuilder, [x, y]: [f32; 2], points: &[[f32; 2]], curves: &[Curve], closed: bool) {
-    let Some(first) = points.first() else { return };
-    pb.move_to(x + first[0], y + first[1]);
+fn trace(pb: &mut PathBuilder, page_h: Option<f32>, [x, y]: [f32; 2], points: &[[f32; 2]], curves: &[Curve], closed: bool) {
+    let pt = |p: [f32; 2]| match page_h {
+        Some(h) => (pdf_num(f64::from(x + p[0])), pdf_num(f64::from(h - (y + p[1])))),
+        None => (x + p[0], y + p[1]),
+    };
+    let Some(&first) = points.first() else { return };
+    let (fx, fy) = pt(first);
+    pb.move_to(fx, fy);
     let mut curves = curves.iter().peekable();
     let mut i = 1;
-    while let Some(p) = points.get(i) {
+    while let Some(&p) = points.get(i) {
         if let Some(c) = curves.next_if(|c| c.from + 1 == i)
-            && let Some(end) = points.get(c.to)
+            && let Some(&end) = points.get(c.to)
         {
             let [a, b] = c.control;
-            pb.cubic_to(x + a[0], y + a[1], x + b[0], y + b[1], x + end[0], y + end[1]);
+            let ((ax, ay), (bx, by), (ex, ey)) = (pt(a), pt(b), pt(end));
+            pb.cubic_to(ax, ay, bx, by, ex, ey);
             i = c.to + 1;
         } else {
-            pb.line_to(x + p[0], y + p[1]);
+            let (px, py) = pt(p);
+            pb.line_to(px, py);
             i += 1;
         }
     }
@@ -1767,21 +1855,27 @@ fn trace(pb: &mut PathBuilder, [x, y]: [f32; 2], points: &[[f32; 2]], curves: &[
     }
 }
 
-fn fill_outlines<'a>(s: &mut Surface, [px, py]: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32, rule: FillRule) {
+fn fill_outlines<'a>(s: &mut Surface, page_h: Option<f32>, [px, py]: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32, rule: FillRule) {
     let mut pb = PathBuilder::new();
     for (points, curves) in outlines.filter(|(points, _)| points.len() >= 3) {
-        trace(&mut pb, [px, py], points, curves, true);
+        trace(&mut pb, page_h, [px, py], points, curves, true);
     }
     if let Some(path) = pb.finish() {
         let (paint, opacity) = paint(color);
+        if let Some(h) = page_h {
+            s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
+        }
         s.set_fill(Some(Fill { paint, opacity, rule }));
         s.set_stroke(None);
         s.draw_path(&path);
+        if page_h.is_some() {
+            s.pop();
+        }
     }
 }
 
 /// The shadow and glow behind a part whose box is `(px, py, pw, ph)`.
-fn draw_shadow(s: &mut Surface, part: &quire_model::ShapePart, px: f32, py: f32, pw: f32, ph: f32) {
+fn draw_shadow(s: &mut Surface, page_h: Option<f32>, part: &quire_model::ShapePart, px: f32, py: f32, pw: f32, ph: f32) {
     let lw = part.line_w.max(THINNEST);
     if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
         let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
@@ -1791,11 +1885,11 @@ fn draw_shadow(s: &mut Surface, part: &quire_model::ShapePart, px: f32, py: f32,
         for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
             let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
             if path.len() > 1 {
-                draw_compound(s, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| (&c.points[..], &c.curves[..])), color | 0xFF);
+                draw_compound(s, page_h, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| (&c.points[..], &c.curves[..])), color | 0xFF);
             }
             for c in &path {
                 let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
-                draw_poly(s, [px, py], &c.points, &c.curves, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then(|| (color | 0xFF, pen_stroke(quire_layout::geom::part_pen(part), c.closed, &[], lw))));
+                draw_poly(s, page_h, [px, py], &c.points, &c.curves, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then(|| (color | 0xFF, pen_stroke(quire_layout::geom::part_pen(part), c.closed, &[], lw))));
             }
         }
         s.pop();
@@ -1819,6 +1913,23 @@ fn draw_halo(s: &mut Surface, halo: &quire_layout::halo::Halo, x: f32, y: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn word_pdf_numbers_and_image_matrix() {
+        // Measured in Word (`px_tri_ties`, `px_oval_ties`, `px_img_rot45`).
+        assert_eq!(super::pdf_num(557.55005), 557.55);
+        assert_eq!(super::pdf_num(f64::from(108.6_f32 + 286.75_f32 / 2.0_f32)), 251.98);
+        assert_eq!(super::pdf_num(f64::from(151.85_f32 + 83.25_f32 / 2.0_f32)), 193.48);
+        assert_eq!(super::pdf_num(f64::from(419.52_f32 - 169.875_f32)), 249.64);
+        assert_eq!(super::pdf_num(f64::from(792.0_f32 - 118.125_f32)), 673.88);
+        assert_eq!(super::pdf_num(187.125), 187.12);
+        let mut adj = quire_model::ImageAdjust::default();
+        adj.rot = 45.0;
+        assert_eq!(
+            super::pdf_image_matrix(792.0, 144.0, 144.0, 120.0, 80.0, 144.0, 144.0, 120.0, 80.0, &adj, true),
+            [84.853, -84.853, 56.569, 56.569, 133.29, 622.14]
+        );
+    }
+
     #[test]
     fn pictures_are_cropped_to_whole_pixels() {
         let part = |crop, (w, h): (u32, u32)| {
