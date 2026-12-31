@@ -184,6 +184,68 @@ fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], gri
     }
 }
 
+/// A solid page box of one colour. Word floors the stroke width and page-edge gap
+/// to dots, but snaps text-relative inner edges after applying the gap.
+fn solid_page_box(pb: &PageBorders, page: &mut Page) -> bool {
+    let b = pb.borders;
+    let [Some(l), Some(t), Some(r), Some(bt)] = [b.left, b.top, b.right, b.bottom] else { return false };
+    let sides = [l, t, r, bt];
+    let rgb = |b: Border| b.color.rgb().unwrap_or(Rgb::BLACK);
+    let color = rgb(l);
+    if !sides.iter().all(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && rgb(*b) == color) {
+        return false;
+    }
+    let [lw, tw, rw, bw] = sides.map(border_ink_dots);
+    let dot = |p: f32| (f64::from(p) * 25.0 / 3.0).round() as i32;
+    let [left, top, right, bottom] = match pb.offset_from {
+        PageBorderOffset::Page => {
+            let [l, t, r, bt] = sides.map(|b| border_gap_dots(b) + if pb.borders.shadow { border_ink_dots(b) } else { 0 });
+            [l, t, dot(page.w) - r, dot(page.h) - bt]
+        }
+        PageBorderOffset::Text => [
+            dot(page.margin_left - f32::from(l.space)) - lw,
+            dot(page.margin_top - f32::from(t.space)) - tw,
+            dot(page.w - page.margin_right + f32::from(r.space)) + rw,
+            dot(page.h - page.margin_bottom + f32::from(bt.space)) + bw,
+        ],
+    };
+    let (inner_l, inner_t, inner_r, inner_b) = (left + lw, top + tw, right - rw, bottom - bw);
+    let pt = crate::print::dots_to_points;
+    let mut rect = |x0, y0, x1, y1, color| {
+        if x1 > x0 && y1 > y0 {
+            page.items.push(Item::Line { x: pt(x0), y: pt(y0), w: pt(x1 - x0), h: pt(y1 - y0), color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
+        }
+    };
+    // Word prints the corners separately where the two sides have equal widths.
+    for (from, to, width, lower) in [(top, inner_t, tw, false), (inner_b, bottom, bw, true)] {
+        if lower {
+            rect(left, inner_t, inner_l, inner_b, color);
+            if b.shadow {
+                rect(right, inner_t, right + rw, inner_b, Rgb::BLACK);
+            }
+            rect(inner_r, inner_t, right, inner_b, color);
+        }
+        if lw == width {
+            rect(left, from, inner_l, to, color);
+            rect(left, from, inner_l, to, color);
+        }
+        let start = if lw == width { inner_l } else { left };
+        if lower && b.shadow {
+            rect(start, bottom, inner_r, bottom + bw, Rgb::BLACK);
+        }
+        rect(start, from, inner_r, to, color);
+        if lower && b.shadow {
+            rect(right, inner_b, right + rw, bottom + bw, Rgb::BLACK);
+            rect(inner_r, bottom, right + rw, bottom + bw, Rgb::BLACK);
+        }
+        rect(inner_r, from, right, to, color);
+        if rw == width {
+            rect(inner_r, from, right, to, color);
+        }
+    }
+    true
+}
+
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
 fn boxed(g: &ParaGeom) -> bool {
     g.shading.is_some() || has_borders(&g.borders)
@@ -4767,6 +4829,7 @@ impl<'a> Paginator<'a> {
         if let Some(pb) = s.page_borders
             && (!pb.first_page_only || first_of_section)
             && (!pb.not_first_page || !first_of_section)
+            && !solid_page_box(&pb, &mut page)
         {
             let b = pb.borders;
             let vis = |x: Option<Border>| x.filter(|b| b.style != BorderStyle::None && b.size > 0);
