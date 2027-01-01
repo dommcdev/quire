@@ -9,7 +9,7 @@ pub mod doc;
 mod eot;
 mod sfnt;
 mod officeart;
-mod gdi_fonts;
+pub mod gdi_fonts;
 pub mod metafile;
 pub mod omml;
 pub mod rtf;

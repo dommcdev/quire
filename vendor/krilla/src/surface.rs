@@ -422,6 +422,13 @@ impl<'a> Surface<'a> {
         self.bd.get_mut().concat_transform(transform);
     }
 
+    /// Write a transform to the PDF by itself, in PDF's own coordinates when nothing is pushed but flips,
+    /// instead of multiplying it into what comes after.
+    pub fn push_space(&mut self, transform: &Transform) {
+        self.push_instructions.push(PushInstruction::Space);
+        self.bd.get_mut().push_space(transform);
+    }
+
     /// Push a new blend mode.
     pub fn push_blend_mode(&mut self, blend_mode: BlendMode) {
         self.push_instructions.push(PushInstruction::BlendMode);
@@ -506,6 +513,7 @@ impl<'a> Surface<'a> {
     pub fn pop(&mut self) {
         match self.push_instructions.pop().unwrap() {
             PushInstruction::Transform => self.bd.get_mut().restore_graphics_state(),
+            PushInstruction::Space => self.bd.get_mut().pop_space(),
             PushInstruction::Opacity(o) => {
                 if o != NormalizedF32::ONE {
                     let stream = self.bd.sub_builders.pop().unwrap().finish(self.sc);
@@ -663,6 +671,7 @@ impl Builders {
 
 pub(crate) enum PushInstruction {
     Transform,
+    Space,
     Opacity(NormalizedF32),
     ClipPath,
     BlendMode,

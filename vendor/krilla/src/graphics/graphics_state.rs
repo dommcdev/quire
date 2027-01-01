@@ -241,6 +241,10 @@ impl GraphicsStates {
         self.cur_mut().concat_transform(transform);
     }
 
+    pub(crate) fn reset_transform(&mut self) {
+        self.cur_mut().ctm = Transform::identity();
+    }
+
     pub(crate) fn transform_bbox(&self, bbox: Rect) -> Rect {
         // Important: This does not take the root transform of the
         // corresponding ContentBuilder into account, because we

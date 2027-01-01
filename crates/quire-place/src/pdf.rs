@@ -355,9 +355,14 @@ pub fn restarts(run: usize, line: usize) -> bool {
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and
 /// always after the last) and returns `Tc`. `widths` are the font's `/Widths`.
 pub fn text_op(widths: &[i32], advances: &[i32], size: f32, adjust: &mut Vec<i32>) -> f32 {
+    text_op_by(widths, |k| points_f32(advances[k]), size, adjust)
+}
+
+/// [`text_op`] with the advances in points, one for each width.
+pub fn text_op_by(widths: &[i32], advance: impl Fn(usize) -> f32, size: f32, adjust: &mut Vec<i32>) -> f32 {
     adjust.clear();
-    let inner = advances.len().saturating_sub(1);
-    let off = |k: usize| points_f32(advances[k]) - widths[k] as f32 / 1000.0 * size;
+    let inner = widths.len().saturating_sub(1);
+    let off = |k: usize| advance(k) - widths[k] as f32 / 1000.0 * size;
     let same = inner > 0 && (0..inner.min(7)).all(|k| (off(k) - off(0)).abs() < 0.01);
     let spacing = if same && off(0).abs() > 1e-5 {
         off(0)
@@ -367,7 +372,7 @@ pub fn text_op(widths: &[i32], advances: &[i32], size: f32, adjust: &mut Vec<i32
     let (mut font, mut printed) = (0f32, 0f32);
     for k in 0..inner {
         font += widths[k] as f32 / 1000.0 + spacing / size;
-        printed += points_f32(advances[k]) / size;
+        printed += advance(k) / size;
         let gap = font - printed;
         if gap.abs() >= 0.003 {
             adjust.push((gap as f64 * 1000.0 + 0.5).trunc() as i32);
@@ -376,7 +381,7 @@ pub fn text_op(widths: &[i32], advances: &[i32], size: f32, adjust: &mut Vec<i32
             adjust.push(0);
         }
     }
-    if !advances.is_empty() {
+    if !widths.is_empty() {
         adjust.push(0);
     }
     spacing

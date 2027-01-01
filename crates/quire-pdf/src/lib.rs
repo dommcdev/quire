@@ -1,6 +1,7 @@
 //! PDF export: draws the laid-out pages (the same display list the screen draws) with embedded,
 //! subset fonts, so the PDF matches what you see.
 
+mod metafile;
 pub mod placed;
 mod picture_pixels;
 
@@ -177,6 +178,8 @@ struct Ctx<'a> {
     /// The page being drawn: its scale and height.
     page: (quire_place::pdf::Page, f32),
     images: HashMap<Arc<str>, Option<Image>>,
+    /// Metafiles drawn as Word does, once looked at: `None` for one that stays a picture.
+    metafiles: HashMap<Arc<str>, Option<Arc<metafile::Ready>>>,
     /// Dominant target `(w, h)` for repeated uncropped, unadjusted rasters (Part 4 §4.7).
     dominant_targets: HashMap<Arc<str>, (u32, u32)>,
     /// Drawing text that's turned or stretched, or on a turned page.
@@ -1363,6 +1366,10 @@ impl Ctx<'_> {
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let raster = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
+        let untouched = || *adjust == quire_model::ImageAdjust { vml: adjust.vml, ..Default::default() };
+        if !raster && !cropped && untouched() && pdf_h.is_some() && self.draw_metafile(s, media, x, y, w, h) {
+            return;
+        }
         let (sx, sy) = (1.0 - crop[0] - crop[2], 1.0 - crop[1] - crop[3]);
         let plain_raster = cropped && raster && sx > 1e-4 && sy > 1e-4
             && adjust.cut.is_none() && adjust.layer.is_none() && adjust.shape.is_none()
@@ -1843,7 +1850,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         return Err("No pages selected.".into());
     }
     let dominant_targets = compute_dominant_targets(doc, layout, &indices);
-    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), dominant_targets, turned: false, grouped: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
+    let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new(), metafiles: HashMap::new(), dominant_targets, turned: false, grouped: false, page: (quire_place::pdf::Page::new(12240.0, 15840.0), 792.0) };
     for i in indices {
         let page = &layout.pages[i];
         // Pages are whole dots too: A4 is 595.32 by 841.92 pt.

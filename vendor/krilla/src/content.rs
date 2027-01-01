@@ -46,6 +46,8 @@ pub(crate) struct ContentBuilder {
     validation_errors: HashSet<ValidationError>,
     root_transform: Transform,
     graphics_states: GraphicsStates,
+    /// Around each `push_space`: the root transform before it, and from its inside to where the box counts.
+    spaces: Vec<(Transform, Transform)>,
     bbox: Option<Rect>,
     uses_mask: bool,
     // Calculating the bbox of text is expensive, so we should avoid doing it if not needed.
@@ -80,6 +82,7 @@ impl ContentBuilder {
             uses_mask: false,
             bbox_important,
             graphics_states: GraphicsStates::new(),
+            spaces: Vec::new(),
             bbox: None,
             scratch: Vec::new(),
             active_marked_content: false,
@@ -160,6 +163,27 @@ impl ContentBuilder {
         self.graphics_states.transform(*transform);
     }
 
+    /// Writes `transform` by itself: what follows has the coordinates inside it, with nothing multiplied.
+    pub(crate) fn push_space(&mut self, transform: &Transform) {
+        self.save_graphics_state();
+        self.content_save_state();
+        self.concat_transform(transform);
+        self.content.transform(self.cur_transform_with_root_transform().to_pdf_transform());
+        let inside = self.cur_transform();
+        let outer = self.spaces.last().map_or(inside, |s| s.1.pre_concat(inside));
+        self.spaces.push((self.root_transform, outer));
+        self.root_transform = Transform::identity();
+        self.graphics_states.reset_transform();
+    }
+
+    pub(crate) fn pop_space(&mut self) {
+        if let Some((root, _)) = self.spaces.pop() {
+            self.root_transform = root;
+        }
+        self.content.restore_state();
+        self.restore_graphics_state();
+    }
+
     fn cur_transform_with_root_transform(&self) -> Transform {
         self.root_transform.pre_concat(self.cur_transform())
     }
@@ -184,7 +208,10 @@ impl ContentBuilder {
     }
 
     pub(crate) fn expand_bbox(&mut self, new_bbox: Rect) {
-        let new_bbox = self.graphics_states.transform_bbox(new_bbox);
+        let mut new_bbox = self.graphics_states.transform_bbox(new_bbox);
+        if let Some((_, outer)) = self.spaces.last() {
+            new_bbox = new_bbox.transform(*outer).unwrap_or(new_bbox);
+        }
         if let Some(bbox) = &mut self.bbox {
             bbox.expand(&new_bbox);
         } else {

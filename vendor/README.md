@@ -9,6 +9,7 @@
 - `Font::new_with_widths` replaces the widths in `/Widths`. Ordinary runs in that font take them into account and stay where they were.
 - `Image::from_jpeg_reencoded` and `Image::from_word_jpeg` run Quire's Word-exact JPEG re-encoding, cropping, and downsampling codecs on the same deferred workers as other image processing.
 - `Image::from_word_lossless` encodes lossless, cropped, and downsampled rasters on those deferred workers with Word's colour spaces, `/Indexed` palettes, 1-bit greyscale, and 1-bit/8-bit soft masks.
+- `Surface::push_space` writes a transform by itself instead of multiplying it into what follows, for Word's nested ones: readers round each product.
 - A picture that can't be decoded stays blank instead of failing the whole document.
 
 Whatever uses none of these is written as before.

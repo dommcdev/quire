@@ -11,10 +11,67 @@ index 9895fed..c13fc40 100644
 +[lints.rust]
 +deprecated = "allow"
 diff --git a/vendor/krilla/src/content.rs b/vendor/krilla/src/content.rs
-index dd5b1cb..9071566 100644
+index dd5b1cb..d5fb871 100644
 --- a/vendor/krilla/src/content.rs
 +++ b/vendor/krilla/src/content.rs
-@@ -192,6 +192,29 @@ impl ContentBuilder {
+@@ -46,6 +46,8 @@ pub(crate) struct ContentBuilder {
+     validation_errors: HashSet<ValidationError>,
+     root_transform: Transform,
+     graphics_states: GraphicsStates,
++    /// Around each `push_space`: the root transform before it, and from its inside to where the box counts.
++    spaces: Vec<(Transform, Transform)>,
+     bbox: Option<Rect>,
+     uses_mask: bool,
+     // Calculating the bbox of text is expensive, so we should avoid doing it if not needed.
+@@ -80,6 +82,7 @@ impl ContentBuilder {
+             uses_mask: false,
+             bbox_important,
+             graphics_states: GraphicsStates::new(),
++            spaces: Vec::new(),
+             bbox: None,
+             scratch: Vec::new(),
+             active_marked_content: false,
+@@ -160,6 +163,27 @@ impl ContentBuilder {
+         self.graphics_states.transform(*transform);
+     }
+ 
++    /// Writes `transform` by itself: what follows has the coordinates inside it, with nothing multiplied.
++    pub(crate) fn push_space(&mut self, transform: &Transform) {
++        self.save_graphics_state();
++        self.content_save_state();
++        self.concat_transform(transform);
++        self.content.transform(self.cur_transform_with_root_transform().to_pdf_transform());
++        let inside = self.cur_transform();
++        let outer = self.spaces.last().map_or(inside, |s| s.1.pre_concat(inside));
++        self.spaces.push((self.root_transform, outer));
++        self.root_transform = Transform::identity();
++        self.graphics_states.reset_transform();
++    }
++
++    pub(crate) fn pop_space(&mut self) {
++        if let Some((root, _)) = self.spaces.pop() {
++            self.root_transform = root;
++        }
++        self.content.restore_state();
++        self.restore_graphics_state();
++    }
++
+     fn cur_transform_with_root_transform(&self) -> Transform {
+         self.root_transform.pre_concat(self.cur_transform())
+     }
+@@ -184,7 +208,10 @@ impl ContentBuilder {
+     }
+ 
+     pub(crate) fn expand_bbox(&mut self, new_bbox: Rect) {
+-        let new_bbox = self.graphics_states.transform_bbox(new_bbox);
++        let mut new_bbox = self.graphics_states.transform_bbox(new_bbox);
++        if let Some((_, outer)) = self.spaces.last() {
++            new_bbox = new_bbox.transform(*outer).unwrap_or(new_bbox);
++        }
+         if let Some(bbox) = &mut self.bbox {
+             bbox.expand(&new_bbox);
+         } else {
+@@ -192,6 +219,29 @@ impl ContentBuilder {
          }
      }
  
@@ -44,7 +101,7 @@ index dd5b1cb..9071566 100644
      pub(crate) fn draw_path(
          &mut self,
          path: &Path,
-@@ -543,8 +566,10 @@ impl ContentBuilder {
+@@ -543,8 +593,10 @@ impl ContentBuilder {
              .rd_builder
              .register_resource(sc.register_font_identifier(font_identifier));
          self.content.set_font(font_name.to_pdf_name(), size);
@@ -56,7 +113,7 @@ index dd5b1cb..9071566 100644
          );
  
          for glyph in glyphs {
-@@ -559,6 +584,11 @@ impl ContentBuilder {
+@@ -559,6 +611,11 @@ impl ContentBuilder {
              }
          }
  
@@ -68,7 +125,7 @@ index dd5b1cb..9071566 100644
          // If it's just a single glyph and without an x_offset, there is no need for individual
          // positioning, so we can use `Tj` instead of `TJ`. The reason we're doing this is because
          // Acrobat's copy-paste is a bit buggy if `/ActualText` is used at the end of a line, but
-@@ -579,6 +609,50 @@ impl ContentBuilder {
+@@ -579,6 +636,50 @@ impl ContentBuilder {
          );
      }
  
@@ -164,6 +221,21 @@ index 559305c..dfa7866 100644
          }
  
          pub(super) fn color_space(&self, no_device_cs: bool) -> RegularColorSpace {
+diff --git a/vendor/krilla/src/graphics/graphics_state.rs b/vendor/krilla/src/graphics/graphics_state.rs
+index 918f059..a90e8e6 100644
+--- a/vendor/krilla/src/graphics/graphics_state.rs
++++ b/vendor/krilla/src/graphics/graphics_state.rs
+@@ -241,6 +241,10 @@ impl GraphicsStates {
+         self.cur_mut().concat_transform(transform);
+     }
+ 
++    pub(crate) fn reset_transform(&mut self) {
++        self.cur_mut().ctm = Transform::identity();
++    }
++
+     pub(crate) fn transform_bbox(&self, bbox: Rect) -> Rect {
+         // Important: This does not take the root transform of the
+         // corresponding ContentBuilder into account, because we
 diff --git a/vendor/krilla/src/graphics/image.rs b/vendor/krilla/src/graphics/image.rs
 index 22a68ca..764770b 100644
 --- a/vendor/krilla/src/graphics/image.rs
@@ -629,7 +701,7 @@ index e132577..b29ab45 100644
              page.struct_parents(struct_parent);
          }
 diff --git a/vendor/krilla/src/surface.rs b/vendor/krilla/src/surface.rs
-index fe8afaa..a4f0198 100644
+index fe8afaa..18f1fa4 100644
 --- a/vendor/krilla/src/surface.rs
 +++ b/vendor/krilla/src/surface.rs
 @@ -131,6 +131,13 @@ impl<'a> Surface<'a> {
@@ -646,6 +718,36 @@ index fe8afaa..a4f0198 100644
      /// Draw a path using the currently active fill and/or stroke.
      pub fn draw_path(&mut self, path: &Path) {
          if self.fill.is_some() || self.stroke.is_some() {
+@@ -415,6 +422,13 @@ impl<'a> Surface<'a> {
+         self.bd.get_mut().concat_transform(transform);
+     }
+ 
++    /// Write a transform to the PDF by itself, in PDF's own coordinates when nothing is pushed but flips,
++    /// instead of multiplying it into what comes after.
++    pub fn push_space(&mut self, transform: &Transform) {
++        self.push_instructions.push(PushInstruction::Space);
++        self.bd.get_mut().push_space(transform);
++    }
++
+     /// Push a new blend mode.
+     pub fn push_blend_mode(&mut self, blend_mode: BlendMode) {
+         self.push_instructions.push(PushInstruction::BlendMode);
+@@ -499,6 +513,7 @@ impl<'a> Surface<'a> {
+     pub fn pop(&mut self) {
+         match self.push_instructions.pop().unwrap() {
+             PushInstruction::Transform => self.bd.get_mut().restore_graphics_state(),
++            PushInstruction::Space => self.bd.get_mut().pop_space(),
+             PushInstruction::Opacity(o) => {
+                 if o != NormalizedF32::ONE {
+                     let stream = self.bd.sub_builders.pop().unwrap().finish(self.sc);
+@@ -656,6 +671,7 @@ impl Builders {
+ 
+ pub(crate) enum PushInstruction {
+     Transform,
++    Space,
+     Opacity(NormalizedF32),
+     ClipPath,
+     BlendMode,
 diff --git a/vendor/krilla/src/text/cid.rs b/vendor/krilla/src/text/cid.rs
 index 2c52127..41930f4 100644
 --- a/vendor/krilla/src/text/cid.rs
