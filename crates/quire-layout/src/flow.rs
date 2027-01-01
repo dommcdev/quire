@@ -710,7 +710,18 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
             rect(top_dot, shade_bottom - room);
             rect(shade_bottom - room, shade_bottom);
         } else {
-            rect(top_dot, shade_bottom);
+            // Word paints paragraph shading one line at a time; a single
+            // rectangle changes the antialiased pixels where lines meet
+            // (tdf117988, tdf90906_colAutoB).
+            let mut from = top_dot;
+            for li in lines.start + 1..lines.end {
+                let at = dot(top + (pl.lines[li].top - pl.lines[first_line].top));
+                if at > from && at < shade_bottom {
+                    rect(from, at);
+                    from = at;
+                }
+            }
+            rect(from, shade_bottom);
         }
     }
     let left_outer = left_inner - ink(b.left);
