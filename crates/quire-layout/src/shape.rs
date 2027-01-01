@@ -3337,9 +3337,12 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[Obj
             prev = Some(c);
         }
     }
+    // Word breaks after a hyphen or dash whatever follows it — a digit, a quote, a bracket,
+    // another hyphen, a no-break space (measured in Word prints sweeping the line width;
+    // UAX #14 allows only some of these). A plain space after it breaks after the space.
     for (i, c) in text.char_indices() {
         let j = i + c.len_utf8();
-        if dash(c) && text[j..].starts_with(|n: char| n.is_ascii_digit()) && text[..i].ends_with(|p: char| p.is_alphanumeric()) {
+        if dash(c) && text[j..].starts_with(|n: char| n != ' ') {
             opps.push(j);
         }
     }
@@ -3347,7 +3350,7 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[Obj
     let blank = |c: &char| matches!(c, '\u{A0}' | '\u{3000}' | '\u{2000}'..='\u{200A}' | ' ');
     opps.retain(|&i| {
         let before = text[..i].chars().rev().take_while(blank).any(|c| c == '\u{A0}');
-        !before && !(text[..i].ends_with([' ', '-']) && text[i..].chars().take_while(blank).any(|c| c == '\u{A0}'))
+        !before && !(text[..i].ends_with(' ') && text[i..].chars().take_while(blank).any(|c| c == '\u{A0}'))
     });
     // A tab goes with the text after it: a line breaks before it, not after (measured in Word;
     // a tab that itself runs past the margin still breaks after it, in `break_lines`).
