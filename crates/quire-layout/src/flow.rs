@@ -7162,7 +7162,15 @@ impl<'a> Paginator<'a> {
             // next one with them if they're in the paragraph it opens with, and is put below them
             // there. With others it stays where it is, and what's after it goes on to the next page
             // (measured in Word).
-            let mut moves_on = std::mem::take(&mut stayed);
+            // `pageBreakBefore` on the first paragraph of the first cell moves
+            // the whole row to the next page; on later paragraphs or in other
+            // columns Word ignores it, and at a page top it does nothing
+            // (measured in Word; research word-row-splits rule 6).
+            let break_before = !self.at_top
+                && self.pageless_w.is_none()
+                && ri > 0
+                && matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).page_break_before == Some(true));
+            let mut moves_on = std::mem::take(&mut stayed) || break_before;
             let mut aside_own = Own::default();
             if let Some((objects, from, own_from, items)) = before
                 && let Some(y) = pushed(self, ri, from)

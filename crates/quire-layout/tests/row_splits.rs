@@ -32,3 +32,20 @@ fn auto_and_zero_row_heights_are_automatic() {
         assert_eq!(layout.pages.len(), automatic, "{height:?}");
     }
 }
+
+#[test]
+fn page_break_before_moves_the_row() {
+    // Word: `pageBreakBefore` on the first paragraph of the first cell moves
+    // that row to the next page (research word-row-splits rule 6).
+    let mut doc = small_page_doc(None);
+    let Block::Table(table) = &mut doc.body[0] else { panic!() };
+    let table = Arc::make_mut(table);
+    table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("one", Arc::default()))];
+    let mut second = table.rows[0].clone();
+    let mut para = Paragraph::new("two", Arc::default());
+    para.props.page_break_before = Some(true);
+    second.cells[0].blocks = vec![Block::para(para)];
+    table.rows.push(second);
+    let layout = Engine::new().layout(&doc);
+    assert_eq!(layout.pages.len(), 2);
+}
