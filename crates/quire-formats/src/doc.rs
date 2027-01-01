@@ -1024,7 +1024,7 @@ fn read_fkps(word: &[u8], table: &[u8], fc: u32, lcb: u32, papx: bool) -> Runs {
             let fb = u32_at(page, (i + 1) * 4);
             if papx {
                 let bx = (crun + 1) * 4 + i * 13;
-                let off = page[bx] as usize * 2;
+                let off = page.get(bx).copied().unwrap_or(0) as usize * 2;
                 if off == 0 {
                     runs.push((fa, fb, Vec::new(), 0));
                     continue;
@@ -1035,7 +1035,7 @@ fn read_fkps(word: &[u8], table: &[u8], fc: u32, lcb: u32, papx: bool) -> Runs {
                 let istd = u16_at(data, 0);
                 runs.push((fa, fb, data.get(2..).unwrap_or(&[]).to_vec(), istd));
             } else {
-                let off = page[(crun + 1) * 4 + i] as usize * 2;
+                let off = page.get((crun + 1) * 4 + i).copied().unwrap_or(0) as usize * 2;
                 if off == 0 {
                     runs.push((fa, fb, Vec::new(), 0));
                     continue;
@@ -3358,7 +3358,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let ends = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
         for k in 0..n.min((ends.len() / 4).saturating_sub(1)) {
             let (a, b) = (base + u32_at(ends, k * 4) as usize, base + u32_at(ends, k * 4 + 4) as usize);
-            refs.extend((a..b).filter(|&cp| text.chars.get(cp).is_some_and(|c| c.0 == 0x02)).map(|cp| (cp as u32, k as u32 + 1)));
+            refs.extend((a..b.min(text.chars.len())).filter(|&cp| text.chars.get(cp).is_some_and(|c| c.0 == 0x02)).map(|cp| (cp as u32, k as u32 + 1)));
         }
     };
     mark_notes(&mut footnote_refs, nrefs, (fc_fnd_txt, lcb_fnd_txt), ccp_text);
