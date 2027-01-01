@@ -609,7 +609,69 @@ impl MathCx<'_> {
         let own = std::mem::replace(&mut self.own, self.own_size.is_none_or(|own| own == points));
         let size = math_scripts::size(points, level);
         let saved_color = r.child("w:rPr").and_then(|p| p.wval("w:color")).and_then(Rgb::from_hex).map(|c| std::mem::replace(&mut self.base.color, c));
-        let out = self.run_text(r, text, size, level > 0);
+        let mut out = self.run_text(r, text, size, level > 0);
+        // A math run's own underline, strikethrough, highlight and shading are drawn over
+        // its text as ordinary text's are (printed math-underline.docx: single and double
+        // underline, strike, highlight and shading at 12 pt, underline at 24 pt).
+        if let Some(p) = r.child("w:rPr") {
+            let x = out.parts.iter().filter(|(_, _, piece)| matches!(piece, Piece::Text(..))).map(|(x, _, _)| *x).fold(f32::INFINITY, f32::min);
+            if x.is_finite() && out.w > x {
+                let w = out.w - x;
+                let ink = self.base.color;
+                let highlight = p.wval("w:highlight").and_then(|name| match quire_model::Highlight::from_name(name) {
+                    quire_model::Highlight::Rgb(c) => Some(c),
+                    quire_model::Highlight::None => None,
+                }).or_else(|| p.child("w:shd").and_then(|shd| shd.attrs.iter().find(|(k, _)| k == "w:fill")).and_then(|(_, v)| Rgb::from_hex(v)));
+                if let Some(c) = highlight {
+                    out.parts.splice(0..0, [(0.0, 0.0, Piece::Ink(c)), (x, -size * 0.95, Piece::Rule(w, size * 1.23)), (0.0, 0.0, Piece::Ink(ink))]);
+                }
+                let mut rules: Vec<(f32, f32, Piece)> = Vec::new();
+                if let Some(u) = p.child("w:u") {
+                    let kind = u.attrs.iter().find(|(k, _)| k == "w:val").map_or(quire_model::Underline::Single, |(_, v)| quire_model::Underline::parse(v));
+                    let colour = u.attrs.iter().find(|(k, _)| k == "w:color").and_then(|(_, v)| Rgb::from_hex(v)).unwrap_or(ink);
+                    // The underline joins underlined text beside the equation at that
+                    // text's place (printed math-underline-join.docx: math and Arial both
+                    // underlined are one bar 1.2 pt below the baseline at 12 pt, where the
+                    // math alone is 0.72 below and Arial alone 1.32; the bar is the
+                    // width-weighted mean of the stretch, as printed underlines are).
+                    // The base style's underline place is that mean's approximation here:
+                    // a math run underlined on its own prints 0.48 pt higher in Word
+                    // (math-underline-fonts.docx, beside Arial, Calibri and Times alike).
+                    let scale = size / self.para_size.max(1.0);
+                    let y = -self.base.underline_pos * scale;
+                    match kind.drawn() {
+                        quire_model::Underline::None | quire_model::Underline::Words => {}
+                        quire_model::Underline::Double => {
+                            rules.push((0.0, 0.0, Piece::Ink(colour)));
+                            rules.push((x, size * 0.03, Piece::Rule(w, size * 0.03)));
+                            rules.push((x, size * 0.14, Piece::Rule(w, size * 0.03)));
+                        }
+                        quire_model::Underline::Thick => {
+                            rules.push((0.0, 0.0, Piece::Ink(colour)));
+                            rules.push((x, y, Piece::Rule(w, size * 0.114)));
+                        }
+                        _ => {
+                            rules.push((0.0, 0.0, Piece::Ink(colour)));
+                            rules.push((x, y, Piece::Rule(w, (self.base.underline_thickness * scale).max(0.5))));
+                        }
+                    }
+                }
+                let struck = |name: &str| p.child(name).is_some_and(|e| !e.attrs.iter().any(|(k, v)| k == "w:val" && matches!(v.as_str(), "0" | "false" | "off")));
+                if struck("w:strike") || struck("w:dstrike") {
+                    // Printed math-underline.docx: strike top 3 pt above the baseline at
+                    // 12 pt, 0.6 thick.
+                    rules.push((0.0, 0.0, Piece::Ink(ink)));
+                    rules.push((x, -size * 0.25, Piece::Rule(w, size * 0.05)));
+                    if struck("w:dstrike") {
+                        rules.push((x, -size * 0.25 - size * 0.1, Piece::Rule(w, size * 0.05)));
+                    }
+                }
+                if !rules.is_empty() {
+                    rules.push((0.0, 0.0, Piece::Ink(ink)));
+                    out.parts.extend(rules);
+                }
+            }
+        }
         self.own = own;
         if let Some(c) = saved_color {
             self.base.color = c;

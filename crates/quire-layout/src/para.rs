@@ -2731,10 +2731,13 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }
-                // Word underlines the entire tab advance, even at line end or under a leader.
+                // Word underlines, shades, highlights and strikes through the entire tab
+                // advance, even at line end or under a leader (printed tab-shade: a shaded,
+                // highlighted, underlined and struck tab each fill to the tab stop).
                 // An empty text range paints the decoration without shaping a tab glyph.
+                let st = &shaped.styles[c.style as usize];
                 if c.kind == Kind::Tab && !style_hidden && advs[k] > 0.0
-                    && !matches!(shaped.styles[c.style as usize].underline, Underline::None | Underline::Words)
+                    && (!matches!(st.underline, Underline::None | Underline::Words) || st.highlight.is_some() || st.strike || st.dstrike)
                 {
                     frags.push(Frag { line: li as u32, bytes: c.start..c.start, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
                 }
