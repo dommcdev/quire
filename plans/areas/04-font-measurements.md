@@ -22,6 +22,8 @@ By choosing a font: `w:rFonts` anywhere a run's settings can stand.
 ## Works together with
 Size (7), fallback for a single letter (5), raised text (8), grid (45), exact heights (20), scaled width (10), turned text (38, 63), equations (66).
 
+Also 06, 15, 28, 52, 57, 62, 65, 67, 68, as their entries say.
+
 ## Extremes
 Every installed font at 1, 8, 11, 72, 400 and 1638 pt; fonts with zero, negative or huge gaps; units per em of 256, 1000, 2048, 4096 and 16384; a font whose three sets of heights all differ; letters wider than the page; an empty line; a line with only a space, a mark or a missing letter.
 
@@ -29,8 +31,8 @@ Every installed font at 1, 8, 11, 72, 400 and 1638 pt; fonts with zero, negative
 1. Which numbers give ascent, descent and gap, for each kind of font, and is there any font (Asian, symbol, maths, CFF, variable) where the rule is another?
 2. Do `VDMX` and `hdmx` still matter, and where?
 3. Which widths decide line breaks and which are printed? For which fonts and sizes do hints change them?
-4. What changes at very small and very large sizes? Notes say hints stop at certain sizes in some fonts.
+4. At which sizes, in each font, do widths and line heights stop following the hints, above all at 4 to 14 pt and at the limits in the font's `gasp` table?
 5. How tall and wide are simulated bold and italic? Does the gap vanish in some fonts, as seen in one?
 6. Which spaces and marks get a width by rule?
 7. Do `w:noLeading`, `w:wpSpaceWidth`, `w:usePrinterMetrics` and `w:printFractionalCharacterWidth` still change anything, in which mode?
-8. Which face does a variable font give for bold and for its named styles?
+8. Which face does a variable font give for bold and for its named styles, and does its optical size (`opsz`) follow the size of the letters?

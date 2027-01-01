@@ -26,7 +26,7 @@ Objects made of other objects: how place, size, turning and mirroring of the who
 ## Not in the file
 - Arithmetic of nested scaling and turning, and where each step rounds (EMU, twips, dots).
 - What scales with the group: line width, dashes, arrowheads, text, insets, shadows, picture crops, shape handles.
-- A part turned by 45° to 135° in an unevenly scaled group: size is taken with width and height swapped.
+- A part turned by 45° to 135° or 225° to 315° in an unevenly scaled group: size is taken with width and height swapped.
 - Clip of a canvas: are parts beyond the edge cut?
 - Frame of the group: `a:ext` or the parts' real extent.
 - Effects of a group: one picture for the whole.
@@ -40,6 +40,7 @@ Directly. Group text boxes take text settings of each box. Canvas size in Format
 - Fills across the group and effects (54); pictures (51, 52: shrinking by final size).
 - Charts (67), SmartArt (68), ink and 3-D models (69) as parts.
 - Modes (2): canvas in old modes; files saved as both DrawingML and VML.
+- 57 the same groups in the old form. Also 53, as their entries say.
 
 ## Extremes
 - Nested three or more deep; each level turned, mirrored and scaled differently.
@@ -47,7 +48,7 @@ Directly. Group text boxes take text settings of each box. Canvas size in Format
 - Scale 1/1000 and 1000; widths that round away.
 - Empty group, one part, hidden part, hundreds of parts, an unknown part with `mc:AlternateContent`.
 - Canvas with fill, line, without any; inline and floating; in a cell narrower than it; larger than the page.
-- Mirrored group with text, pictures, arrows, shadows; part turned 44.99°, 45°, 90°, 134.99°.
+- Mirrored group with text, pictures, arrows, shadows; part turned 44.99°, 45°, 90°, 134.99°, 135°, 225°, 315°.
 - Group in a header behind text; group with a linked text box.
 - DrawingML group and VML fallback with rounded coordinates.
 
@@ -62,9 +63,9 @@ Directly. Group text boxes take text settings of each box. Canvas size in Format
 8. How are `wpc:bg` and `wpc:whole` drawn, and is a canvas without them visible?
 9. Do text boxes in groups grow, and does the group then grow?
 10. How are group fills and effects drawn with overlapping parts?
-11. How are charts and SmartArt in a group drawn and scaled?
+11. How are charts and SmartArt in a group drawn when it's scaled, turned or mirrored?
 12. How does Word draw `lc:lockedCanvas`, its `a:txSp`, and its text?
 13. Does Word draw `a:tbl`, and by which rules for widths, heights, borders, styles?
 14. Do VML groups with `coordsize` and turned parts give the same places as DrawingML?
-15. Does `isLegacyGroup` or `isCanvas` change anything?
+15. Do `isLegacyGroup` and `isCanvas` change the frame, the clipping or the scaling of parts?
 16. What is drawn for `o:tableproperties` tables?

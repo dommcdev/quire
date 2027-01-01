@@ -2,7 +2,7 @@
 Distance of a paragraph from the sides of its column. Tab stops made by indents are [19](19-tabs.md); list levels' indents come through [27](27-numbering.md); tables' indent is 28.
 
 ## Settings
-- **On `w:ind`**, twips, −31680 to 31680: `w:left` or `w:start` (52% of documents), `w:right` or `w:end` (26%), `w:firstLine` (33%), `w:hanging` (23%; wins over `w:firstLine`). Negative in 17%.
+- **On `w:ind`**, twips: `w:left` or `w:start` (52% of documents), `w:right` or `w:end` (26%), both −31680 to 31680, negative in 17%; `w:firstLine` (33%), `w:hanging` (23%; wins over `w:firstLine`), both 0 to 31680.
 - **In characters** (7%), hundredths: `w:leftChars`, `w:startChars`, `w:rightChars`, `w:endChars`, `w:firstLineChars`, `w:hangingChars`. Microsoft: a value other than zero beats twips, also from a lower level; zero cancels the lower level's characters.
 - **Mirrored** `w:mirrorIndents` (0.1%): inside and outside; Microsoft: ignored in tables, and a hanging indent is wrong on odd pages. `w:compatSetting` `doNotFlipMirrorIndents` (497).
 - **Right indent fits the character grid** `w:adjustRightInd`; on if absent.
@@ -21,8 +21,10 @@ Direct, paragraph style, defaults, table style with conditions, numbering level.
 ## Works together with
 Tabs, numbers and bullets, alignment, borders (the box moves with the indents, 22), frames (24), cells and their margins (30), columns (42), objects (50), mirrored margins (39), grid (45), text boxes, line numbers.
 
+Also 07, 15, 25, 34, 37, 38, 48, 63, 64, 66, as their entries say.
+
 ## Extremes
-−31680 and 31680 and beyond; past the paper; left and right crossing; hanging more than left; first line longer than the line; both `w:firstLine` and `w:hanging`; `w:left` with `w:start`; characters of 1, 99999 and negative; narrow cells and columns; pages 1 and 2 mirrored, in a right-to-left paragraph.
+−31680 and 31680 and beyond; a negative first line or hanging; past the paper; left and right crossing; hanging more than left; first line longer than the line; both `w:firstLine` and `w:hanging`; `w:left` with `w:start`; characters of 1, 99999 and negative; narrow cells and columns; pages 1 and 2 mirrored, in a right-to-left paragraph.
 
 ## Questions for step 2
 1. Which attribute wins when several stand for one side, on one level and between levels?
@@ -31,5 +33,5 @@ Tabs, numbers and bullets, alignment, borders (the box moves with the indents, 2
 4. What does mirroring do with each attribute, in both values of `doNotFlipMirrorIndents`, in columns, cells, boxes, headers and notes?
 5. When does `w:adjustRightInd` move the right edge, in which mode and alignment?
 6. How do indents behave beside floating objects, with and without `w:doNotSuppressIndentation`?
-7. Do divisions change indents, spacing or borders in print?
+7. → [22](22-paragraph-borders.md), question 12.
 8. Are half twips and dots rounded the same in every place and direction?

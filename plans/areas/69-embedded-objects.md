@@ -28,9 +28,9 @@ Things Word shows by a stored picture or draws for another program: OLE objects,
 - `am3d:trans` > `am3d:meterPerModelUnit`, `am3d:preTrans`, `am3d:scale` (`am3d:sx`, `am3d:sy`, `am3d:sz`), `am3d:rot` `ax` `ay` `az`, `am3d:postTrans`.
 - `am3d:objViewport` `viewportSz` or `am3d:winViewport`. Lights `am3d:ambientLight` `enabled`, `am3d:ptLight` `rad`, `am3d:spotLight` `spotAng`, `am3d:dirLight` `angularRad`, `am3d:unkLight`, with `am3d:clr`, `am3d:illuminance` or `am3d:intensity`.
 - Its attributes `liveFeedProps` (live camera) and VML `oleid` are in Microsoft's newest documents but not in our item list.
-- Animated models: `a3danim:embedAnim` `animId`, `a3danim:posterFrame` `frame`, `a3danim:animPr` and `aanim:animPr` `name` `length` `count` (or indefinite) `auto` `offset` `st` `end`: the still shown is the saved picture?
+- Animated models: `a3danim:embedAnim` `animId`, `a3danim:posterFrame` `frame`, `a3danim:animPr` and `aanim:animPr` `name` `length` `count` (or indefinite) `auto` `offset` `st` `end`. Microsoft: the `a3danim:posterFrame` is what's shown on paper.
 
-**Others:** web video (`wp15:webVideoPr`) and add-in frames (`we:webextensionref`) are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF chunks (`w:altChunk`) are text, not objects.
+**Others:** web video (`wp15:webVideoPr` `embeddedHtml` `h` `w`), online content (`woe:oembed` `oEmbedUrl` `mediaType` `picLocksAutoForOEmbed`, `aoe:oembedShared` `srcUrl` `type`) and add-in frames (`we:webextensionref`) are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF chunks (`w:altChunk`) are text, not objects.
 
 ## Not in the file
 - Whether Word prints the stored picture, or asks the program or its own drawing (ink, controls) for a new one, also when nothing was activated.
@@ -49,6 +49,7 @@ On the object; its shape (crop, border, turn, wrapping); Word's Insert Object, P
 - Equation objects in a text line: `w:position` lowers them (8, 20). Charts of `.doc` (67).
 - Fields (58), tracked changes and ink comments (61), form protection and locked content (60).
 - Modes (2): ink in 11 to 14 is only a picture.
+- 54 effects on 3-D models and objects. Also 70, as their entries say.
 
 ## Extremes
 - Stored picture missing, empty, damaged, or of another size; object part missing; link broken; unknown program.
@@ -62,16 +63,17 @@ On the object; its shape (crop, border, turn, wrapping); Word's Insert Object, P
 ## Questions for step 2
 1. For each kind of object, does Word print the stored picture, or something new?
 2. Which size and crop does an object get when its numbers disagree?
-3. How do OLE metafiles differ in printing from ordinary metafile pictures?
+3. Does the same EMF or WMF print alike as a picture and as an object's preview: lines or pixels, clip, scale, place on the line?
 4. What does Word print for an object with a missing picture, part, program or link?
 5. Does Word update links when opening for printing, in the reference settings?
 6. Which controls are drawn live, how do they look in each state, and when is the stored picture used?
 7. Where do controls and objects stand on the line, and how high is it?
-8. Does Word print ink from its strokes or from the fallback? How do widths, pressure, tips, colours, transparency and effects look?
+8. Does Word print ink from its strokes or from the fallback? How do widths, pressure, tips, colours, transparency and effects look? Do strokes get thicker when the ink is enlarged?
 9. How are ink coordinates (`inkml:traceFormat`, canvas changes, units) turned into places on the page?
 10. Does `isComment` ink print, and do ink comments in the margin?
-11. What prints for a 3-D model: always its picture? At which crop and size? What if it's missing?
+11. What prints for a 3-D model: always its picture, or a fresh drawing? At which crop and size? What if the picture is missing? Do its effects and tight wrapping follow the model's outline?
 12. What prints for signature lines, before and after signing?
-13. How are web videos, add-in frames, movies and unknown graphics printed?
+13. How are web videos, online content, add-in frames, movies and unknown graphics printed: which picture, at whose size, with a play button?
 14. Is old ink (`o:ink`) drawn from its strokes?
 15. Are embedded charts and workbooks (Graph, Excel) printed from the picture, also with "Update" on?
+16. What colours does a highlighter stroke (`maskPen`) give over text, shading, pictures and other strokes?

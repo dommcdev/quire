@@ -21,6 +21,8 @@ Run, styles, defaults, table style, numbering level, paragraph mark; `w:jc` on p
 ## Works together with
 Line height: tall fonts and stacked marks (4, 20), exact lines that cut marks, justified lines (17), letter spacing, which may break clusters (10), underline through low marks (11), simulated bold and italic (7), line-breaking beside objects, hyphenation (none?), fitting in cells (28), old files with special Thai fonts.
 
+Also 05, 06, as their entries say.
+
 ## Extremes
 A page of Thai without a space; a word longer than the line; a mark at a run's start, after a space or a digit; clusters of six characters; clusters split by a change of colour, font or field; a break inside a conjunct; each code of these blocks in a font that lacks it; letters beyond FFFF.
 
@@ -28,7 +30,7 @@ A page of Thai without a space; a word longer than the line; a mark at a run's s
 1. Where does Thai, Lao, Khmer, Burmese and Tibetan text break, with and without U+200B? Is a dictionary of Windows or Office used, and can it be matched?
 2. Where may Indic text break, and how is a too long word cut?
 3. Which font, size and style does each script use, with and without `w:cs`?
-4. Are glyphs and places the same as an ordinary OpenType shaper's, for each script?
+4. Are glyphs and places the same as an ordinary OpenType shaper's, for each script? Above all Thai am with tone marks, vowels before or around the letter, reph, and U+200C and U+200D.
 5. Are widths hinted and rounded as for Latin?
 6. How does `thaiDistribute` share room, compared with `distribute` and `both`?
 7. What do letter spacing, width, runs' edges and effects do to clusters?

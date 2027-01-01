@@ -39,14 +39,16 @@ All are children of `w:compat` with `w:val` on or off; absent means off. Numbers
 Only `w:compat` of the document's settings. Files from .doc carry the same as bits ([70](70-old-doc-files.md)).
 
 ## Works together with
-The mode: the same option can be ignored in 15 and obeyed in 11. The options with each other: `w:doNotSuppressParagraphBorders` needs `w:doNotSuppressIndentation`, by Microsoft's notes; `w:allowHyphenationAtTrackBottom` beats `w:useWord2013TrackBottomHyphenation`; `w:noTabHangInd` makes `w:doNotUseIndentAsNumberingTabStop` pointless.
+The mode: the same option can be ignored in 15 and obeyed in 11. The options with each other: `w:doNotSuppressParagraphBorders` needs `w:doNotSuppressIndentation`, by Microsoft's notes; `allowHyphenationAtTrackBottom` beats `useWord2013TrackBottomHyphenation`; `w:noTabHangInd` makes `w:doNotUseIndentAsNumberingTabStop` pointless.
+
+Also 04, 28, 29, 30, 32, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 47, 48, 49, 51, 53, 54, 55, 56, 58, 68, 70, as their entries say.
 
 ## Extremes
 All on; all off; the usual set of files saved by Word 2003 (the 303 to 305 above); an option given twice; `w:compat` empty or missing; the same setting under another `w:uri`.
 
 ## Questions for step 2
 1. For each option and each mode: does it change anything in today's Word? Each needs a document where it must show.
-2. Which descriptions in the standard are wrong? Microsoft's notes already contradict at least five.
+2. For each option: does Word do what the standard says, what Microsoft's notes say, or something else? The notes already contradict at least five descriptions.
 3. What does the absence of each `w:compatSetting` mean in each mode?
 4. Which options change each other?
 5. Does Word turn any on or off by itself, by language or content?

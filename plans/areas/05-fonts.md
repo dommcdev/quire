@@ -27,18 +27,20 @@ Direct, character style, paragraph style, defaults, table style and its conditio
 ## Works together with
 Language (62 to 65), bold and italic faces (7), kerning (replaced fonts are kerned another way, 6), line height (4, 20), symbols (14), bullets (26), fields, equations (66), old files (70).
 
+67 replaced fonts in charts; 68 and in SmartArt. Also 45, 52, 57, 60, as their entries say.
+
 ## Extremes
 No font at all; empty and blank names; 31, 32 and 200 characters; a name with a comma; only `w:ascii` set; a theme name and a plain name on different levels; Times New Roman as `w:eastAsia`, which has a rule of its own; a font without letters; one that lacks only bold; a missing font with each family, pitch, character set and panose; an embedded font that's also installed, damaged or only a part; two documents with different embedded files of one name.
 
 ## Questions for step 2
 1. Which of the four fonts does each Unicode block use, for each `w:hint`, language and Asian font? Is Microsoft's table right, and what about blocks it doesn't name?
 2. Does a character without letters of its own (space, punctuation, digits, marks) go with its neighbour?
-3. For a missing font: in what order do `w:altName`, Windows, panose, character set, family, pitch and the name itself count, and what is the result for each?
+3. For a missing font: in what order do `w:altName`, Windows, panose, `w:sig`, `w:notTrueType`, character set, family, pitch and the name itself count, and what is the result for each?
 4. For a missing character: which font, by block, language, font and position in a row?
-5. Which results depend on the session or the order of documents? What is the rule in a fresh session?
+5. Two documents in one session name the same missing or embedded font, with other entries in the font table: does the first settle it for the second? What is the result in a fresh session?
 6. Which names does Windows or Word treat as installed though no file has them?
-7. When is an embedded font used, and what if the letter isn't in it?
+7. When is an embedded font used, by which of its names is it found, which are refused (licence, damaged, a part only), and what if the letter isn't in it?
 8. How is the theme's font chosen: script, `w:themeFontLang`, the run's language, Windows' language?
 9. Does `w:characterSet` count in strict files?
-10. When is emoji drawn in colour, and in which font?
+10. When is emoji drawn in colour, and in which font? In any colour font: which parts take the text's colour, also an automatic one, and is the letter lines or a picture in the PDF?
 11. Does `w:subFontBySize` do anything today?

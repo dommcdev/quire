@@ -18,6 +18,8 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Line breaks (15), justified and distributed lines (17), tabs and leaders (19), underline (11), Arabic, where letters are joined (64), Asian grid and punctuation (45, 63), kerning limit, superscript, small capitals, hyphens added by Word (16), symbols.
 
+20 letters stretched in width only?. Also 04, 12, 13, 30, 48, 65, as their entries say.
+
 ## Extremes
 −31680, −100, −1, 1, 31680 and beyond; condensed so far that letters run backwards; spaces, tabs or marks only; 0, 1, 33, 99, 101, 600, 601 percent; fit widths of 0, 1, smaller than a letter and wider than the line; one letter; fitted text that would wrap; spacing plus width plus kerning.
 
@@ -27,6 +29,6 @@ Line breaks (15), justified and distributed lines (17), tabs and leaders (19), u
 3. Exact line-break and printed widths for `w:w`, by font and size; is the rounding the same for kerned text?
 4. Does `w:w` change spaces, leaders, underline, borders, symbols and simulated bold?
 5. How does `w:fitText` share the difference, and what does it do at a line's end, across fields and across formats?
-6. What's the lower limit for condensed letters?
+6. Condensed by more than a letter's width: do letters stop at zero, overlap, run backwards, or is the value cut?
 7. What do values outside the range do?
 8. Does `w:spacingInWholePoints` still count, and how does it cut negative values?

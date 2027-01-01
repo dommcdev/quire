@@ -20,6 +20,8 @@ Direct, paragraph style, defaults, table style with its conditions (34 has a rul
 ## Works together with
 Indents (18), tabs (19), line breaks (15), hyphenation (16), columns (42), wrapped objects (50), pictures in line, equations on lines of their own, line grid (45), right-to-left (64), vertical text (38), numbers and bullets (27).
 
+23 is the last line before a page end stretched. Also 06, 10, 11, 12, 22, 26, 37, 55, 63, 65, as their entries say.
+
 ## Extremes
 One letter, one word, no spaces; only spaces; a line full to the last unit; text wider than its line; negative indents; a line 20 inches long; one gap of several inches; spaces of 1 pt beside letters of 72; 20 spaces in a row; no-break, en, em and thin spaces; a tab in a justified line; a centred line of spaces.
 

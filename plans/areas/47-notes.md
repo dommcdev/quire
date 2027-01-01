@@ -38,8 +38,9 @@ Shared types: `w:CT_FtnEdn/` (`w:type`, `w:id`), `w:CT_FtnEdnSepRef/` (`w:id`), 
 Document settings and sections. Look comes from the styles "footnote text", "footnote reference", "endnote text", "endnote reference", else from direct settings.
 
 ## Works together with
-- [40](40-sections-breaks.md) shared pages; `w:type` continuous. [42](42-columns.md) note columns. [41](41-headers-footers.md) footers above which notes stand. [46](46-page-vertical-alignment.md). [45](45-line-grid.md). [35](35-tables-across-pages.md) references in cells, header rows. [37](37-floating-tables.md), 24, 49, 50 objects near the bottom and inside notes. 20, 21, 23 spacing and keeping together in notes. 13 raised marks. [43](43-page-borders-background.md). [44](44-line-numbers.md). [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md) `NOTEREF`, `FTNREF`. [61](61-tracked-changes-comments.md). 64.
+- [40](40-sections-breaks.md) shared pages; `w:type` continuous. [42](42-columns.md) note columns. [41](41-headers-footers.md) footers above which notes stand. [46](46-page-vertical-alignment.md). [45](45-line-grid.md). [35](35-tables-across-pages.md) references in cells, header rows. [37](37-floating-tables.md), 24, 49, 50 objects near the bottom and inside notes. 20, 21, 23 spacing and keeping together in notes. 8 raised marks. [43](43-page-borders-background.md). [44](44-line-numbers.md). [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md) `NOTEREF`, `FTNREF`. [61](61-tracked-changes-comments.md). 64.
 - 2, 3: `footnoteLayoutLikeWW8` (6%), `uiCompat97To2003`, `layoutTableRowsApart`, modes.
+- 48 a picture taller than the room for notes. Also 14, 16, 25, 29, 39, 55, 63, 66, 70, as their entries say.
 
 ## Extremes
 - Reference on the last line; ten notes on one line; one note longer than a page, than three pages; notes longer than the text; note with a table, a picture taller than the page, an equation, a list.
@@ -55,14 +56,16 @@ Document settings and sections. Look comes from the styles "footnote text", "foo
 3. Which separator, notice and spacing stand over and under split notes in each mode?
 4. Where do notes stand for `beneathText` and `sectEnd`, on full and short pages and with columns?
 5. Which settings are read from the section and which from the document, for both kinds of notes?
-6. How do notes of two sections on a page combine: number, format, columns, separators?
+6. How do notes of two sections on a page combine: number, format, columns, separators? Which section's width, direction and columns does a note get that goes on in the next section?
 7. With several columns, where does each note go, and how is the area evened out?
 8. How are references in table rows that split or repeat handled?
 9. Do `w:numStart` and `w:numRestart` contradict each other in practice, e.g. each page with start 5?
-10. What does each number format print for 0, 1, 10, 11, 20, 27, 47, 100, 999, 1000, 9999, 10000 and its limit?
-11. Which `custom` patterns does Word know, and what does an unknown one print?
+10. Do numbers of notes print as in lists ([27](27-numbering.md), question 1), for 0 and up to each limit?
+11. Are `custom` patterns the ones of [27](27-numbering.md), question 10, and what does an unknown one print?
 12. How do vertical alignment and a grid treat notes?
 13. Where do endnotes start after a table, a floating object, in columns, or with `w:noEndnote` in the last section?
 14. What prints for a missing note, missing separator, unused note?
-15. What does `footnoteLayoutLikeWW8` change?
+15. What does `footnoteLayoutLikeWW8` change, above all on pages with a continuous section break, with columns and with notes that split?
 16. Is a mark's own space or font kept when numbers are superscript by style, direct, or both?
+17. What do `w:separator`, `w:continuationSeparator` and `w:footnoteRef` print where they don't belong: in the body, a header, an ordinary note?
+18. On which side does the separator stand in right-to-left sections and notes?

@@ -21,8 +21,9 @@ Shared types: `w:CT_HdrFtr/` (content), `w:CT_HdrFtrRef/` (reference).
 Per section and page kind. Default styles Header and Footer bring tab stops at centre and right that don't follow the real margins.
 
 ## Works together with
-- [39](39-paper-margins.md) margins, mirror, gutter. [40](40-sections-breaks.md) continuous and even or odd sections. [42](42-columns.md) headers never have columns. [43](43-page-borders-background.md) border around header or not. [44](44-line-numbers.md) no line numbers. [45](45-line-grid.md) does the grid count. [46](46-page-vertical-alignment.md). [47](47-notes.md) notes not allowed. [37](37-floating-tables.md), 24, 49, 50: floating things in headers and whether body text wraps round them; 57, 54: watermarks as old shapes. [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md). [60](60-forms-content-controls.md). [61](61-tracked-changes-comments.md). 
+- [39](39-paper-margins.md) margins, mirror, gutter. [40](40-sections-breaks.md) continuous and even or odd sections. [42](42-columns.md) headers never have columns. [43](43-page-borders-background.md) border around header or not. [44](44-line-numbers.md) no line numbers. [45](45-line-grid.md) does the grid count. [46](46-page-vertical-alignment.md). [47](47-notes.md) notes not allowed. [37](37-floating-tables.md), 24, 49, 50: floating things in headers and whether body text wraps round them; 57: watermarks. [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md). [60](60-forms-content-controls.md). [61](61-tracked-changes-comments.md). 
 - 3: `printBodyTextBeforeHeader`, `suppressTopSpacing`, `layoutRawTableWidth`.
+- 52 one picture on every page: stored once?; 21 space at a header's ends. 48 a tall picture pushes the body. Also 16, 19, 23, 35, 54, 55, 66, as their entries say.
 
 ## Extremes
 - Empty header; header of one empty paragraph; header taller than half the page, than the page; header with only a floating picture behind or beside the text, or only a frame.
@@ -36,9 +37,9 @@ Per section and page kind. Default styles Header and Footer bring tab stops at c
 1. Where does the body start for a header of any height: which spacing, border and last mark count, and is there a smallest gap?
 2. Do floating pictures, frames, text boxes and floating tables in a header push the body, in each mode?
 3. Where does a footer's first line stand when it grows, and how are footer and notes stacked?
-4. What prints when header and footer leave no room?
+4. When header and footer leave no room: is some height kept for the text, do they overlap, are they cut, or does the text move on?
 5. Which section's headers and distances count on a page with several sections?
-6. Which kind prints on a first page that is also even; on a continuous section's first page?
+6. Which kind prints on a first page that is also even; on a continuous section's first page? Is a first or even header passed on over a section that never shows one?
 7. Is the height worked out per page when a field changes its length?
 8. Is the space before the first header paragraph kept?
 9. What do the missing distances mean?

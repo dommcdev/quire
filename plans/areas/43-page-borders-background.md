@@ -27,8 +27,9 @@ Shared type: `w:CT_Border/`.
 Borders per section; background for the whole document.
 
 ## Works together with
-- [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 53 fills, 54 old shapes for the background. 25 theme colours. 11 automatic colour.
-- 3: `useSingleBorderforContiguousCells`, `printColBlack`.
+- [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 54 fills, 57 old shapes for the background. 25 theme colours. 11 automatic colour.
+- 3: `printColBlack`.
+- 50 objects that wrap at a page border. Also 33, 44, 46, 51, 52, as their entries say.
 
 ## Extremes
 - Each line style and art name at the smallest and largest size; size and space beyond the range; only one, two or three sides; a different style on each side; art on one side, line on the other.
@@ -44,8 +45,8 @@ Borders per section; background for the whole document.
 4. What does each line style look like here, and is it the same drawing as in tables?
 5. Which section's border prints on a shared page, and which page is "first"?
 6. When exactly does `w:alignBordersAndEdges` move or hide borders?
-7. What do shadow and 3-D frames draw?
-8. Is the background in the reference PDF, and does it cover the whole page?
+7. `w:shadow`: on which sides, how thick, how far, which colour? `w:frame`: which sides are turned over in uneven and 3-D lines?
+8. Is the background in the reference PDF, does it cover the whole page, and how are gradients, textures, patterns and pictures of `w:background` drawn?
 9. Is `w:displayBackgroundShape` needed for printing?
 10. Does `back` put the border behind shading and pictures?
 11. Do headers that push the body move a "text" border?

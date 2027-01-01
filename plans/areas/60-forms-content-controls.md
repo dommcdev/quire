@@ -1,5 +1,5 @@
 # 60. Form fields and content controls
-Old form fields, content controls, custom XML around text, ActiveX controls, and the document protection that goes with forms. Other fields are [58](58-page-numbers-dates-fields.md); ActiveX pictures 56.
+Old form fields, content controls, custom XML around text, ActiveX controls, and the document protection that goes with forms. Other fields are [58](58-page-numbers-dates-fields.md); ActiveX pictures 69.
 
 ## Settings
 Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_SdtDocPart/`, `w14:CT_OnOff/`, `w14:CT_SdtCheckboxSymbol/` (attributes `w:val`; `w14:val` `true`, `false`, `1`, `0`; `w14:font`).
@@ -17,10 +17,10 @@ Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_Sd
 - **Check box**: `w14:checked`, `w14:checkedState`, `w14:uncheckedState` with font and character.
 - **Building block**: `w:docPartGallery`, `w:docPartCategory`, `w:docPartUnique`.
 - **Empty**: `w:placeholder` with `w:docPart` (text kept in `w:glossaryDocument`), `w:showingPlcHdr` on, off.
-- **Linked data**, `w:dataBinding` and `w15:dataBinding`: `w:xpath`, `w:prefixMappings`, `w:storeItemID`; data parts `ds:datastoreItem` `ds:itemID`; cover page data `cppr:CoverPageProperties`: `cppr:PublishDate`, `cppr:Abstract`, `cppr:CompanyAddress`, `cppr:CompanyPhone`, `cppr:CompanyFax`, `cppr:CompanyEmail`, and the properties of [58](58-page-numbers-dates-fields.md). A link turns rich text into plain text in Word.
+- **Linked data**, `w:dataBinding` and `w15:dataBinding`: `w:xpath`, `w:prefixMappings`, `w:storeItemID`; data parts `ds:datastoreItem` `ds:itemID`; cover page data `cppr:CoverPageProperties`: `cppr:PublishDate`, `cppr:Abstract`, `cppr:CompanyAddress`, `cppr:CompanyPhone`, `cppr:CompanyFax`, `cppr:CompanyEmail`, and the properties of [58](58-page-numbers-dates-fields.md), even `ap:ScaleCrop`, `ap:LinksUpToDate`, `ap:SharedDoc`, `ap:HyperlinksChanged`. `w:dataBinding` turns rich text into plain text in Word; `w15:dataBinding` on rich text stores a whole formatted document as text in the data. `storeItemChecksum` of Word 2020 is a checksum of the data part, missing from our list of items.
 - **Look on screen**, `w15:appearance` `boundingBox`, `tags`, `hidden`; `w15:color` (`w:val`, `w:themeColor`, `w:themeTint`, `w:themeShade`).
 - **Names and locks**: `w:alias`, `w:tag`, `w:id`, `w:temporary`, `w:lock` `sdtLocked`, `contentLocked`, `unlocked`, `sdtContentLocked`.
-- **Text look**: `w:rPr` in `w:sdtPr`: for new text; to check for saved text.
+- **Text look**: `w:rPr` in `w:sdtPr`: for new text; to check for saved text. `w:rPr` in `w:sdtEndPr`: for the mark at the control's end.
 
 **Custom XML around text**, `w:customXml`, `w:customXmlPr`, `w:attr` (`w:uri`, `w:name`, `w:val`), own `w:placeholder`. Range marks beside it may carry `w:displacedByCustomXml` `next`, `prev`. Word drops it on opening since 2010, keeping the text. To check: the same for smart tags.
 
@@ -44,7 +44,8 @@ Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_Sd
 Around almost any content, also headers and notes. Look of placeholders: style "Placeholder Text".
 
 ## Works together with
-- [58](58-page-numbers-dates-fields.md) fields inside controls, calculated fields; [59](59-contents-references-captions-indexes.md); 15 breaks at and in check boxes; 20 line height; 8, 62 fonts of check marks; [28](28-table-widths.md), [31](31-merged-cells.md) controls around rows and cells; 48 picture control; 30 equation control; [61](61-tracked-changes-comments.md); 24, 23 paragraphs at the edge of a control; 56 ActiveX pictures; 9 hidden text; 26 lists in controls.
+- [58](58-page-numbers-dates-fields.md) fields inside controls, calculated fields; [59](59-contents-references-captions-indexes.md); 15 breaks at and in check boxes; 20 line height; 5, 14 fonts of check marks; [28](28-table-widths.md), [31](31-merged-cells.md) controls around rows and cells; 48 picture control; 66 equation control; [61](61-tracked-changes-comments.md); 21, 23 paragraphs at the edge of a control; 69 ActiveX pictures; 14 hidden text; 27 lists in controls.
+- 35 controls around rows that split. 40 `w:formProt` of a section. 64 Hijri and Hebrew calendars, controls in right-to-left text. Also 41, 70, as their entries say.
 
 ## Extremes
 - Control with no content, with an empty paragraph, nested 5 deep, around a whole table, one row, one cell, half a sentence, a page break, a section end.
@@ -54,16 +55,20 @@ Around almost any content, also headers and notes. Look of placeholders: style "
 
 ## Questions for step 2
 1. For each kind of control: does Word print the saved content or new content from link, list, date or placeholder?
-2. Which wins when linked data and saved text differ, and in which look does new text appear?
+2. Which wins when linked data and saved text differ, and in which look does new text appear? Also for formatted text, with paragraphs and tables, and when the checksum doesn't fit?
 3. Is placeholder text printed, and in which colour?
 4. How is the old check box drawn: size, place, thickness, width in the line, for each size setting?
 5. Which text prints for an old list with no saved result?
 6. Are `currentDate`, `currentTime` and `calculated` worked out before printing?
 7. Do a control's edges change line breaks, spacing between paragraphs, or kerning?
 8. What does `w:printFormsData` leave out: text, lines, tables, pictures; and is its place kept?
-9. Does protection change anything on paper?
+9. Does any kind of protection change paper: form fields, sections with `w:formProt` off, the brackets of areas others may edit?
 10. Does a control around cells or rows change widths or borders?
 11. What is printed for an ActiveX control: saved picture or drawn anew?
 12. Does text in dropped custom XML and smart tags print as if they weren't there, with their own placeholder?
 13. Does an empty form field's width come from its wide spaces, in which font?
 14. Does `w14:checked` or the saved character decide the mark?
+15. Do the settings called "on screen" change print: `w:showXMLTags`, `w:alwaysShowPlaceholderText`, `w:formsDesign`, `w:doNotShadeFormData`, `w15:appearance`, `w15:color`?
+16. Which document properties can a control show, and how does it write numbers, dates and yes or no?
+17. Does the formatting in `w:sdtEndPr` change the line's height, an empty control or the text behind it?
+18. Does a picture control linked to data show the saved picture or the one in the data?

@@ -17,6 +17,8 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Line height in every rule of spacing, and exact heights that cut letters (20). Underline, strikethrough, highlight, borders and shading (11, 12). Kerning (6), small capitals (9), letter spacing (10), Asian text and the grid (45, 63), pictures in line with `w:position` (48), fields, equations.
 
+Also 04, 07, 14, 47, 69, as their entries say.
+
 ## Extremes
 1 pt and 1638 pt; −3168, −1, 1 and 3168 half points and beyond; the only run of a line; first line of a page and of a cell, where raised letters leave the text area; lines of exact height; both kinds in one line; superscript in a bullet or number; on an empty paragraph's mark, tab or space.
 
@@ -26,6 +28,6 @@ Line height in every rule of spacing, and exact heights that cut letters (20). U
 3. How much taller does the line get, above and below, for each line-spacing rule and mode?
 4. What do `w:position` and `w:vertAlign` give together?
 5. Where are underline, strikethrough, highlight, border and shading on such text and its neighbours?
-6. Does a raised space, tab or paragraph mark change the line?
+6. Does a raised space, tab or paragraph mark change the line's height or baseline?
 7. What's cut off with exact heights and `w:noSpaceRaiseLower`, in print?
 8. Is `w:position` limited, and what happens past the limit?

@@ -28,6 +28,8 @@ Diagrams laid out by Office: what's stored, what's drawn, and when Word lays the
 
 **Text,** `dsp:txBody` and `dgm:t`: DrawingML text, with every setting and value listed in [67, part F](67-charts.md#f-text) (not repeated here, so `scope.py area 68` shows them with `?`). Here also
 - bullets: `a:buNone`, `a:buChar` `char`, `a:buAutoNum` `startAt` (1 to 32767) `type`, `a:buBlip`; colour `a:buClr`, `a:buClrTx`; size `a:buSzPct` (25 to 400%), `a:buSzPts`, `a:buSzTx`; font `a:buFont`, `a:buFontTx`. Numbers: alphaLcParenBoth, alphaUcParenBoth, alphaLcParenR, alphaUcParenR, alphaLcPeriod, alphaUcPeriod, arabicParenBoth, arabicParenR, arabicPeriod, arabicPlain, romanLcParenBoth, romanUcParenBoth, romanLcParenR, romanUcParenR, romanLcPeriod, romanUcPeriod, circleNumDbPlain, circleNumWdBlackPlain, circleNumWdWhitePlain, arabicDbPeriod, arabicDbPlain, ea1ChsPeriod, ea1ChsPlain, ea1ChtPeriod, ea1ChtPlain, ea1JpnChsDbPeriod, ea1JpnKorPlain, ea1JpnKorPeriod, arabic1Minus, arabic2Minus, hebrew2Minus, thaiAlphaPeriod, thaiAlphaParenR, thaiAlphaParenBoth, thaiNumPeriod, thaiNumParenR, thaiNumParenBoth, hindiAlphaPeriod, hindiNumPeriod, hindiNumParenR, hindiAlpha1Period.
+- links, `a:hlinkClick`, `a:hlinkMouseOver` with `r:id`, `action`, `invalidUrl`: coloured and underlined by being there;
+- marks of the spelling check on letters, `dirty`, `err`, `noProof`, `smtClean`, `smtId`, and `bmk`: nothing to see, unless they cut text;
 - tabs, levels, spacing in percent, columns; equations `a14:m`; fields `a:fld` `type`.
 
 ## Not in the file
@@ -45,6 +47,7 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 - Size, place, wrapping (48, 49, 50); groups (56). Theme fonts and colours (25). Fonts missing (4).
 - Pictures in points (51, 52); effects and 3-D on many shapes (54).
 - Right-to-left and East Asian text (63, 64). Modes (2): 11 saves a picture instead.
+- 53 shapes and their text room. 55 the same insets and places for text. Also 05, 66, as their entries say.
 
 ## Extremes
 - No points, one, hundreds; empty text, very long words, many levels; deeper than the layout shows.
@@ -65,7 +68,7 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 7. How are bullets, numbers, tabs, indents and levels placed, and how is every `a:buAutoNum` kind written?
 8. Which settings of drawing text does Word ignore (columns, overflow, `kumimoji`, `normalizeH`, `hangingPunct`, `eaLnBrk`)?
 9. How does text size fit its shape, and is it saved or worked out?
-10. For each of the ten methods: how do constraints, rules and parameters give places and sizes?
+10. For each of the ten methods, without `dsp:drawing`: which places, sizes and common letter size come from its parameters, and how do constraints and rules change them?
 11. How do colour and style parts give each shape its look when laid out again?
 12. Do `dgm:bg` and `dgm:whole` print?
 13. Is placeholder text or an empty picture point ever printed?
@@ -74,3 +77,5 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 16. Do built-in layouts in Word differ from the definition in the file?
 17. Does right-to-left setting mirror the saved drawing?
 18. What does Word print for the VML diagrams of older versions?
+19. When does a link colour and underline drawing text: with an empty or broken target, for `a:hlinkMouseOver` too?
+20. Do marks such as `dirty`, `err` or `bmk` cut drawing text into pieces, and move letters?

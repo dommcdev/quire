@@ -14,11 +14,11 @@ The outline of every shape: ready-made and free forms, straight and bent lines, 
 - Connected ends, `a:stCxn` and `a:endCxn` `id` `idx`: does Word reroute the line on opening?
 
 **Line**, `a:ln`
-- Width `w`: 0 to 20116800 EMU (1584 pt); absent = from the style, else 9525 EMU.
+- Width `w`: 0 to 20116800 EMU (1584 pt); absent = from the style. Without that, or at 0, Microsoft says one dot of the device; our PDFs have nothing under 0.14 pt.
 - `cap`: rnd, sq, flat. `cmpd`: sng, dbl, thickThin, thinThick, tri. `algn`: ctr, in.
 - Paint: `a:noFill`, `a:solidFill`, `a:gradFill`, `a:pattFill` (details in 54).
 - Dashes `a:prstDash` `val`: solid, dot, dash, lgDash, dashDot, lgDashDot, lgDashDotDot, sysDash, sysDot, sysDashDot, sysDashDotDot; or `a:custDash` of `a:ds` `d` `sp` (percent of the width).
-- Joins: `a:round`, `a:bevel`, `a:miter` `lim`; absent = from the theme, else round.
+- Joins: `a:round`, `a:bevel`, `a:miter` `lim`; absent = from the theme, else round. Even with `a:round`, Office draws 31 kinds with mitred corners (MS-OI29500, and measured): cube, moon, chevron, the elliptical ribbons, plus, most arrows, stars and maths signs.
 - Ends `a:headEnd`, `a:tailEnd`: `type` none, triangle, stealth, diamond, oval, arrow; `w`, `len` sm, med, lg (absent = med).
 - Hand-drawn look, `ask:lineSketchStyleProps` `sd` > `ask:type` > `ask:lineSketchNone`, `ask:lineSketchCurved`, `ask:lineSketchFreehand`, `ask:lineSketchScribble`, `ask:seed`: the file may hold the result as `a:custGeom`.
 - Table and effect lines of drawings in 56.
@@ -47,6 +47,7 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 - Fills, shadows, 3-D (54); text area (55); odd scaling in groups (56), where the line width may or may not grow.
 - Theme (25): line styles, colours, `phClr`. Turned and mirrored shapes: arrowheads, gradients.
 - PDF: clip, transparency, compatibility modes (2): do 15 and 14 draw the same?
+- Also 51, 57, 67, 68, 70, as their entries say.
 
 ## Extremes
 - Size 0 in one direction (straight lines) and in both; 1 EMU; 22 in; very flat shapes whose handles exceed the half.
@@ -55,6 +56,7 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 - Paths without `a:moveTo`, without `a:close`, empty, one point, crossing itself (which filling rule?), with `w` or `h` 0, thousands of points.
 - Arrowheads on closed shapes, on several paths, on lines shorter than the head, at sharp angles, on dashed and double lines, on the ends of curves.
 - Connectors turned by 90° and mirrored as Word writes them; connected to shapes that are missing.
+- Callout tails and free forms far outside the frame: wrapping, `wp:effectExtent`, edges of cell, page and canvas.
 - Unknown `prst`; `a:ln` without children; `w` without paint; style and direct setting both.
 - DrawingML against its VML fallback; shapes inline, in a cell, in a header.
 
@@ -67,13 +69,13 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 6. What is the exact outline and position of every arrowhead at each of its nine sizes and for thin lines? How is the line shortened?
 7. How are `dbl`, `thickThin`, `thinThick`, `tri` split, joined and ended?
 8. Which joins, mitre limits and caps are used when nothing says so?
-9. What does `algn="in"` change?
+9. Where are the outer and inner edges of a line with `algn="in"` and with `ctr`, at 1, 6 and 20 pt, on closed and open paths, and do text room or `wp:effectExtent` change?
 10. What do `fill` and `stroke` of a path do, which brightness steps exactly?
 11. Which values win: direct, style, theme? What if the theme lacks the line style?
 12. What is drawn without `a:ln`, without a style, or with an unknown shape?
 13. Does Word draw sketched lines from the seed or from the saved outline?
-14. Does Word reroute connectors when opening?
+14. Does Word reroute connectors when opening, inside and outside a canvas?
 15. Is a free form filled by the even-odd or the winding rule?
 16. Do `a:spDef`, `a:lnDef` and `a:txDef` change shapes already in the file?
 17. Which scaling applies to line widths, dashes and heads in a scaled group?
-18. Does `bwMode` change anything on paper?
+18. → [51](51-crop-rotate-recolour.md), question 11.

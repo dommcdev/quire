@@ -6,7 +6,7 @@ Shared type: `w:CT_Border/`.
 - **Table borders**, `w:tblBorders` (36%): `w:top`, `w:left` or `w:start`, `w:bottom`, `w:right` or `w:end`, `w:insideH`, `w:insideV`. Also in a row exception, `w:tblPrEx`.
 - **Cell borders**, `w:tcBorders` (26%): the same sides, `w:insideH`, `w:insideV`, and the diagonals `w:tl2br`, `w:tr2bl` (0.3%).
 - **Style**, `w:val`: `nil`, `none`, `single`, `thick`, `double`, `dotted`, `dashed`, `dotDash`, `dotDotDash`, `triple`, `thinThickSmallGap`, `thickThinSmallGap`, `thinThickThinSmallGap`, `thinThickMediumGap`, `thickThinMediumGap`, `thinThickThinMediumGap`, `thinThickLargeGap`, `thickThinLargeGap`, `thinThickThinLargeGap`, `wave`, `doubleWave`, `dashSmallGap`, `dashDotStroked`, `threeDEmboss`, `threeDEngrave`, `outset`, `inset`. The art borders of [43](43-page-borders-background.md) are allowed by the format too. Diagonals print as a single line, except dotted, dashed, dashSmallGap, dotDash, dotDotDash and double.
-- **Thickness**, `w:sz`, eighths of a point, 2 to 96; absent: 0. Word's dialog offers ¼, ½, ¾, 1, 1½, 2¼, 3, 4½ and 6 pt, fewer for some styles.
+- **Thickness**, `w:sz`, eighths of a point, 2 to 96 (art borders: whole points, 1 to 31); absent: 0. Word's dialog offers ¼, ½, ¾, 1, 1½, 2¼, 3, 4½ and 6 pt, fewer for some styles.
 - **Distance**, `w:space`, points 0 to 31: meant for paragraphs and pages; effect in tables to measure.
 - **Colour**: `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`. Tint wins when both are written. Absent: auto.
 - **Shadow**, `w:shadow`, and **frame**, `w:frame`: on, off.
@@ -25,6 +25,7 @@ Cell, conditional style (all 13 conditions), table style, row exception, table, 
 ## Works together with
 - [28](28-table-widths.md), [29](29-row-heights.md): thickness takes width and height and moves the table edge. [30](30-cell-margins.md): spacing and margins. [31](31-merged-cells.md): borders of continuation cells and between uneven rows. [33](33-cell-shading.md): shading ends at the line. [34](34-table-styles.md). [35](35-tables-across-pages.md). [36](36-nested-tables.md), [37](37-floating-tables.md): edges round from their own origin. [38](38-turned-text.md): do sides turn with the text. [61](61-tracked-changes-comments.md): inserted cells. 22: paragraph borders beside cell borders. 25: theme colours. 64: left and right in right-to-left tables.
 - 3: `printColBlack`, `useSingleBorderforContiguousCells`.
+- Also 02, 43, 49, 70, as their entries say.
 
 ## Extremes
 - Every style at 2 and 96, and outside: 0, 1, 97, 255; `nil` and `none` with a size and colour; attributes missing; an unknown style name.
@@ -38,7 +39,7 @@ Cell, conditional style (all 13 conditions), table style, row exception, table, 
 3. What does each style look like: number of lines, gaps, dash lengths, wave, colours of the 3-D ones, at each thickness?
 4. How much room does each style take in width and height, and how is it rounded?
 5. Who owns the point where lines meet, for 2, 3 and 4 lines with different style, width and colour?
-6. Where does Word cut lines into pieces? (It decides single pixels.)
+6. Where does Word cut lines into pieces: at crossings, merged cells, changes of width or colour, page cuts? (It decides single pixels.)
 7. What do `w:space`, `w:shadow` and `w:frame` do in a table?
 8. What do art borders in a cell print?
 9. Do `w:insideH` and `w:insideV` in `w:tcBorders` ever show outside a style?

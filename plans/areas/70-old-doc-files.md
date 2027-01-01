@@ -6,7 +6,7 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 
 **File and text**
 - A container (MS-CFB) with streams `WordDocument`, `0Table` or `1Table` (`fWhichTblStm` says which), `Data`, `ObjectPool`, property sets `SummaryInformation` and `DocumentSummaryInformation`, `Macros`, `MsoDataStore` (custom XML), signatures.
-- **Header** (FIB): `nFib` version (also `nFibNew`: 00C1 Word 97, 00D9 2000, 0101 2002, 010C 2003, 0112 2007), `lid`, `fDot`, `fGlsy`, `fComplex`, `fHasPic`, `cQuickSaves`, `fEncrypted`, `fObfuscated`, `lKey`, `fExtChar`, `fFarEast`, `fReadOnlyRecommended`, `fWriteReservation`, `fLoadOverride`, `fLoadOverridePage`, `fMac`. Lengths: `ccpText`, `ccpFtn`, `ccpHdd`, `ccpAtn`, `ccpEdn`, `ccpTxbx`, `ccpHdrTxbx`.
+- **Header** (FIB): `nFib` version (00C1 Word 97) and, if there, `nFibNew`, which counts instead (00D9 Word 2000, 0101 2002, 010C 2003, 0112 2007), `lid`, `fDot`, `fGlsy`, `fComplex`, `fHasPic`, `cQuickSaves`, `fEncrypted`, `fObfuscated`, `lKey`, `fExtChar`, `fFarEast`, `fReadOnlyRecommended`, `fWriteReservation`, `fLoadOverride`, `fLoadOverridePage`, `fMac`. Lengths: `ccpText`, `ccpFtn`, `ccpHdd`, `ccpAtn`, `ccpEdn`, `ccpTxbx`, `ccpHdrTxbx`.
 - **Text** in pieces (Clx), each 8-bit (Windows-1252 with exceptions) or 16-bit; quick saves put pieces out of order and add properties to a piece (Prm).
 - **Order of stories**: main, footnotes, headers, comments, endnotes, text boxes, text boxes in headers.
 - **Special characters** (codes in hex, like all codes here): 01 picture or object, 02 automatic note number, 03 note separator, 04 continuation separator, 05 comment mark, 07 cell or row end, 08 drawn object, 09 tab, 0B line break, 0C page or section end, 0D paragraph, 0E column break, 13, 14, 15 field begin, separator, end, 1E and 1F hyphens that don't break and optional ones, 28 symbol, A0 fixed space.
@@ -14,21 +14,21 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 
 **Character properties**
 - Bold, italic, size (7, 64): `sprmCFBold` 0835, `sprmCFItalic` 0836, `sprmCFBoldBi` 085C, `sprmCFItalicBi` 085D, `sprmCHps` 4A43, `sprmCHpsBi` 4A61, `sprmCMajority` CA47, `sprmCPropRMark90` CA57.
-- Fonts, language, character set (8, 62, 64): `sprmCRgFtc0` 4A4F, `sprmCRgFtc1` 4A50, `sprmCRgFtc2` 4A51, `sprmCFtcBi` 4A5E, `sprmCRgLid0_80` 486D, `sprmCRgLid1_80` 486E, `sprmCRgLid0` 4873, `sprmCRgLid1` 4874, `sprmCLidBi` 485F, `sprmCIdctHint` 286F, `sprmCFBiDi` 085A, `sprmCFComplexScripts` 0882, `sprmCFNoProof` 0875.
-- Caps, hidden, effects (9): `sprmCFCaps` 083B, `sprmCFSmallCaps` 083A, `sprmCFVanish` 083C, `sprmCFOutline` 0838, `sprmCFShadow` 0839, `sprmCFEmboss` 0858, `sprmCFImprint` 0854, `sprmCFSpecVanish` 0818, `sprmCFWebHidden` 0811, `sprmCFFldVanish` 0802, `sprmCFSdtVanish` 2A90, `sprmCSfxText` 2859.
-- Lines, spacing, scale, height (10, 13): `sprmCKul` 2A3E, `sprmCCvUl` 6877, `sprmCFStrike` 0837, `sprmCFDStrike` 2A53, `sprmCDxaSpace` 8840, `sprmCHpsKern` 484B, `sprmCCharScale` 4852, `sprmCIss` 2A48, `sprmCHpsPos` 4845, `sprmCFitText` CA76, `sprmCFUsePgsuSettings` 0868.
+- Fonts, language, character set (5, 62, 64): `sprmCRgFtc0` 4A4F, `sprmCRgFtc1` 4A50, `sprmCRgFtc2` 4A51, `sprmCFtcBi` 4A5E, `sprmCRgLid0_80` 486D, `sprmCRgLid1_80` 486E, `sprmCRgLid0` 4873, `sprmCRgLid1` 4874, `sprmCLidBi` 485F, `sprmCIdctHint` 286F, `sprmCFBiDi` 085A, `sprmCFComplexScripts` 0882, `sprmCFNoProof` 0875.
+- Caps, hidden, effects (9, 13, 14): `sprmCFCaps` 083B, `sprmCFSmallCaps` 083A, `sprmCFVanish` 083C, `sprmCFOutline` 0838, `sprmCFShadow` 0839, `sprmCFEmboss` 0858, `sprmCFImprint` 0854, `sprmCFSpecVanish` 0818, `sprmCFWebHidden` 0811, `sprmCFFldVanish` 0802, `sprmCFSdtVanish` 2A90, `sprmCSfxText` 2859.
+- Lines, spacing, scale, height (6, 8, 10, 11): `sprmCKul` 2A3E, `sprmCCvUl` 6877, `sprmCFStrike` 0837, `sprmCFDStrike` 2A53, `sprmCDxaSpace` 8840, `sprmCHpsKern` 484B, `sprmCCharScale` 4852, `sprmCIss` 2A48, `sprmCHpsPos` 4845, `sprmCFitText` CA76, `sprmCFUsePgsuSettings` 0868.
 - Colour, highlight, shading, border (11, 12): `sprmCIco` 2A42, `sprmCIcoBi` 4A60, `sprmCCv` 6870, `sprmCHighlight` 2A0C, `sprmCShd80` 4866, `sprmCShd` CA71, `sprmCBrc80` 6865, `sprmCBrc` CA72.
-- Hyphenation, line end, East Asian (16, 17, 63): `sprmCHresi` 484E, `sprmCLbcCRJ` 2879, `sprmCFELayout` CA78, `sprmCKcd` 2A34, `sprmCNeedFontFixup` 2A86.
+- Hyphenation, line end, East Asian (15, 16, 63): `sprmCHresi` 484E, `sprmCLbcCRJ` 2879, `sprmCFELayout` CA78, `sprmCKcd` 2A34, `sprmCNeedFontFixup` 2A86.
 - Style and reset (25): `sprmCIstd` 4A30, `sprmCIstdPermute` CA31, `sprmCPlain` 2A33, `sprmCCnf` CA85.
-- Special characters, pictures, objects, fields, list pictures, equations (26, 29, 48, 56, 58): `sprmCFSpec` 0855, `sprmCSymbol` 6A09, `sprmCPicLocation` 6A03, `sprmCFData` 0806, `sprmCFOle2` 080A, `sprmCFObj` 0856, `sprmCPbiIBullet` 6887, `sprmCPbiGrf` 4888, `sprmCFMathPr` C81A.
+- Special characters, pictures, objects, fields, list pictures, equations (14, 26, 48, 58, 66, 69): `sprmCFSpec` 0855, `sprmCSymbol` 6A09, `sprmCPicLocation` 6A03, `sprmCFData` 0806, `sprmCFOle2` 080A, `sprmCFObj` 0856, `sprmCPbiIBullet` 6887, `sprmCPbiGrf` 4888, `sprmCFMathPr` C81A.
 - Changes and editing sessions (61): `sprmCFRMarkDel` 0800, `sprmCFRMarkIns` 0801, `sprmCIbstRMark` 4804, `sprmCIbstRMarkDel` 4863, `sprmCDttmRMark` 6805, `sprmCDttmRMarkDel` 6864, `sprmCIdslRMark` 4807, `sprmCIdslRMarkDel` 4867, `sprmCPropRMark` CA89, `sprmCDispFldRMark` CA62, `sprmCWall` 2A83, `sprmCRsidProp` 6815, `sprmCRsidText` 6816, `sprmCRsidRMDel` 6817.
 
 **Paragraph properties**
-- Style and level (25, 23): `sprmPIstd` 4600, `sprmPIstdPermute` C601, `sprmPIncLvl` 2602, `sprmPOutLvl` 2640, `sprmPTIstdInfo` C66C, `sprmPCnf` C666, `sprmPIstdListPermute` C669.
-- Alignment, indents, mirrored (15, 18, 64): `sprmPJc80` 2403, `sprmPJc` 2461, `sprmPDxaRight80` 840E, `sprmPDxaLeft80` 840F, `sprmPNest80` 4610, `sprmPDxaLeft180` 8411, `sprmPDxaRight` 845D, `sprmPDxaLeft` 845E, `sprmPNest` 465F, `sprmPDxaLeft1` 8460, `sprmPDxcRight` 4455, `sprmPDxcLeft` 4456, `sprmPDxcLeft1` 4457, `sprmPFMirrorIndents` 2470, `sprmPFBiDi` 2441, `sprmPFAdjustRight` 2448.
+- Style and level (25): `sprmPIstd` 4600, `sprmPIstdPermute` C601, `sprmPIncLvl` 2602, `sprmPOutLvl` 2640, `sprmPTIstdInfo` C66C, `sprmPCnf` C666, `sprmPIstdListPermute` C669.
+- Alignment, indents, mirrored (17, 18, 64): `sprmPJc80` 2403, `sprmPJc` 2461, `sprmPDxaRight80` 840E, `sprmPDxaLeft80` 840F, `sprmPNest80` 4610, `sprmPDxaLeft180` 8411, `sprmPDxaRight` 845D, `sprmPDxaLeft` 845E, `sprmPNest` 465F, `sprmPDxaLeft1` 8460, `sprmPDxcRight` 4455, `sprmPDxcLeft` 4456, `sprmPDxcLeft1` 4457, `sprmPFMirrorIndents` 2470, `sprmPFBiDi` 2441, `sprmPFAdjustRight` 2448.
 - Spacing (20, 21): `sprmPDyaLine` 6412, `sprmPDyaBefore` A413, `sprmPDyaAfter` A414, `sprmPDylBefore` 4458, `sprmPDylAfter` 4459, `sprmPFDyaBeforeAuto` 245B, `sprmPFDyaAfterAuto` 245C, `sprmPFContextualSpacing` 246D, `sprmPFOpenTch` 245A, `sprmPWAlignFont` 4439.
 - Keeping together, line numbers, hyphens (16, 23, 44): `sprmPFKeep` 2405, `sprmPFKeepFollow` 2406, `sprmPFPageBreakBefore` 2407, `sprmPFWidowControl` 2431, `sprmPFNoLineNumb` 240C, `sprmPFNoAutoHyph` 242A.
-- Tabs and lists (19, 26): `sprmPChgTabsPapx` C60D, `sprmPChgTabs` C615, `sprmPIlvl` 260A, `sprmPIlfo` 460B.
+- Tabs and lists (19, 27): `sprmPChgTabsPapx` C60D, `sprmPChgTabs` C615, `sprmPIlvl` 260A, `sprmPIlfo` 460B.
 - Borders and shading (22): `sprmPBrcTop80` 6424, `sprmPBrcLeft80` 6425, `sprmPBrcBottom80` 6426, `sprmPBrcRight80` 6427, `sprmPBrcBetween80` 6428, `sprmPBrcBar80` 6629, `sprmPBrcTop` C64E, `sprmPBrcLeft` C64F, `sprmPBrcBottom` C650, `sprmPBrcRight` C651, `sprmPBrcBetween` C652, `sprmPBrcBar` C653, `sprmPShd80` 442D, `sprmPShd` C64D.
 - Frames and drop caps (24): `sprmPDxaAbs` 8418, `sprmPDyaAbs` 8419, `sprmPDxaWidth` 841A, `sprmPPc` 261B, `sprmPWr` 2423, `sprmPWHeightAbs` 442B, `sprmPDcs` 442C, `sprmPDyaFromText` 842E, `sprmPDxaFromText` 842F, `sprmPFLocked` 2430, `sprmPFrameTextFlow` 443A, `sprmPFNoAllowOverlap` 2462, `sprmPTtwo` 2471.
 - East Asian (63, 45): `sprmPFKinsoku` 2433, `sprmPFWordWrap` 2434, `sprmPFOverflowPunct` 2435, `sprmPFTopLinePunct` 2436, `sprmPFAutoSpaceDE` 2437, `sprmPFAutoSpaceDN` 2438, `sprmPFUsePgsuSettings` 2447.
@@ -64,12 +64,13 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 - `sprmPicBrcTop80` 6C02, `sprmPicBrcLeft80` 6C03, `sprmPicBrcBottom80` 6C04, `sprmPicBrcRight80` 6C05, `sprmPicBrcTop` CE08, `sprmPicBrcLeft` CE09, `sprmPicBrcBottom` CE0A, `sprmPicBrcRight` CE0B.
 
 **Document properties** (Dop, grown with each version: base, 95, 97, 2000, 2002, 2003, 2007, 2010, 2013)
-- Pages and notes: `fFacingPages`, `fpc`, `rncFtn`, `nFtn`, `epc`, `nEdn`, `nfcFtnRef`, `nfcEdnRef`, `fSnapBorder`, `fIncludeHeader`, `fIncludeFooter`, `f2on1`, `fFolioPrint`, `fReverseFolio`, `iFolioPages` (39, 43, 47).
+- Pages and notes: `fFacingPages`, `fpc`, `rncFtn`, `nFtn`, `epc`, `nEdn`, `nfcFtnRef`, `nfcEdnRef`, `fSnapBorder`, `fIncludeHeader`, `fIncludeFooter`, `f2on1`, `fFolioPrint`, `fReverseFolio`, `iFolioPages`, `iGutterPos` (gutter at the top) (39, 43, 47).
 - Text: `dxaTab`, `fAutoHyphen`, `fHyphCapitals`, `dxaHotZ`, `cConsecHypLim` (16, 19); `fKerningPunct`, `iJustification`, `iLevelOfKinsoku`, `iCustomKsu`, `fJapaneseUseLevel2`, `rgxchFPunct`, `rgxchLPunct` (63); `istdTableDflt` (34); `xaGrid`, `yaGrid`, `dxaGrid`, `dyaGrid`, `dyGridDisplay`, `dxGridDisplay`, `fFollowMargins` (45).
 - Dates and counts for fields: `dttmCreated`, `dttmRevised`, `dttmLastPrint`, `nRevision`, `tmEdited`, `cWords`, `cCh`, `cPg`, `cParas`, `cLines` and their versions with subdocuments (58).
-- Review and protection: `fRevMarking`, `fAcetateShowMarkup`, `fAcetateShowAtn`, `fAcetateShowInsDel`, `fAcetateShowProps`, `fAcetateShowInkAtn`, `fRMTrackFormatting`, `fRMTrackMoves`, `fFilterPrivacy`, `fFilterDttm`, `iDocProtCur`, `fEnforceDocProt`, `fFormNoFields` (60, 61).
-- Equations: `mthbrk`, `mthbrkSub`, `mthbpjc`, `fMathSmallFrac`, `fMathIntLimUndOvr`, `fMathNaryLimUndOvr`, `fMathWrapAlignLeft`, `fMathUseDispDefaults`, `ftcMath`, `dxaLeftMargin`, `dxaRightMargin`, `dxaIndentWrapped` (29).
-- Compatibility options (3), same meaning as the .docx ones unless measured otherwise: `fNoTabForInd`, `fNoSpaceRaiseLower`, `fSuppressSpBfAfterPgBrk`, `fWrapTrailSpaces`, `fMapPrintTextColor`, `fNoColumnBalance`, `fConvMailMergeEsc`, `fSuppressTopSpacing`, `fOrigWordTableRules`, `fShowBreaksInFrames`, `fSwapBordersFacingPgs`, `fLeaveBackslashAlone`, `fExpShRtn`, `fDntULTrlSpc`, `fDntBlnSbDbWid`; `fSuppressTopSpacingMac5`, `fTruncDxaExpand`, `fPrintBodyBeforeHdr`, `fNoExtLeading`, `fDontMakeSpaceForUL`, `fMWSmallCaps`, `f2ptExtLeadingOnly`, `fTruncFontHeight`, `fSubOnSize`, `fLineWrapLikeWord6`, `fWW6BorderRules`, `fExactOnTop`, `fExtraAfter`, `fWPSpace`, `fWPJust`, `fPrintMet`; `fSpLayoutLikeWW8`, `fFtnLayoutLikeWW8`, `fDontUseHTMLParagraphAutoSpacing`, `fDontAdjustLineHeightInTable`, `fForgetLastTabAlign`, `fUseAutospaceForFullWidthAlpha`, `fAlignTablesRowByRow`, `fLayoutRawTableWidth`, `fLayoutTableRowsApart`, `fUseWord97LineBreakingRules`, `fDontBreakWrappedTables`, `fDontSnapToGridInCell`, `fDontAllowFieldEndSelect`, `fApplyBreakingRules`, `fDontWrapTextWithPunct`, `fDontUseAsianBreakRules`, `fUseWord2002TableStyleRules`, `fGrowAutoFit`, `fUseNormalStyleForList`, `fDontUseIndentAsNumberingTabStop`, `fFELineBreak11`, `fAllowSpaceOfSameStyleInTable`, `fWW11IndentRules`, `fDontAutofitConstrainedTables`, `fAutofitLikeWW11`, `fUnderlineTabInNumList`. Also `verCompat`, `verCompatPre10`, `fWord97Doc`, `fWordCompat`.
+- Review and protection: `fRevMarking`, `fAcetateShowMarkup`, `fAcetateShowAtn`, `fAcetateShowInsDel`, `fAcetateShowProps`, `fAcetateShowInkAtn`, `fRMTrackFormatting`, `fRMTrackMoves`, `fFilterPrivacy`, `fFilterDttm`, `iDocProtCur`, `fEnforceDocProt`, `fFormNoFields`, `fPrintFormData` (60, 61).
+- Pictures and charts: `iImageDPI`, `fDiscardImageData` (52), `fChartTrackingRefBased` (67).
+- Equations: `mthbrk`, `mthbrkSub`, `mthbpjc`, `fMathSmallFrac`, `fMathIntLimUndOvr`, `fMathNaryLimUndOvr`, `fMathWrapAlignLeft`, `fMathUseDispDefaults`, `ftcMath`, `dxaLeftMargin`, `dxaRightMargin`, `dxaIndentWrapped` (66).
+- Compatibility options (3), same meaning as the .docx ones unless measured otherwise: `fNoTabForInd`, `fNoSpaceRaiseLower`, `fSuppressSpBfAfterPgBrk`, `fWrapTrailSpaces`, `fMapPrintTextColor`, `fNoColumnBalance`, `fConvMailMergeEsc`, `fSuppressTopSpacing`, `fOrigWordTableRules`, `fShowBreaksInFrames`, `fSwapBordersFacingPgs`, `fLeaveBackslashAlone`, `fExpShRtn`, `fDntULTrlSpc`, `fDntBlnSbDbWid`; `fSuppressTopSpacingMac5`, `fTruncDxaExpand`, `fPrintBodyBeforeHdr`, `fNoExtLeading`, `fDontMakeSpaceForUL`, `fMWSmallCaps`, `f2ptExtLeadingOnly`, `fTruncFontHeight`, `fSubOnSize`, `fLineWrapLikeWord6`, `fWW6BorderRules`, `fExactOnTop`, `fExtraAfter`, `fWPSpace`, `fWPJust`, `fPrintMet`; `fSpLayoutLikeWW8`, `fFtnLayoutLikeWW8`, `fDontUseHTMLParagraphAutoSpacing`, `fDontAdjustLineHeightInTable`, `fForgetLastTabAlign`, `fUseAutospaceForFullWidthAlpha`, `fAlignTablesRowByRow`, `fLayoutRawTableWidth`, `fLayoutTableRowsApart`, `fUseWord97LineBreakingRules`, `fDontBreakWrappedTables`, `fDontSnapToGridInCell`, `fDontAllowFieldEndSelect`, `fApplyBreakingRules`, `fDontWrapTextWithPunct`, `fDontUseAsianBreakRules`, `fUseWord2002TableStyleRules`, `fGrowAutoFit`, `fUseNormalStyleForList`, `fDontUseIndentAsNumberingTabStop`, `fFELineBreak11`, `fAllowSpaceOfSameStyleInTable`, `fWW11IndentRules`, `fDontAutofitConstrainedTables`, `fAutofitLikeWW11`, `fUnderlineTabInNumList`, `fHangulWidthLikeWW11`, `fSplitPgBreakAndParaMark`, `fDontVertAlignCellWithSp`, `fDontBreakConstrainedForcedTables`, `fDontVertAlignInTxbx`, `fWord11KerningPairs`, `fCachedColBalance`. Also `verCompat`, `verCompatPre10`, `fWord97Doc`, `fWordCompat`.
 - To check whether they ever show on paper: `fHtmlDoc`, `fLabelDoc`, `fPagResults`, `fPagHidden`, `dxaPageLock`, `dyaPageLock`, `pctFontLock`, `pctWwdSaved`.
 
 **Other structures**
@@ -79,7 +80,7 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 - **Text boxes**: their text is a story of its own, chained boxes by order (55).
 - **Fields**: PlcFld with type numbers 01 to 5F, `fLocked`, `fResultDirty`, nesting; form fields in FFData (`iType`, `iRes`, `fProt`, `iSize`, `iTypeTxt`, `fRecalc`, `fHasListBox`, `cch`, `hps`, default, format, list) (58, 60).
 - **Notes, comments, headers**: references and text by parallel tables; custom marks; six header stories per section after six for separators (41, 47, 61).
-- **Bookmarks**, also for moves, permissions, custom XML, factoids (59, 61). **Fonts** FFN with substitute, family, panose, pitch, character set (62). **Styles** STD with up to 4 property sets (25). **Tables saved widths** PlcfTch. **Embedded objects** in `ObjectPool` with a picture (56).
+- **Bookmarks**, also for moves, permissions, custom XML, factoids (59, 61). **Fonts** FFN with substitute, family, panose, pitch, character set (5). **Styles** STD with up to 4 property sets (25). **Tables saved widths** PlcfTch. **Embedded objects** in `ObjectPool` with a picture (69).
 - **Versions before Word 97** (`nFib` below 00C1: Word 2, 6, 95) have another layout and aren't in Microsoft's paper.
 - A file named .doc may really be RTF, a web page, plain text, or .docx.
 
@@ -99,8 +100,9 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 Properties on characters, paragraphs, rows (through the row-end mark), sections, pictures; in styles, lists, table styles; in pieces; in the document properties.
 
 ## Works together with
-- Every area; most with 2, 3, 20, 21, [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [36](36-nested-tables.md), [37](37-floating-tables.md), 24, 26, [47](47-notes.md), 48 to 55, [58](58-page-numbers-dates-fields.md), [60](60-forms-content-controls.md), 62.
-- 54 to 56: old shapes, text boxes and OLE pictures (WMF, EMF, PICT, DIB).
+- Every area; most with 2, 3, 20, 21, [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [36](36-nested-tables.md), [37](37-floating-tables.md), 24, 26, 27, [47](47-notes.md), 48 to 55, [58](58-page-numbers-dates-fields.md), [60](60-forms-content-controls.md), 5, 62.
+- 52, 55, 57, 69: old shapes, text boxes and OLE pictures (WMF, EMF, PICT, DIB).
+- Also 64, as their entries say.
 
 ## Extremes
 - Quick-saved files; text in 8-bit pieces with odd characters; encrypted with no password; template; glossary; damaged tables; empty file; 32 MB of text; story lengths that disagree.
@@ -117,14 +119,15 @@ Properties on characters, paragraphs, rows (through the row-end mark), sections,
 5. Which defaults hold when the document properties are shorter than expected?
 6. How is 8-bit text read by font, character set and language, and what of symbol fonts?
 7. How are picture size, cropping, scale and the four borders combined?
-8. Do old options without a .docx name (`fOrigWordTableRules`, `fWW6BorderRules`, `fDntBlnSbDbWid` and others) change layout?
+8. Does each old option do the same as its .docx twin, also the ones that say the opposite (`fDntBlnSbDbWid`, `fLeaveBackslashAlone`, `fExpShRtn`, `fDntULTrlSpc`)?
 9. Do `sprmPDcs`, `sprmPWr`, `sprmPPc` and the frame properties match .docx frames and drop caps?
 10. How do Word 6 and 95 files open today, and are they worth supporting?
 11. Do old number formats and list tabs place text like modern ones?
 12. How do form fields and their default text print with no stored result?
 13. Are embedded objects printed from `ObjectPool`, from `Data`, or from the drawing?
 14. Which special characters print something when they stand without their property?
-15. Does a converted .docx print exactly like its .doc? Where not?
+15. Does a converted .docx print exactly like its .doc, with and without "Maintain compatibility"? Which settings are changed or lost?
 16. In .docx, when an `w:altChunk` or `w:subDoc` is present, what does Word print: the imported text, with which styles, sections and headers?
-17. Do div margins and borders of `w:webSettings` change paragraphs and rows that name them, in print?
+17. → [22](22-paragraph-borders.md), question 12.
 18. What prints for a document with a frameset?
+19. Does a .doc saved by Word 2007 or later keep a theme of fonts and colours, and does Word use it? Microsoft's paper calls the places for it undefined.

@@ -20,6 +20,8 @@ What differs from English text in other left-to-right scripts that are written l
 ## Works together with
 Fonts (5, 4), kerning between languages (6), capitals (9), hyphenation (16), old code pages in .doc files (70), symbol fonts with Cyrillic typed in them.
 
+Also 14, 15, 63, as their entries say.
+
 ## Extremes
 Each letter of U+00A1 to U+058F, U+10A0 to U+10FF, U+1C80 to U+1CBF and U+1E00 to U+1FFF, U+2C60 to U+2DFF, U+A640 to U+A7FF in fonts with and without it; Latin and Cyrillic look-alikes mixed in a word; three marks on a letter; a wrong, unknown or empty language; `w:hint` `eastAsia` without any Asian text.
 
@@ -30,4 +32,4 @@ Each letter of U+00A1 to U+058F, U+10A0 to U+10FF, U+1C80 to U+1CBF and U+1E00 t
 4. Are composed letters and separate marks the same in width, form and breaks?
 5. What does the Asian hint do to quotation marks, dashes and ellipses in these texts? They are the most common case.
 6. Which letters follow a language in capitals and small capitals?
-7. Do line breaks differ by language?
+7. Do line breaks differ by `w:lang`, at « », „ “, ¿ ¡, Greek · and ;, French spaces before `;:!?`, and dashes?

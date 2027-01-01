@@ -22,7 +22,7 @@ Word text inside shapes: its room, insets, direction, vertical place, fitting, l
 - `v:textbox` `id`, `inset` (left, top, right, bottom; absent 0.1, 0.05, 0.1, 0.05 in; any may be empty), `style`: `layout-flow` (horizontal, vertical, vertical-ideographic, horizontal-ideographic), `mso-layout-flow-alt` (bottom-to-top, top-to-bottom), `mso-fit-shape-to-text`, `mso-fit-text-to-shape`, `mso-next-textbox`, `mso-direction-alt`, `mso-rotate` (0, 90, 180, 270), `mso-text-scale`, `direction` (ltr, rtl, context).
 - On the shape: `v-text-anchor` (top, middle, bottom, top-center, middle-center, bottom-center, top-baseline, bottom-baseline and their centred kinds), `mso-wrap-style`, `o:insetmode` (57), `textboxrect` in `v:path`.
 
-**In the document:** `w:doNotVertAlignInTxbx`, `w:shapeLayoutLikeWW8` and other layout options (3); paragraph settings `w:textboxTightWrap` (18).
+**In the document:** `w:doNotVertAlignInTxbx`, `w:shapeLayoutLikeWW8` and other layout options (3); paragraph setting `w:textboxTightWrap` (50).
 
 ## Not in the file
 - Real room: text rectangle minus insets minus half the line? Rounded how? Smallest room.
@@ -43,6 +43,7 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 - Turned, mirrored shapes (53), groups with scaling (56): letters keep their size. Transparent fill, shadow on text, 3-D (54).
 - Fields, numbering and page numbers inside: counted in which order with body text? Style lists (26, 27).
 - Tracked changes (61), vertical text (63), right-to-left (64), compatibility modes (2).
+- 21 space at a box's top and bottom. 16 division in boxes. 17 alignment in a box that doesn't wrap. 19 tabs in a box that doesn't wrap. 28 100% width in a box. 35 tables across linked boxes. 41 boxes in headers, do they push the body. 57 the old form of a box. 59 headings and captions in boxes. Also 15, 18, 39, 66, 68, 70, as their entries say.
 
 ## Extremes
 - No text at all, one empty paragraph, only a table, a picture wider than the box, a word wider than the box.
@@ -62,14 +63,17 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 4. What does Word do with `a:normAutofit` and its two numbers?
 5. What is printed of text that's too long: which lines, cut where, for each `vertOverflow`, `horzOverflow`, kind of box and mode?
 6. How wide is a box with `wrap="none"`, and to which side does it grow?
-7. What do `anchorCtr`, `numCol`, `spcCol`, `rtlCol`, `rot`, `spcFirstLastPara`, `compatLnSpc` and `forceAA` do in Word?
+7. What do `anchorCtr`, `numCol`, `spcCol`, `rtlCol` and `rot` do in Word?
 8. How is text drawn for each `vert`, with Latin and East Asian letters, `normalEastAsianFlow`, and each inset?
 9. What does `upright` do at every angle?
 10. How does text turn and mirror with its shape? When is it upside down?
-11. How does a story run through linked boxes: break rules, widow rule, order `seq`, missing parts?
-12. Do grid, hyphenation, tabs, line numbers and keep rules hold in a box?
+11. How does a story run through linked boxes: widow rule, order `seq`, missing parts, tables with repeated header rows, boxes of other widths and directions?
+12. Do these hold in a box as in the body: line and character grid, automatic hyphenation, tabs, line numbers, `w:keepLines`, `w:keepNext`, `w:widowControl`?
 13. Does the style's font colour reach Word text?
-14. Which numbering order do lists, fields, notes references and headings in boxes follow?
+14. Which numbering order do lists, fields, notes references and headings in boxes follow? Do `TOC` and `STYLEREF` find styled text in DrawingML and VML boxes?
 15. Do VML boxes give the same lines as DrawingML ones, also when converted by Word?
 16. Is text inside a shape without `txBox` treated differently from a text box?
 17. In which order are fill, line, text and nested objects drawn?
+18. What do `spcFirstLastPara`, `compatLnSpc`, `forceAA` and `a:flatTx` do in Word?
+19. What do `mso-rotate`, `mso-text-scale`, `mso-fit-text-to-shape` and `direction` do in old boxes?
+20. What do a page break, a column break and `w:pageBreakBefore` do in a single box and in a linked one?

@@ -19,7 +19,7 @@ Documents: 1.1% inline, 0.6% on a line of their own.
 **Structures** (arguments `m:e`, `m:num`, `m:den`, `m:fName`, `m:lim`, `m:sub`, `m:sup`, `m:deg`; each may hold `m:argPr` `m:argSz` −2 to 2)
 - Accent `m:acc`: `m:accPr` > `m:chr` (absent U+0302; any accent, or none).
 - Bar `m:bar`: `m:barPr` > `m:pos` (top, bot; absent = bot).
-- Box `m:box`: `m:boxPr` > `m:opEmu`, `m:noBreak` (on), `m:diff`, `m:brk`, `m:aln`.
+- Box `m:box`: `m:boxPr` > `m:opEmu`, `m:noBreak` (on in Word, off in the standard; ignored with `m:opEmu`), `m:diff`, `m:brk`, `m:aln`.
 - Bordered box `m:borderBox`: `m:borderBoxPr` > `m:hideTop`, `m:hideBot`, `m:hideLeft`, `m:hideRight`, `m:strikeH`, `m:strikeV`, `m:strikeBLTR`, `m:strikeTLBR`.
 - Brackets `m:d`: `m:dPr` > `m:begChr` "(", `m:sepChr` "|", `m:endChr` ")" (any sign, or empty), `m:grow` (on), `m:shp` (centered, match).
 - Equation array `m:eqArr`: `m:eqArrPr` > `m:baseJc` (top, center, bottom, bot), `m:maxDist`, `m:objDist`, `m:rSpRule` (0 single, 1 one and a half, 2 double, 3 exact, 4 multiple), `m:rSp`. At most 64 rows. Alignment by `&` in `m:t`.
@@ -35,7 +35,7 @@ Documents: 1.1% inline, 0.6% on a line of their own.
 - In drawings and charts: `a14:m`. Long text kept in `equationxml`.
 
 ## Not in the file
-- The font's own numbers: the `MATH` table (constants such as axis height, script scale, gaps; italic correction; accent places; corner kerning; larger forms; parts for building signs), and its `ssty` forms. Other maths fonts than Cambria Math, and fonts without a table.
+- The font's own numbers: the `MATH` table (constants such as axis height, script scale, gaps; italic correction; accent places; corner kerning; larger forms; parts for building signs), and its `ssty` and `rtlm` (mirrored) forms. Other maths fonts than Cambria Math, and fonts without a table.
 - Letter mapping: script and style to the mathematical letters; digits, Greek, dotless i and j, letters that have none.
 - Classes of signs (operator, relation, punctuation, opening, closing, ordinary, large) and the space for every pair, in every size.
 - Sizes: display, text, script, script of script, cramped; lowest size; rounding to half points.
@@ -50,11 +50,12 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 
 ## Works together with
 - Paragraph alignment, indents, tabs, direction (17, 18, 19, 64); spacing before and after (21), line spacing (20), line grid (45).
-- Run size, raised text (8), colour, highlight, underline (11), hidden text (61), tracked changes: changed arguments, deleted structures.
+- Run size, raised text (8), colour, highlight, underline (11), hidden text (14), tracked changes (61): changed arguments, deleted structures.
 - Cells (28, 30: width of a cell with an equation), text boxes, columns, notes, headers; page breaks inside a long equation (23).
 - Line breaks by hand (15), wrapping around objects (50).
 - East Asian and right-to-left text inside (63, 64); fields, bookmarks and notes inside equations.
 - Modes (2); SmartArt and charts hold `a14:m` or only a picture as fallback.
+- 13 text effects on equations. 57 the picture for older versions. 67 equations kept in chart text. 68 equations in SmartArt text. Also 04, 05, 58, 59, 60, as their entries say.
 
 ## Extremes
 - Every argument empty (placeholder box: printed or not?), one letter, tall, deep, many levels.
@@ -80,13 +81,16 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 9. Where do limits go, for `m:limLoc`, `m:intLim`, `m:naryLim`, inline and display, and how large is the operator?
 10. What widths, gaps and baselines do matrices and equation arrays have, for each rule?
 11. How does `m:maxDist`, `m:objDist`, `&` and `m:aln` spread space?
-12. What do box, bordered box and phantom do with each setting?
-13. Where does an equation break, in which order of preference; where do next lines start; what do `m:brkBin`, `m:brkBinSub`, `m:brk`, `m:wrapIndent` and `m:wrapRight` do?
-14. Where does a display equation stand for each `m:jc`, with indents, margins, `m:dispDef`, several equations, and numbers by `#`?
+12. What does each setting of the box (`m:opEmu`, `m:noBreak`, `m:diff`, `m:brk`, `m:aln`) change in spacing and breaks?
+13. Where does an equation break, inline and on its own line, in which order of preference, and where do next lines start?
+14. Where does a display equation stand for each `m:jc`, with indents, margins, `m:dispDef`, several equations, and numbers by `#`, also when equation and number don't fit side by side?
 15. Which line height and baseline does an equation give, inline and display, with every line spacing and with the grid?
 16. What does a font without `MATH` table, or a missing one, give?
 17. How are placeholders, hidden limits and empty arguments printed?
 18. How are colour, highlight, underline, strike, tracked changes and text effects drawn on structures?
 19. How are spaces and invisible signs treated, and where does automatic spacing end at normal text?
 20. Is display style changed in cells, text boxes, notes, or next to text?
-21. Do right-to-left paragraphs or Arabic text change an equation's direction?
+21. Do right-to-left paragraphs or Arabic text change an equation's direction? Are roots, integrals, brackets and scripts mirrored, and with the font's `rtlm` forms?
+22. What do `m:brkBin`, `m:brkBinSub`, `m:brk`, `m:wrapIndent` and `m:wrapRight` change at a break?
+23. How thick and how far from its contents is the line of a bordered box, with each side hidden and each strike?
+24. How wide and high is a phantom, for each of its settings?

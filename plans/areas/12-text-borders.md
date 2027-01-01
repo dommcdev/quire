@@ -4,7 +4,7 @@ A box around words, and colour behind them. The same on paragraphs: [22](22-para
 ## Settings
 - **Border** `w:bdr` (1% of documents), one setting for all four sides:
   - `w:val`: `nil`, `none`, `single`, `thick`, `double`, `dotted`, `dashed`, `dotDash`, `dotDotDash`, `triple`, `thinThickSmallGap`, `thickThinSmallGap`, `thinThickThinSmallGap`, `thinThickMediumGap`, `thickThinMediumGap`, `thinThickThinMediumGap`, `thinThickLargeGap`, `thickThinLargeGap`, `thinThickThinLargeGap`, `wave`, `doubleWave`, `dashSmallGap`, `dashDotStroked`, `threeDEmboss`, `threeDEngrave`, `outset`, `inset` (the last two are drawn as single, by Microsoft's notes)
-  - `w:sz` eighths of a point 2 to 96, `w:space` points 0 to 31, both 0 if absent
+  - `w:sz` eighths of a point 2 to 96 (picture borders: whole points 1 to 31), `w:space` points 0 to 31, both 0 if absent
   - `w:color` RGB or `auto`, `w:themeColor`, `w:themeTint`, `w:themeShade`, `w:shadow`, `w:frame`
   - Picture borders, meant for pages, are legal here too:
     `apples`, `archedScallops`, `babyPacifier`, `babyRattle`, `balloons3Colors`, `balloonsHotAir`, `basicBlackDashes`, `basicBlackDots`, `basicBlackSquares`, `basicThinLines`, `basicWhiteDashes`, `basicWhiteDots`, `basicWhiteSquares`, `basicWideInline`, `basicWideMidline`, `basicWideOutline`, `bats`, `birds`, `birdsFlight`, `cabins`, `cakeSlice`, `candyCorn`, `celticKnotwork`, `certificateBanner`, `chainLink`, `champagneBottle`, `checkedBarBlack`, `checkedBarColor`, `checkered`, `christmasTree`, `circlesLines`, `circlesRectangles`, `classicalWave`, `clocks`, `compass`, `confetti`, `confettiGrays`, `confettiOutline`, `confettiStreamers`, `confettiWhite`, `cornerTriangles`, `couponCutoutDashes`, `couponCutoutDots`, `crazyMaze`, `creaturesButterfly`, `creaturesFish`, `creaturesInsects`, `creaturesLadyBug`, `crossStitch`, `cup`, `decoArch`, `decoArchColor`, `decoBlocks`, `diamondsGray`, `doubleD`, `doubleDiamonds`, `earth1`, `earth2`, `eclipsingSquares1`, `eclipsingSquares2`, `eggsBlack`, `fans`, `film`, `firecrackers`, `flowersBlockPrint`, `flowersDaisies`, `flowersModern1`, `flowersModern2`, `flowersPansy`, `flowersRedRose`, `flowersRoses`, `flowersTeacup`, `flowersTiny`, `gems`, `gingerbreadMan`, `gradient`, `handmade1`, `handmade2`, `heartBalloon`, `heartGray`, `hearts`, `heebieJeebies`, `holly`, `houseFunky`, `hypnotic`, `iceCreamCones`, `lightBulb`, `lightning1`, `lightning2`, `mapPins`, `mapleLeaf`, `mapleMuffins`, `marquee`, `marqueeToothed`, `moons`, `mosaic`, `musicNotes`, `northwest`, `ovals`, `packages`, `palmsBlack`, `palmsColor`, `paperClips`, `papyrus`, `partyFavor`, `partyGlass`, `pencils`, `people`, `peopleWaving`, `peopleHats`, `poinsettias`, `postageStamp`, `pumpkin1`, `pushPinNote2`, `pushPinNote1`, `pyramids`, `pyramidsAbove`, `quadrants`, `rings`, `safari`, `sawtooth`, `sawtoothGray`, `scaredCat`, `seattle`, `shadowedSquares`, `sharksTeeth`, `shorebirdTracks`, `skyrocket`, `snowflakeFancy`, `snowflakes`, `sombrero`, `southwest`, `stars`, `starsTop`, `stars3d`, `starsBlack`, `starsShadowed`, `sun`, `swirligig`, `tornPaper`, `tornPaperBlack`, `trees`, `triangleParty`, `triangles`, `tribal1`, `tribal2`, `tribal3`, `tribal4`, `tribal5`, `tribal6`, `triangle1`, `triangle2`, `triangleCircle1`, `triangleCircle2`, `shapes1`, `shapes2`, `twistedLines1`, `twistedLines2`, `vine`, `waveline`, `weavingAngles`, `weavingBraid`, `weavingRibbon`, `weavingStrips`, `whiteFlowers`, `woodwork`, `xIllusions`, `zanyTriangles`, `zigZag`, `zigZagStitch`, `earth3`
@@ -21,13 +21,15 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Line height (20), line breaks (15), paragraph borders and shading (22), cell shading (33), automatic text colour (11), raised text (8), letter spacing (10), tabs (19), right-to-left (64), vertical text (63), cuts in the PDF: spaces in bordered text stand alone (6).
 
+17 boxed spaces in stretched lines. Also 13, 23, 48, as their entries say.
+
 ## Extremes
 Widest line and largest distance on one letter; a box over three lines and over a page end; two boxes side by side; 0, 1, 97 and 255 as size, 32 as distance; box on spaces, a tab, a picture, a whole paragraph; lines of exact height lower than the box; every side near the margin, and in a narrow cell.
 
 ## Questions for step 2
 1. How much width do border and distance add, at the start, the end and a line break?
 2. Do they make the line taller, and by which height is the box drawn?
-3. Which neighbouring runs share a box? A fill?
+3. Which neighbouring runs share a box? A fill? Also across a paragraph's end?
 4. How are double, triple, thick-thin, wave, 3-D and picture borders drawn on text?
 5. What do `w:shadow` and `w:frame` do? Notes say `none` with `w:frame` still changes how spaces are cut.
 6. How are the 38 patterns drawn, and is it the same as on paragraphs?

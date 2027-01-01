@@ -23,6 +23,7 @@ Styles with `w:type` table and their base styles; switched on per table and per 
 ## Works together with
 - [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [33](33-cell-shading.md), [35](35-tables-across-pages.md): everything above feeds them. [31](31-merged-cells.md): condition of a merged or uneven cell. [36](36-nested-tables.md): does the outer style reach the inner table. [61](61-tracked-changes-comments.md): inserted and deleted rows in the band count. 64: first column in right-to-left tables. 6, 7, 11, 18, 20, 21: text and paragraph settings coming from the style.
 - 2, 3: `overrideTableStyleFontSizeAndJustification`, `differentiateMultirowTableHeaders`, `useWord2002TableStyleRules`, `allowSpaceOfSameStyleInTable`.
+- 27 text formatting of a condition on a list's number. Also 25, 49, as their entries say.
 
 ## Extremes
 - Table of one row, one column, one cell with all conditions on; header row of several rows; only bands of 3 with 1, 2, 4 and 7 rows.
@@ -40,7 +41,8 @@ Styles with `w:type` table and their base styles; switched on per table and per 
 7. Are band sizes of 0 and absent the same, and do they match Microsoft's note?
 8. What counts when the style ID is missing, unknown, or of another type?
 9. Do borders from a condition (inside lines, outer lines) apply to the region's edge or to each cell?
-10. What does `useWord2002TableStyleRules` change?
+10. What does `useWord2002TableStyleRules` change: borders, margins, text formatting against Normal, order of conditions?
 11. Are bands counted again on a new page or after a repeated header?
 12. Do toggles such as bold behave as in Word 2016 or as before in the reference version?
 13. Does a directly following table with the same style continue the bands?
+14. Style B is based on A and both have the same condition: are they joined setting by setting or does B's replace A's? Does B's own text formatting beat A's condition?

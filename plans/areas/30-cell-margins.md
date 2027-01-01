@@ -22,6 +22,7 @@ Dialogs: Cell Options ("Same as the whole table", four margins, "Wrap text", "Fi
 - [32](32-table-borders.md): half the border stands inside the margin; spacing separates borders and changes conflicts. [33](33-cell-shading.md): table shading shows only in the spacing. [28](28-table-widths.md): margins and spacing in the minimum width and the table's left edge. [35](35-tables-across-pages.md): margins repeated at a page cut. [31](31-merged-cells.md): alignment over merged rows. [38](38-turned-text.md): which side is "top" when text is turned. 64: left and right swap in right-to-left tables.
 - 18: negative paragraph indents reach into the margin. 10: letter scaling and `w:fitText` on runs. 49: floating object in a cell.
 - 3: `doNotVertAlignCellWithSp` (cells with a floating shape stay at the top).
+- Also 19, 20, 21, 22, 29, 34, 36, 66, 70, as their entries say.
 
 ## Extremes
 - Margins of 0, 1, 1440, more than half the cell, more than the whole cell, above 31680, negative, 65280; different in every cell of a row; only one side written; `w:start` and `w:left` both written.
@@ -31,7 +32,7 @@ Dialogs: Cell Options ("Same as the whole table", four margins, "Wrap text", "Fi
 - Places: body, header, text box, nested and floating tables. Modes 15 to 11.
 
 ## Questions for step 2
-1. In which order do cell, conditional style, style, exception and table margins override each other, side by side?
+1. In which order do cell, conditional style, style, exception and table margins override each other, side by side, and what if `w:left` and `w:start` are both there?
 2. Which margin does a merged cell use from its continuation cells?
 3. What is a cell's text width when the border is wider than its margin?
 4. What differs between `w:tblCellSpacing` 0 and none at all?

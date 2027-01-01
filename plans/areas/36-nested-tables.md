@@ -17,6 +17,7 @@ As for any table. Whether the outer table style's text settings, margins and con
 
 ## Works together with
 - [28](28-table-widths.md) both widths depend on each other; [29](29-row-heights.md), [30](30-cell-margins.md), [32](32-table-borders.md) inner borders beside outer borders; [33](33-cell-shading.md); [34](34-table-styles.md); [35](35-tables-across-pages.md); [38](38-turned-text.md) table inside a turned cell; [45](45-line-grid.md); 2, 3.
+- Also 37, 49, 70, as their entries say.
 
 ## Extremes
 - Depth 2, 3, 10 and the deepest Word allows; inner table wider than its cell, in a fixed, autofit, exact, merged or turned cell; as the only content, as first, in the middle, twice in a row; after hidden paragraphs; with the closing paragraph at 1 pt, 72 pt, with spacing, hidden, or not empty.
@@ -32,4 +33,4 @@ As for any table. Whether the outer table style's text settings, margins and con
 6. What reaches the inner table from the outer style, conditions, defaults and row exceptions?
 7. How do inner and outer borders and shading overlap when margins are 0?
 8. Does vertical alignment treat the inner table as one block?
-9. Is there a depth after which Word prints something else?
+9. At which depth does Word refuse the file, leave tables out or lay them out another way?

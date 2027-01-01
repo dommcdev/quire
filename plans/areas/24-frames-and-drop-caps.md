@@ -26,6 +26,8 @@ Paragraph, paragraph style (Word writes it there, though Microsoft's notes say i
 ## Works together with
 Paragraph borders (22), indents and spacing inside (18, 21), line height (20), page breaks (23), columns (42), tables beside and inside, floating objects (49, 50), headers, where page numbers often stand in frames (41), right-to-left (64), vertical text (38), footnotes, line numbers (44), mode.
 
+27 numbers in and beside frames. Also 07, 19, 39, 40, 70, as their entries say.
+
 ## Extremes
 Wider and higher than the page; 1 twip; 0; far outside the paper; x and y negative; ten frames at one place; a frame as the last thing in the document, before a table, a section or page break; in a cell, header, note, text box, column; empty; drop caps of 1, 2, 10 and 11 lines, of several letters, a picture or an empty paragraph, beside a paragraph shorter than the cap, on a page's last lines.
 
@@ -39,4 +41,6 @@ Wider and higher than the page; 1 twip; 0; far outside the paper; x and y negati
 7. What do two frames, or a frame and a floating object, do to each other, with and without `w:suppressOverlap`?
 8. How do borders, shading, distance and indents make it larger?
 9. What do the 12 text directions do in a frame?
-10. Breaks inside frames, with and without the old option?
+10. What do a line, column and page break and `w:pageBreakBefore` do inside a frame, with and without `w:showBreaksInFrames`: split it, push text out, nothing?
+11. What is cut off in a frame of exact height, and what happens to lines, borders and pictures that don't fit?
+12. Do numbered paragraphs in a frame count with the list around it, and where do number and text stand beside a frame and right after a drop cap?
