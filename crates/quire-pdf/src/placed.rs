@@ -34,6 +34,8 @@ pub struct Run<'a> {
     pub skew: f32,
     /// Word draws it itself when the font has no bold face: fill and stroke.
     pub embolden: bool,
+    /// It has Word 2010 text effects or is in a group's text box: `Page::effect_size` has its size.
+    pub effects: bool,
     pub paint: Fill,
 }
 
@@ -75,7 +77,7 @@ impl Glyph for Out {
 pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
     let number = |v: String| v.parse::<f32>().unwrap_or_default();
     let (widths, advances): (Vec<_>, Vec<_>) = run.glyphs.iter().map(|g| (g.width, g.advance)).unzip();
-    let size = page.text_size(run.em);
+    let size = if run.effects { page.effect_size(run.em, run.at.1) } else { page.text_size(run.em) };
     let mut adjust = Vec::new();
     let spacing = number(pdf::number(pdf::text_op(&widths, &advances, size, &mut adjust).into(), 3));
     let glyphs: Vec<Out> = run

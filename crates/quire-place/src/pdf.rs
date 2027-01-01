@@ -43,12 +43,21 @@ impl Scale {
 
     /// Dots to 1/3000 inch.
     fn units(self, dot: i32) -> i32 {
-        let sixteenths = match self {
+        whole(self.sixteenths(dot))
+    }
+
+    fn sixteenths(self, dot: i32) -> i32 {
+        let exact = match self {
             Self::Single(s) => (dot as f32 * s * 16.0) as f64,
             Self::Double(s) => dot as f64 * s * 16.0,
         };
-        ((sixteenths + 0.5).floor() / 16.0 + 0.5).floor() as i32
+        (exact + 0.5).floor() as i32
     }
+}
+
+/// Sixteenths to the nearest whole number, halves up.
+fn whole(sixteenths: i32) -> i32 {
+    (sixteenths + 8).div_euclid(16)
 }
 
 /// Standard printer paper forms, portrait: paper size (twips), then the printer's dots and whole
@@ -140,6 +149,14 @@ impl Page {
     /// units like the text origin. A 48-point em is 48.024 pt on A6 landscape, for example.
     pub fn text_size(&self, em: i32) -> f32 {
         self.down.units(em) as f32 / 3000.0 * 72.0
+    }
+
+    /// The same for text with Word 2010 effects, also ones that show nothing, and in a group's text boxes:
+    /// from its baseline to the baseline plus the em, each in sixteenths of a unit first. Some lines are
+    /// 1/3000 inch larger for it (391 text operations in Word's PDFs of 28 real documents; charts differ).
+    pub fn effect_size(&self, em: i32, baseline: i32) -> f32 {
+        let at = self.down.sixteenths(baseline);
+        (whole(at + self.down.sixteenths(em)) - whole(at)) as f32 / 3000.0 * 72.0
     }
 
     /// A bar from `left` to `right` and `top` to `bottom`, as `re` has it: its lower left corner, width and

@@ -567,3 +567,16 @@ fn font_em_uses_the_printer_forms_vertical_scale() {
     let a4 = pdf::Page::new(11906.0, 16838.0);
     assert_eq!(pdf::number(a4.text_size(4167).into(), 5), "500.11");
 }
+
+#[test]
+fn text_with_effects_is_sized_from_its_baseline() {
+    // Word's 11 and 10 pt lines under a `w14:textOutline` that draws nothing, on A4 (`bf9486024955`).
+    let a4 = pdf::Page::new(11906.0, 16838.0);
+    assert_eq!(pdf::number(a4.effect_size(92, 687).into(), 5), "11.064");
+    assert_eq!(pdf::number(a4.effect_size(92, 874).into(), 5), "11.04");
+    assert_eq!(pdf::number(a4.effect_size(83, 3579).into(), 5), "9.984");
+    // A group's text box on a landscape page (`FDO74774`), where whole units alone would give 12 pt.
+    let landscape = pdf::Page::new_oriented(16838.0, 11906.0, true);
+    assert_eq!(pdf::number(landscape.effect_size(100, 373).into(), 5), "12.024");
+    assert_eq!(pdf::number(landscape.text_size(100).into(), 5), "12");
+}

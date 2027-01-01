@@ -58,6 +58,8 @@ pub struct TextEffects {
     pub fill: Option<TextFill>,
     /// Its glow, blurred shadow and reflection.
     pub soft: crate::SoftEffects,
+    /// The run has an effect of Word 2010 (`w14:textOutline`, ...), even one that shows nothing.
+    pub modern: bool,
 }
 
 impl TextEffects {
@@ -3801,6 +3803,7 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
         },
         fill: c.text_fill.clone(),
         soft,
+        modern: c.text_stroke.is_some() || c.text_shadow.is_some() || c.text_fill.is_some() || c.text_glow.is_some() || c.text_reflection.is_some(),
     }
 }
 
