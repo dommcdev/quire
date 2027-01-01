@@ -555,9 +555,13 @@ pub struct Band {
 }
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
-/// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits after indenting and the column gap is at least 18 pt. Legacy Word
-/// can split the word on a single open side. Move past polygons by `step`.
+/// horizontal spans `(left, right)` in left-to-right order. The first span that could take text
+/// is usable when the line's first word (`need` wide) fits after indenting; a later span is
+/// checked against the word that reaches it, when it does, so it is kept here however wide that
+/// first word is (measured in Word: a 23.6 pt gap right of a frame takes `over` on a line
+/// starting with a wider word, and the same gap is skipped when the word reaching it is wider
+/// than the gap). The column gap is at least 18 pt. Legacy Word can split the word on a single
+/// open side. Move past polygons by `step`.
 ///
 /// Text frames partition the column first: a gap between frames, or between a frame and
 /// either edge of the column, holds text only when it is at least 72 pt wide before
@@ -635,6 +639,10 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
         // Before Word 2013 an indent can consume the entire open side.
         // The first character still goes there, even if it overflows.
         let split = legacy && column.is_some() && segs.len() == 1;
+        // Only the first span that could take text is checked against the line's first word
+        // (see above), unless only the widest span is used, when that word must fit it.
+        let mut first = true;
+        let largest = over.iter().any(|b| b.largest_only);
         segs.retain_mut(|(a, c)| {
             let (seg_a, seg_c) = (*a, *c);
             let gap = c.min(column.unwrap_or(f32::INFINITY)) - a.max(0.0);
@@ -645,7 +653,16 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
             }
             // The span must lie in a frame gap that holds text.
             let in_frame_gap = frames.is_empty() || frame_gaps.iter().any(|&(ga, gc)| seg_a.max(0.0) >= ga - EPS && seg_c.min(width) <= gc + EPS);
-            in_frame_gap && gap >= 18.0_f32.min(hi - lo) && (split || *c > *a && *c - *a >= min_w)
+            if !(in_frame_gap && gap >= 18.0_f32.min(hi - lo) && (split || *c > *a)) {
+                return false;
+            }
+            if largest || first {
+                if !(split || *c - *a >= min_w) {
+                    return false;
+                }
+                first = false;
+            }
+            true
         });
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
@@ -1339,10 +1356,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         break;
                     }
                     // Word 2013+ justification space compression keeps an overflowing word on the
-                    // line when shrinking the spaces after the last tab absorbs the overflow.
+                    // line when shrinking the spaces after the last tab absorbs the overflow. Each
+                    // part of a line beside an object squeezes by itself, not only the last part
+                    // (measured in Word: justified text beside frames, where the part left of a
+                    // frame takes one word more than it holds).
                     if geom.align == Align::Justify
                         && geom.compress_justify
-                        && !has_more_segs
                         && j > seg_start
                         && last_break.is_some_and(|b| b > seg_start)
                     {
@@ -1506,7 +1525,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 && range.end > range.start
                 && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
             // A paragraph's last line is packed as the others are (measured in Word).
-            let packed = free < -FIT && geom.compress_justify && seg_ranges.len() == 1 && hung.is_none();
+            let packed = free < -FIT && geom.compress_justify && hung.is_none();
             // Where the drawn advances exceed the fitted ones, Word takes the
             // excess out of spaces even on a left-aligned line.
             let tighten = free < -FIT && align == Align::Left && !shaped.wrap_kerns.is_empty()
@@ -1588,6 +1607,20 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         add += wider;
                     }
                     seg_right += whole_units(add);
+                } else if spaces + gaps == 0 && idx > 0 && free > 0 && !geom.legacy && content_end > s_start && !(geom.east_asian && (after_tab..content_end).any(wide)) {
+                    // From Word 2013, a justified part of a line after an object, with no
+                    // space to stretch, stands at its right edge, or centred between two
+                    // objects; the first part stands at its left edge, and before Word 2013
+                    // every part does (measured in Word: single words right of a frame end
+                    // on the column's edge, and single words between two frames are centred
+                    // in the gap, in justified text in mode 15 and in columns; a single word
+                    // right of a picture in a document with no compatibility mode stays at
+                    // the left edge).
+                    let shift = if idx + 1 == seg_ranges.len() { free } else { free / 2 };
+                    for k in s_start..s_end {
+                        xs[k] += shift;
+                    }
+                    seg_right += shift;
                 } else if spaces + gaps > 0 {
                     // In Word 2013+ unequal spaces shrink in proportion to their
                     // widths. They grow the same way up to half their width,
@@ -2191,6 +2224,19 @@ mod tests {
         let frame = Band { right: 90.0, ..band(0.0, true) };
         let pic = Band { right: 198.0, ..band(108.0, false) };
         assert_eq!(spans(&[frame, pic], true), vec![(90.0, 108.0), (198.0, 468.0)]);
+    }
+
+    /// A later span is checked against the word that reaches it, not the line's first
+    /// word (see `line_spans`): with a first word 30 pt wide, an 18 pt span after a wide
+    /// one is kept, but an 18 pt first span is not, and the word is checked against the
+    /// next span instead.
+    #[test]
+    fn a_later_span_is_not_checked_against_the_lines_first_word() {
+        let band = |left: f32, right: f32| Band { top: 0.0, bottom: 72.0, left, right, largest_only: false, poly: false, frame: false, column: 0.0 };
+        let spans = |bands: &[Band]| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 30.0, false).1;
+        assert_eq!(spans(&[band(200.0, 450.0)]), vec![(0.0, 200.0), (450.0, 468.0)]);
+        assert_eq!(spans(&[band(18.0, 200.0)]), vec![(200.0, 468.0)]);
+        assert_eq!(spans(&[band(18.0, 40.0), band(70.0, 450.0)]), vec![(40.0, 70.0), (450.0, 468.0)]);
     }
 
     #[test]
