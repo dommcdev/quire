@@ -1238,6 +1238,12 @@ fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (L
     }
     let mut lvl_chars = CharProps::default();
     apply_chp(&mut lvl_chars, chpx, fonts);
+    if format == NumFormat::Bullet {
+        // A bullet is bold or italic only by its level, never by the paragraph mark, unlike in DOCX
+        // (all 13 real documents where the two differ).
+        lvl_chars.bold.get_or_insert(false);
+        lvl_chars.italic.get_or_insert(false);
+    }
     let font = match &lvl_chars.fonts.ascii {
         Some(FontRef::Name(n)) => Some(n.clone()),
         _ => None,
