@@ -29,12 +29,13 @@ A paragraph, its mark, a row, a page, a section's end or the last paragraph hidd
 
 ## Questions for step 2
 1. For each special character above, in each font: width, mark drawn, break allowed, stretched or not?
-2. How does `w:sym` choose font, size and fallback, and is the same code typed as text different?
+2. How do `w:sym` and `w16se:symEx` choose font, size and fallback, and is the same code typed as text different?
 3. Which characters become an empty box, which vanish, and from which font is the box?
 4. Does U+2011 look like `w:noBreakHyphen`, and U+00AD like `w:softHyphen`?
 5. What happens to spaces without `xml:space`, and to U+000A, U+0009 and others in `w:t`?
 6. What does a hidden mark join: spacing, borders, style, numbering of which paragraph? And `w:specVanish`?
 7. Is a hidden paragraph's space, number or border left? And a row's, cell's or note's?
-8. Does `w:webHidden` change print? Is text under `w15:collapsed` printed and counted? Does `w:view` change the PDF, `outline` above all?
+8. Does `w:webHidden` change print? Is text under `w15:collapsed` printed and counted?
 9. When does the yen sign appear?
 10. When do no-break spaces stretch? Earlier notes found documents both ways.
+11. Does `w:view` change the PDF, `outline` above all?

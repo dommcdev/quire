@@ -32,3 +32,4 @@ Page of 0.1 inch and of 22 inches; text below and right of 1,000 pt (fewer decim
 7. How does the PDF write numbers, and is that the same in both PDF qualities and in PDF/A?
 8. Does "Optimize character positioning for layout" change print or PDF, or only the screen?
 9. Is anything worked out in 32-bit numbers, so that results change far down a page?
+10. Does a page come out the same each time: opened, edited into that state, printed twice, after other documents, with the page further down laid out first?

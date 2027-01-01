@@ -45,7 +45,7 @@ Borders per section; background for the whole document.
 5. Which section's border prints on a shared page, and which page is "first"?
 6. When exactly does `w:alignBordersAndEdges` move or hide borders?
 7. What do shadow and 3-D frames draw?
-8. Is the background in the reference PDF, and does it cover the whole page?
+8. Is the background in the reference PDF, does it cover the whole page, and how are gradients, textures, patterns and pictures of `w:background` drawn?
 9. Is `w:displayBackgroundShape` needed for printing?
 10. Does `back` put the border behind shading and pictures?
 11. Do headers that push the body move a "text" border?

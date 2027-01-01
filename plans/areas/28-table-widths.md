@@ -55,3 +55,4 @@ Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:no
 12. What limits do 0 width, 22 in and 32767 run into, and what does Word print for values past them?
 13. Does a tracked change of grid or widths ([61](61-tracked-changes-comments.md)) print the old or new widths?
 14. Does `w:noWrap` differ between fixed and autofit tables, and with each kind of `w:tcW`?
+15. Two tables with nothing between them: when does Word join them, and what then of widths, borders, headers, bands and position?

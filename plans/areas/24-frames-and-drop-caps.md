@@ -40,3 +40,4 @@ Wider and higher than the page; 1 twip; 0; far outside the paper; x and y negati
 8. How do borders, shading, distance and indents make it larger?
 9. What do the 12 text directions do in a frame?
 10. Breaks inside frames, with and without the old option?
+11. What is cut off in a frame of exact height, and what happens to lines, borders and pictures that don't fit?

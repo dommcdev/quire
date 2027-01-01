@@ -10,6 +10,7 @@ Shared types: `w:CT_TrackChange/`, `w:CT_RunTrackChange/`, `w:CT_Markup/`, `w:CT
 - **Around controls**: `w:customXmlInsRangeStart`, `w:customXmlInsRangeEnd`, `w:customXmlDelRangeStart`, `w:customXmlDelRangeEnd`, `w:customXmlMoveFromRangeStart`, `w:customXmlMoveFromRangeEnd`, `w:customXmlMoveToRangeStart`, `w:customXmlMoveToRangeEnd`.
 - **Editing conflicts**: `w14:conflictMode` `w14:val` `true`, `false`, `1`, `0`; `w14:conflictIns`, `w14:conflictDel`, `w14:customXmlConflictInsRangeStart`, `w14:customXmlConflictInsRangeEnd`, `w14:customXmlConflictDelRangeStart`, `w14:customXmlConflictDelRangeEnd`.
 - **Comments**, `w:comments`, `w:comment` with `w:initials` (at most 9), `w:author`; `w:commentRangeStart`, `w:commentRangeEnd`, `w:commentReference`, `w:annotationRef`. Ignored in headers, notes and text boxes. Replies and done: `w15:commentsEx`, `w15:commentEx` (`w15:paraId`, `w15:paraIdParent`, `w15:done`), `w14:paraId` on `w:p`, `w16cid:commentsIds`, `w16cid:commentId` (`w16cid:paraId`, `w16cid:durableId`), `w16cex:commentsExtensible`, `w16cex:commentExtensible` (`w16cex:durableId`, `w16cex:dateUtc`, `w16cex:intelligentPlaceholder`).
+- **Tasks on comments**, `t:Tasks` > `t:Task`: `t:Comment`, `t:Assign` with `userName`, `t:SetTitle` `title`, `t:Schedule` `startDate` `dueDate`, `t:Progress` `percentComplete`, `t:Priority` `value`.
 - **People**, `w15:people`, `w15:person` `w15:author`, `w15:presenceInfo` `w15:providerId`, `w15:userId`.
 - **What is shown**, `w:revisionView`: `w:markup`, `w:comments`, `w:insDel`, `w:formatting`, `w:inkAnnotations`: on, off. Absent: on.
 - **Recording**, `w:trackRevisions`, `w:doNotTrackMoves`, `w:doNotTrackFormatting`; `w:removePersonalInformation`, `w:removeDateAndTime` (names and dates vanish, so colours may change).
@@ -48,9 +49,10 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 8. How do bars beside changed lines stand with columns, tables, mirrored pages?
 9. How are comments laid out in the margin, with replies and done ones, and what if they don't fit?
 10. How are `w:cellIns`, `w:cellDel` and `w:cellMerge` laid out, in both cases?
-11. Do `w:proofErr`, `w:permStart`, comment marks and change ids split ligatures, kerning, or words?
+11. → [06](06-letter-positions.md), question 12.
 12. Is a move shown as such in tables and equations?
 13. Which old settings count for a page when "original" is printed?
 14. Do conflict marks print like normal changes?
 15. Does `w:removePersonalInformation` change colours?
 16. Does the locked reading layout for ink affect print?
+17. Does a printed comment show its task: who, until when, done?

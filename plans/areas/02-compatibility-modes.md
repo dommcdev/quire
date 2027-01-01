@@ -31,7 +31,9 @@ The same document in all five modes; 15 with every old option on; two `compatibi
 2. Is none really the same as 12 everywhere?
 3. For each area: which results differ between 11, 12, 14 and 15 when nothing else changes? This needs one common set of documents run in all modes.
 4. Does strict change anything beyond names and units: defaults, `w:val` of switches, percentages?
-5. Which `mc:Choice` does Word take, for which namespaces, and what does it do with unknown elements and with `w:smartTag`?
+5. Which `mc:Choice` does Word take, for which namespaces, nested ones and doubled ones too?
 6. Do `w:uiCompat97To2003` and `w:forceUpgrade` change layout?
 7. What does `altChunk` become for each kind of content, whose styles win, and which mode applies to it?
 8. Which mode does a template's, .docm's, flat XML's or ODT's content get?
+9. What does Word do with unknown elements, `w:smartTag`, a wrong order, doubled elements and damaged parts it repairs without a word?
+10. What does an old mode do with settings newer than itself: `w14:` effects, DrawingML shapes, charts, newer number formats?

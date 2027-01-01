@@ -1,0 +1,70 @@
+# Items the other files call "none" that might show on the page after all. An area here beats "none" there.
+
+# --- What may cut text into runs, and so move letters by a dot
+w:CT_Proof/*	6
+w:ST_Proof=*	6
+w:CT_OnOff/w:hideSpellingErrors	6
+w:CT_OnOff/w:hideGrammaticalErrors	6
+w:CT_Hyperlink/w:hyperlink@*	6,58
+a:CT_TextCharacterProperties/@:dirty	68
+a:CT_TextCharacterProperties/@:err	68
+a:CT_TextCharacterProperties/@:noProof	68
+a:CT_TextCharacterProperties/@:smtClean	68
+a:CT_TextCharacterProperties/@:smtId	68
+a:CT_TextCharacterProperties/@:bmk	68
+
+# --- A link's look in drawing text may depend on what it points to
+a:CT_Hyperlink/@r:id	68
+a:CT_Hyperlink/@:action	68
+a:CT_Hyperlink/@:invalidUrl	68
+a:CT_Hyperlink/a:hlinkMouseOver	68
+
+# --- "Word ignores it" and "Word shows it all the same" are claims to measure
+w:CT_OnOff/w:printFractionalCharacterWidth	4
+w:CT_Lvl/w:lvl@w:tentative	27
+w:CT_LongHexNumber/w:tmpl	27
+w:CT_LatentStyles/w:latentStyles	25
+w:CT_LatentStyles/w:latentStyles@w:count	25
+w:CT_LsdException/w:lsdException	25
+w:CT_LsdException/w:lsdException@w:name	25
+
+# --- Switched off, yet perhaps still taking room or used by the old-form copy of the drawing
+*/a14:hidden*	54
+
+# --- Locks that may keep proportions when Word works a size out again, or hold an object to its line
+a:CT_*Locking/*@:noChangeAspect	49
+a14:CT_ContentPartLocking/a14:cpLocks@:noChangeAspect	49
+a:CT_NonVisualPictureProperties/*@:preferRelativeResize	49
+o:CT_Lock/o:lock	49,57
+o:CT_Lock/o:lock@:aspectratio	49,57
+o:CT_Lock/o:lock@:text	57
+o:CT_Lock/o:lock@:shapetype	57
+wp:CT_Anchor/wp:anchor@:locked	49
+w10:CT_AnchorLock/*	48,49
+
+# --- Which old-form twin belongs to which drawing
+v:CT_*@o:spid	57
+
+# --- Shown instead of a picture that is missing
+a:CT_NonVisualDrawingProps/dsp:cNvPr@:descr	52,68
+a:CT_NonVisualDrawingProps/dgm14:cNvPr@:descr	52,68
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:descr	52,67
+
+# --- Online video and embeds: size and picture are open questions in area 69
+wp15:CT_WebVideoPr/*	69
+woe:CT_OEmbed/*	69
+aoe:CT_OEmbedShared/*	69
+
+# --- Tasks on comments, when comments are printed
+t:CT_Tasks/*	61
+t:CT_Task/t:Task	61
+t:CT_TaskUser/t:Assign	61
+t:CT_TaskUser/@:userName	61
+t:CT_TaskTitleEventInfo/*	61
+t:CT_TaskScheduleEventInfo/*	61
+t:CT_TaskProgressEventInfo/*	61
+t:CT_TaskPriorityEventInfo/*	61
+t:CT_CommentAnchor/*	61
+
+# --- Properties a content control can be linked to
+xsd:boolean/ap:*	60

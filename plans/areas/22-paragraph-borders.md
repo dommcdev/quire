@@ -45,4 +45,5 @@ Box taller than a page; widest line with largest distance; sizes 0, 1, 97, 255 a
 9. Values out of range or missing?
 10. What happens beside floating objects, frames and with numbers in a hanging indent?
 11. Which wins where paragraph, cell and run shading overlap?
-12. Are divisions' borders and margins printed, and do the two old options work?
+12. Are divisions' borders and margins printed, for paragraphs, lists and rows, and in which order with the paragraph's own?
+13. Do the two old options work, and in which mode?

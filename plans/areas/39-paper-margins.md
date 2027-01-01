@@ -47,8 +47,9 @@ Per section, except the arrangement, gutter at top and facing headers, which hol
 4. On which page side does mirroring start: page number, physical page, and after an inserted blank page?
 5. Where does the gutter go for every mix of `w:rtlGutter`, `w:gutterAtTop`, `w:mirrorMargins`, `w:bidi`?
 6. What exactly is a page for two-on-one and book fold: size, margins, rounding of the half, order of pages in the PDF?
-7. How does each text direction place lines, headers, footers, notes, page borders and floating objects?
+7. How does each text direction place lines, paragraphs and tables of the body?
 8. Do two sections with different direction on one page follow the first?
 9. Does the paper tray or the printer's margin change the layout in the reference setup?
-10. Does the saved view ever change a printed page?
+10. → [14](14-symbols.md), question 11.
 11. How are page sizes rounded in the PDF (A4 = 11906 × 16838 twips)?
+12. And headers, footers, notes, page borders and floating objects in a turned section?

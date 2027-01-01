@@ -74,3 +74,4 @@ Directly on the object. Insert and paste defaults in Word's options only decide 
 16. Does `wp:effectExtent` inside the wrap element count?
 17. Do widow and keep rules look at lines before or after wrapping?
 18. Do VML and DrawingML objects of the same size give the same lines?
+19. Which text boxes let text come close with `w:textboxTightWrap`, and what do `mso-wrap-mode` and `o:cliptowrap` do?

@@ -43,3 +43,4 @@ Direct on the table only; not in styles or row exceptions.
 10. Does a floating table in a header push the body text?
 11. What are `inline`, `inside` and `outside` downwards?
 12. Do repeated headers and can't-split rows work in floating tables?
+13. A floating table inside a cell or inside another floating table: what are `page`, `margin` and `text` there, which paragraphs make room, also earlier ones, and how does it split over pages?

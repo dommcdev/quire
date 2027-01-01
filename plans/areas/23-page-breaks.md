@@ -37,3 +37,4 @@ Page lower than one line; paragraph of 1, 2, 3 and 300 lines; 100 paragraphs all
 7. How do the rules work on a page with footnotes or objects anchored lower down?
 8. Does widow control count lines of two, and what about three-line paragraphs, pictures, and lines beside objects?
 9. Does the last page or column of a section follow other rules?
+10. After a break in the middle of a paragraph, what acts again on the new page: first-line indent, number, space before, borders? And what do hidden text or an anchor there leave behind?

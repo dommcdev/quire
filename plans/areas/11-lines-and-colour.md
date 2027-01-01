@@ -37,3 +37,4 @@ Underlined spaces only, tabs only, a whole empty line; 1 and 1638 pt; ten fonts 
 7. What rectangle does highlight cover for each line spacing, and which wins over shading?
 8. Do the four old options work, and `w:printColBlack` in a PDF?
 9. What do highlights in a style or numbering level do in a file that has them?
+10. Which shade does each highlight name have, in each mode?

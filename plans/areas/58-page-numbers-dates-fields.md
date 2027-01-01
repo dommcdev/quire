@@ -7,7 +7,7 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 **How a field is written**
 - **Short form**, `w:fldSimple`: `w:instr`, `w:fldLock`, `w:dirty`.
 - **Long form**, `w:fldChar` `w:fldCharType` `begin`, `separate`, `end`; `w:fldLock` (never update), `w:dirty` (update on opening): on, off. The code stands in `w:instrText` (deleted: `w:delInstrText`), with `xml:space` `default` or `preserve`; private data in `w:fldData`; also `w:dirty` as an element. Fields may nest and span paragraphs. Microsoft: at most 10 formatting switches and 10 others per field; space needed between name and arguments; the field name itself can't come from a nested field; a picture switch must come first.
-- **Link around fields**, `w:hyperlink`.
+- **Link around fields**, `w:hyperlink` `r:id` `w:anchor` `w:docLocation` `w:tgtFrame` `w:tooltip` `w:history`.
 - **Old page number mark**, `w:pgNum`, and old date marks `w:dayShort`, `w:dayLong`, `w:monthShort`, `w:monthLong`, `w:yearShort`, `w:yearLong`.
 - **Update all on opening**, `w:updateFields`: on, off (asks first).
 - **Decimal sign**, `w:decimalSymbol`. The list separator comes from the system.
@@ -78,8 +78,8 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 6. What does `NUMPAGES` do with a first page numbered 0 (Microsoft describes one less)?
 7. Does `ArabicDash` or a section's format carry over to `NUMPAGES`, `PAGEREF`, `SECTIONPAGES`?
 8. Which heading gives the chapter number on a page with none, and in which format?
-9. What does each date item print, per language and calendar, and for unknown items?
-10. What is the exact output of each `\*` and `\#` format at 0, negatives, fractions and large values?
+9. What does each date item print, per language, and for unknown items?
+10. What is the exact output of each `\*` format at 0, negatives, fractions and large values, and is it the same as in lists ([27](27-numbering.md), question 1)?
 11. How do `w:pgNum` and the old date marks print, and in which format?
 12. Exactly how does `ADVANCE` move text, and does it change line height, breaks, and the next lines?
 13. How does `EQ` draw each part, in which sizes and gaps?
@@ -87,6 +87,17 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 15. Does `MACROBUTTON` text print as ordinary text, and can it break over lines?
 16. What prints for merge fields with no data source, and for `w:viewMergedData`?
 17. Which fields does Word ignore inside others, and what prints then?
-18. Are included pictures and text taken from the file or loaded again?
+18. Is included or linked text, and a linked picture, taken from the file or loaded again?
 19. Which properties part wins if title or author stand in several places?
 20. Which fields print nothing but still take a place in the line (hidden marks, `PRIVATE`, `SET`, `ASK`)?
+21. What does each `\#` number picture give, with every sign, part and separator?
+22. How do the calendars and `\h`, `\s`, `\l` change a date?
+23. How does `=` work out a sum: order, rounding, cell references, empty and merged cells, and which error texts does it print?
+24. What do `IF`, `COMPARE`, `SET`, `ASK`, `FILLIN` and `QUOTE` print, with which look?
+25. Which numbers do `LISTNUM`, `AUTONUM`, `AUTONUMLGL`, `AUTONUMOUT` and `BIDIOUTLINE` print, do they count with the lists, and where does the text after them stand?
+26. Does `SYMBOL` print like `w:sym`, and what do its `\h` and `\s` do to the line?
+27. How is each type of custom property, and a variable, written out?
+28. When a page count changes the number of pages, how often does Word lay out again, and what stays?
+29. Is a saved result with several sizes, spaces, tabs, paragraphs, a table or a picture laid out as if it stood there without the field?
+30. Does `PRINT` draw anything in the PDF?
+31. Do `w:hyperlink` and the field `HYPERLINK` print alike, whatever and wherever they point, and does the link add a visible frame in the PDF?

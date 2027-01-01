@@ -64,7 +64,7 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 2. What is drawn for crops of 100% or more, and with tiling?
 3. How is a turned picture placed and how do its corners round? Which mode rounds which box?
 4. In which order do flip, turn, crop and group changes act?
-5. What is the exact arithmetic of `a:lum`, `a:grayscl`, `a:biLevel`, `a:duotone`, `a:clrChange`, `a:clrRepl`, `a:alphaModFix` and each other change, and of pairs of them?
+5. What is the exact arithmetic of `a:lum`, `a:grayscl`, `a:biLevel` and `a:duotone`?
 6. Does the order of children of `a:blip` matter?
 7. What do `gain`, `blacklevel`, `gamma`, `chromakey`, `grayscale`, `bilevel`, `embosscolor` and `recolortarget` do in Word?
 8. Does Word ever work out an artistic effect again, or is the saved picture always what prints? Also when `visible` is false?
@@ -75,3 +75,5 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 13. How is a picture cut to a shape: by a clip path or a mask? What about its fill (`a:solidFill`) behind transparent parts?
 14. Which changes stop Word from keeping palettes, 1-bit or JPEG data?
 15. What do `a:tint`, `a:hsl`, `a:blur` and `a:fillOverlay` do inside `a:blip`, if anything?
+16. The same for `a:clrChange`, `a:clrRepl`, `a:alphaModFix` and the other `a:alpha…` changes?
+17. What do two or more changes give together, and where is each rounded?

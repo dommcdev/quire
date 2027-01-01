@@ -13,7 +13,9 @@ Documents: 36% have a floating object; 24% in front of text, 11% behind it. Offs
 - Size relative to the page, `wp14:sizeRelH` `relativeFrom` (margin, page, leftMargin, rightMargin, insideMargin, outsideMargin) with `wp14:pctWidth`; `wp14:sizeRelV` `relativeFrom` (margin, page, topMargin, bottomMargin, insideMargin, outsideMargin) with `wp14:pctHeight`. 0 means not relative. MS-ODRAWXML: Word 2010 takes only positive values.
 - Order: `relativeHeight` (0 to 4294967295), `behindDoc` (true, false).
 - `layoutInCell` (true, false), `allowOverlap` (true, false), `hidden` (true, false); `wp:docPr` `id`, `hidden`. All but `hidden` are required in the schema.
-- "Lock anchor" (`locked`) only matters while dragging. "Move object with text" is not a setting of its own: it switches between paragraph and page references.
+- "Lock anchor", `locked` (VML `w10:anchorlock`): said to matter only while dragging.
+- Keep proportions: `noChangeAspect` on the locks (`a:picLocks`, `a:spLocks`, `a:grpSpLocks`, `a:cxnSpLocks`, `a:graphicFrameLocks`, `a14:cpLocks`), `preferRelativeResize`, VML `o:lock` `aspectratio`.
+- "Move object with text" is not a setting of its own: it switches between paragraph and page references.
 - `w:drawing`, `a:graphic`, `a:graphicData` `uri`, as in 48.
 
 **VML** (`style` of `v:shape`, `v:group`, `v:rect` …)
@@ -65,7 +67,7 @@ Directly on the object; VML shape type (`v:shapetype`); document defaults for VM
 5. How do inside and outside work on odd and even pages, with and without mirrored margins, down the page too?
 6. How are relative sizes worked out and rounded, do they keep proportions, and do turned objects swap them?
 7. Does `simplePos` ever count?
-8. In a cell, what does each reference mean with `layoutInCell` on and off, per mode; does the row grow; where does the object go when the row splits?
+8. In a cell, what does each reference mean with `layoutInCell` on and off, per mode, and does the row grow?
 9. How does Word separate objects with `allowOverlap` off: who moves, where to, by how much, when there's no room, against objects of another kind or floating tables?
 10. Which objects does Word push back onto the page, and in which modes?
 11. Which page gets an object whose anchor line moves because of the object itself?
@@ -76,3 +78,6 @@ Directly on the object; VML shape type (`v:shapetype`); document defaults for VM
 16. What does `w:printBodyTextBeforeHeader` change?
 17. Which objects beyond the page are left out of the PDF, and which are cut?
 18. What place does an object get when its paragraph lies in a split row, a repeated header row, or a continued footnote?
+19. Do the proportion locks count when Word works out a relative size, or a size that disagrees with the shape's own?
+20. Does a locked anchor change the object's page or place?
+21. Where does an object go whose anchor stands after a page, column or line break in its paragraph?

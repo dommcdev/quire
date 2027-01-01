@@ -126,5 +126,5 @@ Properties on characters, paragraphs, rows (through the row-end mark), sections,
 14. Which special characters print something when they stand without their property?
 15. Does a converted .docx print exactly like its .doc? Where not?
 16. In .docx, when an `w:altChunk` or `w:subDoc` is present, what does Word print: the imported text, with which styles, sections and headers?
-17. Do div margins and borders of `w:webSettings` change paragraphs and rows that name them, in print?
+17. → [22](22-paragraph-borders.md), question 12.
 18. What prints for a document with a frameset?

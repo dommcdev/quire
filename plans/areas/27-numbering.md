@@ -15,6 +15,7 @@ Which number a paragraph gets, how it's written, and where it and the text stand
   - `w:pStyle`: the paragraph style tied to the level
   - `w:pPr`: only `w:ind`, `w:tabs` with `num` stops and `w:jc` (also `numTab`) count; `w:rPr`: the number's look
   - `w:legacy` with `w:legacySpace`, `w:legacyIndent`: lists from Word 6 and older (10 of 613 files)
+  - `w:tentative` on, and `w:tmpl` on the definition: said to matter only in the gallery
 - **Old options:** `w:doNotUseIndentAsNumberingTabStop` (305), `w:underlineTabInNumList` (42), `w:useNormalStyleForList` (303).
 - **Tracked change** `w:numberingChange` `w:original`, `w:author`, `w:date`, `w:dateUtc`, `w:id`: 61.
 - **Captions, pages, notes** use the same number formats: 47, 58, 59.
@@ -41,10 +42,11 @@ Numbers 0, 9, 10, 99, 100, 3999, 4000, 9999, 10000, 32767, 65535, 999999, 2^31; 
 3. Which paragraphs get no number, and which are skipped but counted?
 4. Where do number and text stand, for each alignment, suffix, indent and tab, and when the number is too wide?
 5. Which indent wins: level, style, direct, for each attribute, and for `w:numId` 0?
-6. Where do font, size, colour, bold, underline, capitals, hidden and effects of a number come from?
+6. Where do font, size, colour, bold, underline, capitals, raised position, hidden and effects of a number come from?
 7. Which settings of a level's `w:pPr` and `w:rPr` count besides those Microsoft names?
 8. How do `w:numStyleLink`, `w:styleLink`, `w:pStyle` and styles with `w:numPr` find the level? And two definitions with one `w:nsid`?
 9. What do `w:legacy` and the three old options do today?
 10. What do `w:isLgl`, `w:format` and broken `w:lvlText` give?
 11. Does `w:underlineTabInNumList` or the tab's own formatting show between number and text?
 12. Which spaces does a `space` suffix use, from which font?
+13. Do `w:multiLevelType`, `w:name`, `w:tmpl`, `w:tentative` or `w:start` left out change counting, indents or looks?

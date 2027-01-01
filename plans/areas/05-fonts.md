@@ -33,11 +33,11 @@ No font at all; empty and blank names; 31, 32 and 200 characters; a name with a 
 ## Questions for step 2
 1. Which of the four fonts does each Unicode block use, for each `w:hint`, language and Asian font? Is Microsoft's table right, and what about blocks it doesn't name?
 2. Does a character without letters of its own (space, punctuation, digits, marks) go with its neighbour?
-3. For a missing font: in what order do `w:altName`, Windows, panose, character set, family, pitch and the name itself count, and what is the result for each?
+3. For a missing font: in what order do `w:altName`, Windows, panose, `w:sig`, `w:notTrueType`, character set, family, pitch and the name itself count, and what is the result for each?
 4. For a missing character: which font, by block, language, font and position in a row?
 5. Which results depend on the session or the order of documents? What is the rule in a fresh session?
 6. Which names does Windows or Word treat as installed though no file has them?
-7. When is an embedded font used, and what if the letter isn't in it?
+7. When is an embedded font used, by which of its names is it found, which are refused (licence, damaged, a part only), and what if the letter isn't in it?
 8. How is the theme's font chosen: script, `w:themeFontLang`, the run's language, Windows' language?
 9. Does `w:characterSet` count in strict files?
 10. When is emoji drawn in colour, and in which font?

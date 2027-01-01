@@ -18,6 +18,7 @@ Documents: 27.6% have an inline picture, 1.1% an inline group, 0.9% an inline sh
 - `style`: `width`, `height` in pt, in, cm, mm, pc, px or EMU (no unit); `position:static` or none means inline; `mso-position-horizontal-relative:char` with `mso-position-vertical-relative:line` is how Word writes an inline group or canvas. Percent, em, ex and `auto` are not supported.
 - Own size for objects: `w:dxaOrig`, `w:dyaOrig` in twips (69).
 - Border around an inline picture: `w10:bordertop`, `w10:borderleft`, `w10:borderbottom`, `w10:borderright` (type `w10:CT_Border/`) with `type`, `width` (eighths of a point), `shadow`, and the colours `o:bordertopcolor`, `o:borderleftcolor`, `o:borderbottomcolor`, `o:borderrightcolor`. Types: none, single, thick, double, hairline, dot, dash, dotDash, dashDotDot, triple, thinThickSmall, thickThinSmall, thickBetweenThinSmall, thinThick, thickThin, thickBetweenThin, thinThickLarge, thickThinLarge, thickBetweenThinLarge, wave, doubleWave, dashedSmall, dashDotStroked, threeDEmboss, threeDEngrave, HTMLOutset, HTMLInset.
+- `w10:anchorlock`: Word writes it on inline groups, canvases and some objects.
 - The horizontal rule (`o:hr`) is in [57](57-vml-wordart-watermarks.md).
 
 **Run and paragraph around it** (`w:rPr`): `w:position` (raised or lowered picture), `w:vertAlign`, `w:sz` and font of the picture's run, `w:bdr`, `w:shd`, `w:highlight`, `w:u`, `w:strike`, `w:vanish`, `w:spacing`, `w:w`, `w:kern`, `w:rtl`.
@@ -59,7 +60,7 @@ Directly, or as old VML. Table cells, text boxes, headers, footers, footnotes, e
 1. For each way to write a size (DrawingML, VML, object, `.doc`), how do size on the page, room on the line and height of the line round?
 2. Does `a:ext` or `wp:extent` decide when they differ, and how is the picture fitted?
 3. Do `distT`, `distB`, `distL`, `distR` of `wp:inline` ever show?
-4. Where do `wp:effectExtent` values count: width, height above, height below, place? Negative ones too?
+4. Where do `wp:effectExtent` values, and the shadows of old shapes, count: width, height above, height below, place? Negative ones too?
 5. What height does a line get from picture, text, run font and paragraph mark, for every spacing rule and mode?
 6. How much of a picture shows in a line of exact height, and over what does it lie?
 7. Where may a line break next to a picture, and what happens to spaces there?
@@ -68,6 +69,7 @@ Directly, or as old VML. Table cells, text boxes, headers, footers, footnotes, e
 10. How are `w10:` and run borders around a picture drawn: inside or outside its size, and do they take room?
 11. What is printed for a missing, damaged, blocked or unknown picture, in which size, with which text?
 12. Do inline charts, groups, canvases, text boxes, ink and objects follow the same rules?
-13. Which of Choice and Fallback does Word take for each namespace, and when is `a:graphicData` with an unknown `uri` skipped?
+13. Which copy does Word take ([02](02-compatibility-modes.md), question 5), and when is `a:graphicData` with an unknown `uri` skipped?
 14. Does a hidden picture (`hidden`, `w:vanish`) keep any room?
 15. How does a picture count in a justified line, after each kind of tab, and in character-grid lines?
+16. Does `w10:anchorlock` change where an old shape stands?

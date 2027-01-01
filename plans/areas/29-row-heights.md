@@ -37,7 +37,8 @@ Direct on the row only. Table styles may not hold `w:trHeight`. The content's sp
 5. Is space before the first and after the last paragraph kept in every mode, and for automatic and contextual spacing?
 6. How high is a row with `w:hideMark` in one cell, in all, with borders, margins, a row height?
 7. Does a hidden row vanish with its borders, its merged cells and its place in banding? Does "print hidden text" bring it back? What if only its text is hidden?
-8. What does a page's line grid do to rows, per layout option?
+8. → [45](45-line-grid.md), question 8.
 9. How do floating objects and wrapped text inside a cell change the row height?
 10. What is the largest row Word lays out, per mode?
 11. What happens with an exact row and turned text, an equation, or a footnote reference?
+12. Do spacing, borders and numbers of the paragraphs in continuation cells of a merge count in the row's height, above all when a row has no other cells?

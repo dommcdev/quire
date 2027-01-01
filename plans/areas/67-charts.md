@@ -107,7 +107,7 @@ True or false settings: absent element = often false, element without `val` = tr
 
 ### P. Shapes drawn in a chart
 `c:userShapes` > `cdr:relSizeAnchor` (`cdr:from`, `cdr:to`) or `cdr:absSizeAnchor` (`cdr:from`, `cdr:ext` `cx` `cy`), `cdr:x`, `cdr:y` 0 to 1; `cdr:sp` `textlink` `fLocksText`, `cdr:txBody`, `cdr:cxnSp`, `cdr:pic`, `cdr:grpSp`, `cdr:graphicFrame`, `cdr:spPr`, `cdr:style`, `cdr:xfrm`; `cdr14:contentPart` (ink, 69; `cdr14:xfrm` `rot` `flipH` `flipV`, `cdr14:nvPr`).
-- Names and locks in `cdr:cNvPr`, `cdr:cNvSpPr` (`txBox`), `cdr:cNvCxnSpPr` and their holders `cdr:nvSpPr`, `cdr:nvCxnSpPr`, `cdr:nvPicPr`, `cdr:nvGraphicFramePr`, `cdr:nvGrpSpPr`, `cdr14:nvContentPartPr`, `cdr14:cNvPr`, `cdr14:cNvContentPartPr` (`isComment`): only `hidden` and `txBox` may matter. `cdr:grpSpPr` as in 56, `cdr:blipFill` `dpi` `rotWithShape` as in 51.
+- Names and locks in `cdr:cNvPr`, `cdr:cNvSpPr` (`txBox`), `cdr:cNvCxnSpPr` and their holders `cdr:nvSpPr`, `cdr:nvCxnSpPr`, `cdr:nvPicPr`, `cdr:nvGraphicFramePr`, `cdr:nvGrpSpPr`, `cdr14:nvContentPartPr`, `cdr14:cNvPr`, `cdr14:cNvContentPartPr` (`isComment`): only `hidden` and `txBox` may matter, and `descr` where a picture is missing. `cdr:grpSpPr` as in 56, `cdr:blipFill` `dpi` `rotWithShape` as in 51.
 
 ## Not in the file
 - The automatic layout: sizes and places of title, legend, axes, plot area; gaps; what gives way when there's no room.
@@ -165,15 +165,15 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 16. How large are bubbles; how is negative size shown?
 17. How do radar axes, labels and filled forms look?
 18. Which bands and colours do surfaces have?
-19. How are trendlines, their equations, and error bars computed, drawn and labelled?
-20. What does each marker look like at each size? How are picture fills stretched and stacked?
+19. How are trendlines and their equations computed, drawn and labelled?
+20. What does each marker look like at each size?
 21. Which kinds may be combined, and in which order are they drawn?
 
 **3-D (M)**
 22. What projection, size, light and colours do 3-D charts use, and is the result vector or pixels?
 
 **Newer kinds (N)**
-23. Does the reference Word draw all eight? How are treemap, sunburst, histogram, Pareto, box, waterfall, funnel and map laid out?
+23. Does the reference Word draw all eight? How are histogram, Pareto, box and whisker laid out?
 24. What is printed for a map without a network, and when is `fallbackImg` or the fallback used?
 
 **Styles and shapes (O, P)**
@@ -181,4 +181,8 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 26. Where do shapes drawn in a chart stand, and do they scale with it?
 27. Which schema defaults does Word really use when elements are absent or have no `val`?
 28. Does Word ever read the workbook or the formulas before printing?
-29. What does Word do with `mc:AlternateContent` and the extensions it doesn't know?
+29. What does Word do with extensions it doesn't know, and with a fallback ([02](02-compatibility-modes.md), question 5)?
+30. How are error bars computed and drawn?
+31. How are picture fills stretched and stacked?
+32. How are treemap and sunburst laid out and labelled?
+33. How are waterfall, funnel and map laid out?

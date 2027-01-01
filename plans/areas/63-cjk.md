@@ -51,10 +51,12 @@ A line of only signs; 20 opening brackets; a column one letter wide; a hanging s
 5. Where and how wide is the room beside Latin and digits, for all signs and symbols, in the middle, at line ends, run ends and fields?
 6. How are justified and distributed lines stretched, in mixed text too?
 7. Korean: breaks with `w:wordWrap` on and off, signs, widths, `w:displayHangulFixedWidth`?
-8. How do size, place and line height of ruby, emphasis marks and two-in-one follow from their settings, and can they break over lines?
+8. How do size, place and line height of ruby follow from its settings, and can it break over lines?
 9. Vertical writing: which letters turn in which font, and where are baseline, underline and marks?
 10. What does `w:lang` change in glyphs, and which font does a missing letter get?
 11. Does each old option work, in which mode?
 12. Which of two lists counts when custom, strict and alternate signs are all set?
 13. What do `w:topLinePunct` and `compressPunctuationAndJapaneseKana` squeeze?
 14. Are the results different with Japanese or Chinese Office or Windows?
+15. The same for emphasis marks, by sign, font and direction?
+16. The same for two lines in one and for sideways text?

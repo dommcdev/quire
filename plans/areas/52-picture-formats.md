@@ -61,15 +61,19 @@ On the picture, in the document settings, and in Word itself: Options > Advanced
 3. When does Word shrink a picture, to what size, by which method, for each colour kind?
 4. How does it choose between JPEG, Flate and raw, and between grey, RGB, palette and 1 bit?
 5. What exactly happens to transparency, in pixels and mask, when shrinking, recolouring and compressing?
-6. Which colour profiles, gamma values and rendering intents count, and how is CMYK, Lab and 16-bit colour converted?
+6. Which colour profiles, gamma values and rendering intents count?
 7. Is Exif or TIFF orientation followed? Which frame or page of a file with several is shown?
 8. When are two uses merged into one picture in the PDF, and at which size?
-9. For each metafile record and value: what is drawn in the PDF? Which make Word turn the file into pixels?
+9. For each EMF record and value: what is drawn in the PDF?
 10. When a file holds both EMF and EMF+, or an EMF inside a WMF, which is played?
 11. Where do frame, bounds, window and viewport put the drawing within its box?
 12. Which fonts, letter positions and replacements does text in metafiles get?
 13. Does Word print an SVG's vectors or its stand-in? Which SVG features are drawn?
 14. Do `cstate`, `dpi`, `a14:useLocalDpi`, `w14:defaultImageDpi` and `w:doNotAutoCompressPictures` change the PDF of a file that isn't saved again?
-15. What prints for a picture that is missing, damaged, blocked or only linked, and where does `descr` or `alt` show?
+15. → [48](48-inline-pictures.md), question 11. Where do `descr` and `alt` show, also inside charts and SmartArt?
 16. Do printing and exporting to PDF, "Standard" and "Minimum size" give different pixels?
 17. Are pictures in headers, bullets, fills, charts, equations' objects and page backgrounds treated the same?
+18. The same for each EMF+ record?
+19. The same for each WMF record?
+20. Which records make Word turn a metafile into pixels, or not show it at all?
+21. How is CMYK, Lab and 16-bit colour converted?

@@ -14,6 +14,7 @@ How the settings of a run or paragraph are found. What each setting does is in i
 - **Outline level** `w:outlineLvl` 0 to 9: no effect of its own, but contents lists use it; Microsoft: ignored in Heading 1 to 9.
 - **Template** `w:attachedTemplate` with `w:linkStyles`: styles are replaced by the template's on opening (1 of 613 files).
 - **Imported parts** `w:altChunk` with `w:altChunkPr`, `w:matchSrc`: keep the source's look.
+- **Built-in styles the file doesn't define**, `w:latentStyles` `w:count` with `w:lsdException` `w:name`: a list for the program, unless a paragraph names one of them.
 - Theme and styles of the glossary part are separate.
 
 ## Not in the file
@@ -40,11 +41,12 @@ Chain of 1, 11, 50 and 4,000 styles; a circle; every toggle at five levels; defa
 1. Exact order of levels for each setting, with a table style and numbering in play?
 2. Which settings join by attribute and which are replaced whole? One test for each attribute of each element.
 3. Toggles: result for every combination of levels, in each mode?
-4. What does Word use when something is missing: styles part, `w:docDefaults`, default style, style id, theme, language?
+4. What does Word use when something is missing or damaged: styles part, `w:docDefaults`, default style, style id, theme, language?
 5. Which built-in names bring behaviour or formatting that the file doesn't state?
-6. How do `w:rStyle` with a paragraph style's id, `w:pStyle` with a character style's id, doubled ids and circles behave?
+6. How do `w:rStyle` with a paragraph style's id (`w:link` or not), `w:pStyle` with a character style's id, doubled ids and circles behave?
 7. Does a style's name or id decide, with which case?
 8. When do `w:themeColor` and RGB, or theme font and name, conflict, and who wins across levels?
 9. Which values come from Windows through `sysClr`?
 10. Does `w:linkStyles` change a file opened read-only without its template?
 11. Which formatting does the paragraph mark pass to labels, empty lines and notes?
+12. Does a paragraph that names a built-in style the file doesn't define, listed in `w:latentStyles` or not, get Word's own version of it?

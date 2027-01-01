@@ -37,3 +37,5 @@ Default of 0, 1, 32767; stops at 0, negative, at the margin, one twip past it, p
 8. Tabs in centred, right-aligned and justified lines?
 9. Where are default stops counted from: margin, indent, cell, column, box? Negative side too?
 10. Do stops add up between table style, defaults, style, level and paragraph?
+11. Which spaces before the next tab count when a piece is set at a right, centred or decimal stop: plain, em, no-break, hidden?
+12. What do `num` stops, default stops of 0 and 32767 and more than 64 stops do?

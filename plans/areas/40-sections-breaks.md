@@ -36,13 +36,13 @@ Sections per paragraph and at the end of the body; page breaks anywhere in body 
 ## Questions for step 2
 1. Which differences turn a continuous section into a new page, and which are postponed?
 2. Which settings of two sections on one page come from the first, which from the last (notes, borders, header, line numbers, grid, margins)?
-3. Is space before kept after a page break, a section break, a natural page end, in each mode?
-4. On which page does the paragraph mark after a break stand, and does it take height?
-5. What does a page break do in each place where it isn't allowed?
+3. → [21](21-space-before-after.md), question 2.
+4. → [23](23-page-breaks.md), question 4.
+5. → [23](23-page-breaks.md), question 6. Also in field results, links, content controls and equations.
 6. When is the paragraph with the section end given no height?
 7. How does `nextColumn` act with other columns before, or none?
 8. Is an inserted blank page printed, counted, numbered, bordered, in the PDF too?
-9. Does text folded under a collapsed heading print?
-10. Is a justified line before a break stretched?
+9. → [14](14-symbols.md), question 8.
+10. → [17](17-alignment.md), question 3.
 11. Do floating objects and notes anchored before a continuous break limit the next section?
 12. How tall may the last empty line of a page be before Word starts a new page?

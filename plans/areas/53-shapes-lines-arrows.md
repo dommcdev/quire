@@ -76,4 +76,4 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 15. Is a free form filled by the even-odd or the winding rule?
 16. Do `a:spDef`, `a:lnDef` and `a:txDef` change shapes already in the file?
 17. Which scaling applies to line widths, dashes and heads in a scaled group?
-18. Does `bwMode` change anything on paper?
+18. → [51](51-crop-rotate-recolour.md), question 11.

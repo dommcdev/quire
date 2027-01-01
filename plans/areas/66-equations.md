@@ -81,7 +81,7 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 10. What widths, gaps and baselines do matrices and equation arrays have, for each rule?
 11. How does `m:maxDist`, `m:objDist`, `&` and `m:aln` spread space?
 12. What do box, bordered box and phantom do with each setting?
-13. Where does an equation break, in which order of preference; where do next lines start; what do `m:brkBin`, `m:brkBinSub`, `m:brk`, `m:wrapIndent` and `m:wrapRight` do?
+13. Where does an equation break, in which order of preference, and where do next lines start?
 14. Where does a display equation stand for each `m:jc`, with indents, margins, `m:dispDef`, several equations, and numbers by `#`?
 15. Which line height and baseline does an equation give, inline and display, with every line spacing and with the grid?
 16. What does a font without `MATH` table, or a missing one, give?
@@ -90,3 +90,4 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 19. How are spaces and invisible signs treated, and where does automatic spacing end at normal text?
 20. Is display style changed in cells, text boxes, notes, or next to text?
 21. Do right-to-left paragraphs or Arabic text change an equation's direction?
+22. What do `m:brkBin`, `m:brkBinSub`, `m:brk`, `m:wrapIndent` and `m:wrapRight` change at a break?

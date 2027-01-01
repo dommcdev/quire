@@ -29,9 +29,9 @@ Cell, conditional style, table style, row exception, table.
 
 ## Questions for step 2
 1. Exactly which rectangle is painted for each border style, width and mode?
-2. How does Word print each pattern in the PDF: picture tile, lines, mixed colour?
+2. Are patterns drawn as on paragraphs ([22](22-paragraph-borders.md), question 8), and where do they start in a cell?
 3. In which order do cell, conditions, style, exception and table shading apply, and do `nil` and `auto` stop the search?
-4. At what darkness does automatic text turn white, with patterns included?
+4. Does automatic text on a cell follow [11](11-lines-and-colour.md), question 4, with patterns, style shading and the cell around a nested table?
 5. Does shading hide a floating object behind the text, and a watermark?
 6. What is painted in cell spacing, skipped columns and the finished cells of a split row?
 7. Which shading does a cell merged down show on each row and page?

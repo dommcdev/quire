@@ -36,6 +36,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 **Diagrams and drawn tables of Word 2002 and 2003:** `v:group` `editas` (canvas, orgchart, radial, cycle, stacked, venn, bullseye) `o:tableproperties` `o:tablelimits`; `o:diagram` `dgmstyle` `autoformat` `reverse` `autolayout` `dgmscalex` `dgmscaley` (65536 = 1:1) `dgmfontsize` `constrainbounds` `dgmbasetextscale`; `o:relationtable` > `o:rel` `idsrc` `iddest` `idcntr`; rules for connected shapes `o:rules` > `o:r` `id` `type` (arc, callout, connector) `how` (top, middle, bottom, left, center, right) `idref` > `o:proxy` `start` `end` `idref` `connectloc`. Connection points `o:connecttype`: none, rect, segments, custom. The shapes are saved too: does Word lay them out again?
 
 **Other holders:** `w:movie` (a link in old files), `com14:compatSp` and `comp:legacyDrawing` (link a DrawingML object to its VML twin). Page size for backgrounds, `o:targetscreensize`: 544,376, 640,480, 720,512, 800,600, 1024,768, 1152,862.
+- Locks, `o:lock` `aspectratio` (49), `text`, `shapetype`: written on WordArt and shape types.
 
 **Document defaults:** `w:shapeDefaults` and `w:hdrShapeDefaults` (`w:CT_ShapeDefaults/`) hold `o:shapedefaults` `spidmax` `style` `fill` `fillcolor` `stroke` `strokecolor` `o:allowincell` `o:allowoverlap` `o:insetmode`; `o:shapelayout`; `o:colormru`, `o:colormenu` are menus only.
 
@@ -74,21 +75,24 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 
 ## Questions for step 2
 1. Does Word draw VML by its own path, or convert it to DrawingML first? Does a drawing print the same in both forms?
-2. How are VML formulas, paths, arcs and `limo` computed and rounded?
+2. How are VML formulas, paths, arcs, `limo`, `o:clippath` and `o:cliptowrap` computed and rounded?
 3. What does each built-in `o:spt` look like without a shape type, and with one that differs?
 4. Which fills are drawn for every `type`, `method`, `focus`, `angle`, `focusposition` and colour function?
 5. Which lines for every dash, style, join, cap, arrowhead, `insetpen`, and for single sides?
 6. What do each shadow `type`, `offset`, `matrix`, `origin` and `opacity` print?
 7. Which parts of `o:extrusion` and `o:skew` does Word still print, and how?
-8. How is text laid along the path for each old WordArt kind: size, spacing, alignment, kerning, `fitpath`, `fitshape`, `trim`, `xscale`, reversed, turned or same-height letters?
+8. How is text laid along the path for each old WordArt kind: size, spacing, alignment, kerning?
 9. How does each `prst` warp bend letters, for one and more lines and every handle value?
 10. Does warped text stay text in the PDF? With which outlines and line widths?
 11. How does `font-size:1pt` or a missing size choose the size of a watermark?
 12. Which pages and sections show the watermark, over what, and how is half transparency written?
 13. How wide, high, and where is a rule for each `o:hr*` setting; what line height does it take, and which colours does its shaded form use?
-14. What do `v:background`, `o:bwmode`, `o:bwpure`, `print` and `v:handles` do on paper?
+14. What do `v:background` and `print` do on paper? For `o:bwmode` and `o:bwpure` see [51](51-crop-rotate-recolour.md), question 11.
 15. What wins when attributes and child elements disagree?
 16. Does `o:callout` change a callout's shape on opening?
 17. When are `o:shapedefaults` used for shapes in the file?
 18. Does `o:diagram`, `o:rules` or `o:tableproperties` change the saved shapes?
 19. What do turned, mirrored and grouped WordArt look like?
+20. What do `fitpath`, `fitshape`, `trim`, `xscale`, reversed, turned and same-height letters change in old WordArt?
+21. Which twin is printed when `o:spid`, `com14:compatSp` or `comp:legacyDrawing` tie two copies together, and what do two shapes with one `o:spid` give?
+22. Do `o:lock` `text` and `shapetype` change how WordArt is drawn?

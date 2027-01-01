@@ -27,7 +27,7 @@ Widest line and largest distance on one letter; a box over three lines and over 
 ## Questions for step 2
 1. How much width do border and distance add, at the start, the end and a line break?
 2. Do they make the line taller, and by which height is the box drawn?
-3. Which neighbouring runs share a box? A fill?
+3. Which neighbouring runs share a box? A fill? Also across a paragraph's end?
 4. How are double, triple, thick-thin, wave, 3-D and picture borders drawn on text?
 5. What do `w:shadow` and `w:frame` do? Notes say `none` with `w:frame` still changes how spaces are cut.
 6. How are the 38 patterns drawn, and is it the same as on paragraphs?

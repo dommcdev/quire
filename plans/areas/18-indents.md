@@ -31,5 +31,5 @@ Tabs, numbers and bullets, alignment, borders (the box moves with the indents, 2
 4. What does mirroring do with each attribute, in both values of `doNotFlipMirrorIndents`, in columns, cells, boxes, headers and notes?
 5. When does `w:adjustRightInd` move the right edge, in which mode and alignment?
 6. How do indents behave beside floating objects, with and without `w:doNotSuppressIndentation`?
-7. Do divisions change indents, spacing or borders in print?
+7. → [22](22-paragraph-borders.md), question 12.
 8. Are half twips and dots rounded the same in every place and direction?

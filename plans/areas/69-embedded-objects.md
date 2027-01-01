@@ -30,7 +30,7 @@ Things Word shows by a stored picture or draws for another program: OLE objects,
 - Its attributes `liveFeedProps` (live camera) and VML `oleid` are in Microsoft's newest documents but not in our item list.
 - Animated models: `a3danim:embedAnim` `animId`, `a3danim:posterFrame` `frame`, `a3danim:animPr` and `aanim:animPr` `name` `length` `count` (or indefinite) `auto` `offset` `st` `end`: the still shown is the saved picture?
 
-**Others:** web video (`wp15:webVideoPr`) and add-in frames (`we:webextensionref`) are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF chunks (`w:altChunk`) are text, not objects.
+**Others:** web video (`wp15:webVideoPr` `embeddedHtml` `h` `w`), online content (`woe:oembed` `oEmbedUrl` `mediaType` `picLocksAutoForOEmbed`, `aoe:oembedShared` `srcUrl` `type`) and add-in frames (`we:webextensionref`) are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF chunks (`w:altChunk`) are text, not objects.
 
 ## Not in the file
 - Whether Word prints the stored picture, or asks the program or its own drawing (ink, controls) for a new one, also when nothing was activated.
@@ -72,6 +72,6 @@ On the object; its shape (crop, border, turn, wrapping); Word's Insert Object, P
 10. Does `isComment` ink print, and do ink comments in the margin?
 11. What prints for a 3-D model: always its picture? At which crop and size? What if it's missing?
 12. What prints for signature lines, before and after signing?
-13. How are web videos, add-in frames, movies and unknown graphics printed?
+13. How are web videos, online content, add-in frames, movies and unknown graphics printed: which picture, at whose size, with a play button?
 14. Is old ink (`o:ink`) drawn from its strokes?
 15. Are embedded charts and workbooks (Graph, Excel) printed from the picture, also with "Update" on?

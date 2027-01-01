@@ -33,11 +33,11 @@ Per section only.
 
 ## Questions for step 2
 1. By what procedure does Word balance, and does it differ by mode?
-2. Is balancing done when the next section starts on a new page, or has the same or another number of columns?
+2. Is balancing done when the next section starts on a new page or has the same or another number of columns, and on the last page of a section of several pages?
 3. What does a column break change in balancing?
 4. Where exactly is the line between columns: place, thickness, length, colour?
 5. How are equal widths rounded, and what gives when the sum doesn't fit?
-6. Is space before kept at the top of a column after a natural end and after a break?
+6. → [21](21-space-before-after.md), question 2.
 7. What does a column break do in a one-column section and in places where columns don't exist?
 8. How do floating objects, tables and notes change the height of balanced columns?
 9. Do unequal columns get balanced by height or by lines?

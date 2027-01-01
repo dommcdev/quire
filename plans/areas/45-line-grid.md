@@ -39,7 +39,7 @@ Grid per section; following it per paragraph, run, style, document defaults.
 4. How are letters set under `linesAndChars`: added to each letter, to East Asian only, to spaces, to punctuation?
 5. How do Latin words, digits, tabs and punctuation take units under `snapToChars`?
 6. Which size is the base of `w:charSpace` when Normal has none?
-7. What does `w:adjustRightInd` cut off, and when?
+7. → [18](18-indents.md), question 5.
 8. Does a grid act in cells, notes, headers, text boxes, per mode and option?
 9. What does a grid with no pitch do?
 10. Does line spacing in "multiple" multiply the pitch?

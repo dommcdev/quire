@@ -30,6 +30,7 @@ Colours and how they're changed; plain, gradient, pattern, picture fills; transp
 - Text: `a:flatTx` `z` keeps text flat.
 
 **Theme and style:** `a:fmtScheme` `name` with `a:fillStyleLst`, `a:effectStyleLst` (`a:effectStyle`), `a:bgFillStyleLst`; `a:style` or `wps:style` with `a:fillRef` and `a:effectRef` `idx` (0 none, 1 to 3, 1001 to 1003 for backgrounds) and a colour that replaces `phClr`. Underlines of drawing text: `a:uFill`, `a:uFillTx`.
+**Switched off:** `a14:hiddenFill`, `a14:hiddenLine` (`w`, `cap`, `cmpd`, `algn`), `a14:hiddenEffects`, `a14:hiddenScene3d`, `a14:hiddenSp3d` (`z`, `extrusionH`, `contourW`, `prstMaterial`): what the shape had before "none" was chosen.
 
 ## Not in the file
 - Colour arithmetic: linear or not, hue and lightness formulas, rounding after every change or once, out-of-range values.
@@ -72,14 +73,19 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 7. Where do tiles start and how large are they, for each alignment, mirror, offset, scale and resolution?
 8. How is transparency written for fills, lines, gradients, patterns and pictures?
 9. What exactly is drawn for an outer shadow: shape, offset, blur, resolution, colour, clip under the shape?
-10. The same for inner shadow, each `a:prstShdw`, glow, soft edge, reflection, blur and overlay.
+10. The same for inner shadow and each `a:prstShdw`?
 11. When does an effect turn vectors or text into pixels, at which resolution, and which area?
 12. In which order do several effects act, and what do they do on shapes without fill or line?
 13. What does Word draw of `a:effectDag`?
-14. How do camera, light, material, bevel, contour and depth look, and is there a case that stays vector?
+14. How do camera and projection place a flat shape, and is there a case that stays vector?
 15. What do turned cameras do to a flat shape and its text without depth?
 16. Which effect lands on text, and when?
 17. How do theme fills and effects work with `phClr`, and which `idx` values are allowed?
 18. How does a fill run across a group with `a:grpFill`?
-19. Does `a14:shadowObscured` matter, and `a:bwMode`?
+19. Does `a14:shadowObscured` matter?
 20. Does export to PDF/A or printing change any of this?
+21. What is drawn for glow, soft edge and blur, with which falloff?
+22. What is drawn for a reflection, and for `a:fillOverlay`?
+23. How do light and material colour a surface?
+24. How do bevel, contour and depth look, for each kind and size?
+25. Does a switched-off line, fill or effect still take room, move text or wrapping, or show in older modes?

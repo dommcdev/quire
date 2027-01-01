@@ -17,7 +17,7 @@ Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_Sd
 - **Check box**: `w14:checked`, `w14:checkedState`, `w14:uncheckedState` with font and character.
 - **Building block**: `w:docPartGallery`, `w:docPartCategory`, `w:docPartUnique`.
 - **Empty**: `w:placeholder` with `w:docPart` (text kept in `w:glossaryDocument`), `w:showingPlcHdr` on, off.
-- **Linked data**, `w:dataBinding` and `w15:dataBinding`: `w:xpath`, `w:prefixMappings`, `w:storeItemID`; data parts `ds:datastoreItem` `ds:itemID`; cover page data `cppr:CoverPageProperties`: `cppr:PublishDate`, `cppr:Abstract`, `cppr:CompanyAddress`, `cppr:CompanyPhone`, `cppr:CompanyFax`, `cppr:CompanyEmail`, and the properties of [58](58-page-numbers-dates-fields.md). A link turns rich text into plain text in Word.
+- **Linked data**, `w:dataBinding` and `w15:dataBinding`: `w:xpath`, `w:prefixMappings`, `w:storeItemID`; data parts `ds:datastoreItem` `ds:itemID`; cover page data `cppr:CoverPageProperties`: `cppr:PublishDate`, `cppr:Abstract`, `cppr:CompanyAddress`, `cppr:CompanyPhone`, `cppr:CompanyFax`, `cppr:CompanyEmail`, and the properties of [58](58-page-numbers-dates-fields.md), even `ap:ScaleCrop`, `ap:LinksUpToDate`, `ap:SharedDoc`, `ap:HyperlinksChanged`. A link turns rich text into plain text in Word.
 - **Look on screen**, `w15:appearance` `boundingBox`, `tags`, `hidden`; `w15:color` (`w:val`, `w:themeColor`, `w:themeTint`, `w:themeShade`).
 - **Names and locks**: `w:alias`, `w:tag`, `w:id`, `w:temporary`, `w:lock` `sdtLocked`, `contentLocked`, `unlocked`, `sdtContentLocked`.
 - **Text look**: `w:rPr` in `w:sdtPr`: for new text; to check for saved text.
@@ -67,3 +67,5 @@ Around almost any content, also headers and notes. Look of placeholders: style "
 12. Does text in dropped custom XML and smart tags print as if they weren't there, with their own placeholder?
 13. Does an empty form field's width come from its wide spaces, in which font?
 14. Does `w14:checked` or the saved character decide the mark?
+15. Do the settings called "on screen" change print: `w:showXMLTags`, `w:alwaysShowPlaceholderText`, `w:formsDesign`, `w:doNotShadeFormData`, `w15:appearance`, `w15:color`?
+16. Which document properties can a control show, and how does it write numbers, dates and yes or no?

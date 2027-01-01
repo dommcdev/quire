@@ -22,7 +22,7 @@ Word text inside shapes: its room, insets, direction, vertical place, fitting, l
 - `v:textbox` `id`, `inset` (left, top, right, bottom; absent 0.1, 0.05, 0.1, 0.05 in; any may be empty), `style`: `layout-flow` (horizontal, vertical, vertical-ideographic, horizontal-ideographic), `mso-layout-flow-alt` (bottom-to-top, top-to-bottom), `mso-fit-shape-to-text`, `mso-fit-text-to-shape`, `mso-next-textbox`, `mso-direction-alt`, `mso-rotate` (0, 90, 180, 270), `mso-text-scale`, `direction` (ltr, rtl, context).
 - On the shape: `v-text-anchor` (top, middle, bottom, top-center, middle-center, bottom-center, top-baseline, bottom-baseline and their centred kinds), `mso-wrap-style`, `o:insetmode` (57), `textboxrect` in `v:path`.
 
-**In the document:** `w:doNotVertAlignInTxbx`, `w:shapeLayoutLikeWW8` and other layout options (3); paragraph settings `w:textboxTightWrap` (18).
+**In the document:** `w:doNotVertAlignInTxbx`, `w:shapeLayoutLikeWW8` and other layout options (3); paragraph setting `w:textboxTightWrap` (50).
 
 ## Not in the file
 - Real room: text rectangle minus insets minus half the line? Rounded how? Smallest room.
@@ -62,7 +62,7 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 4. What does Word do with `a:normAutofit` and its two numbers?
 5. What is printed of text that's too long: which lines, cut where, for each `vertOverflow`, `horzOverflow`, kind of box and mode?
 6. How wide is a box with `wrap="none"`, and to which side does it grow?
-7. What do `anchorCtr`, `numCol`, `spcCol`, `rtlCol`, `rot`, `spcFirstLastPara`, `compatLnSpc` and `forceAA` do in Word?
+7. What do `anchorCtr`, `numCol`, `spcCol`, `rtlCol` and `rot` do in Word?
 8. How is text drawn for each `vert`, with Latin and East Asian letters, `normalEastAsianFlow`, and each inset?
 9. What does `upright` do at every angle?
 10. How does text turn and mirror with its shape? When is it upside down?
@@ -73,3 +73,5 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 15. Do VML boxes give the same lines as DrawingML ones, also when converted by Word?
 16. Is text inside a shape without `txBox` treated differently from a text box?
 17. In which order are fill, line, text and nested objects drawn?
+18. What do `spcFirstLastPara`, `compatLnSpc`, `forceAA` and `a:flatTx` do in Word?
+19. What do `mso-rotate`, `mso-text-scale`, `mso-fit-text-to-shape` and `direction` do in old boxes?

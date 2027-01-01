@@ -59,10 +59,11 @@ Document settings and sections. Look comes from the styles "footnote text", "foo
 7. With several columns, where does each note go, and how is the area evened out?
 8. How are references in table rows that split or repeat handled?
 9. Do `w:numStart` and `w:numRestart` contradict each other in practice, e.g. each page with start 5?
-10. What does each number format print for 0, 1, 10, 11, 20, 27, 47, 100, 999, 1000, 9999, 10000 and its limit?
-11. Which `custom` patterns does Word know, and what does an unknown one print?
+10. Do numbers of notes print as in lists ([27](27-numbering.md), question 1), for 0 and up to each limit?
+11. Are `custom` patterns the ones of [27](27-numbering.md), question 10, and what does an unknown one print?
 12. How do vertical alignment and a grid treat notes?
 13. Where do endnotes start after a table, a floating object, in columns, or with `w:noEndnote` in the last section?
 14. What prints for a missing note, missing separator, unused note?
 15. What does `footnoteLayoutLikeWW8` change?
 16. Is a mark's own space or font kept when numbers are superscript by style, direct, or both?
+17. What do `w:separator`, `w:continuationSeparator` and `w:footnoteRef` print where they don't belong: in the body, a header, an ordinary note?

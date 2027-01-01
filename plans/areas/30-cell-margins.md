@@ -30,7 +30,7 @@ Direct on cell, row exception (`w:tblPrEx`), table, table style, conditional sty
 - Places: body, header, text box, nested and floating tables. Modes 15 to 11.
 
 ## Questions for step 2
-1. In which order do cell, conditional style, style, exception and table margins override each other, side by side?
+1. In which order do cell, conditional style, style, exception and table margins override each other, side by side, and what if `w:left` and `w:start` are both there?
 2. Which margin does a merged cell use from its continuation cells?
 3. What is a cell's text width when the border is wider than its margin?
 4. What differs between `w:tblCellSpacing` 0 and none at all?
