@@ -711,21 +711,31 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let top = quire_place::from_points(top - before);
         parts.highlight(top, parts.baseline(top, after), after).0
     };
-    // A top border is inset from the first line's printed box top by the space
-    // above the text (space before and the border's room), less its gap and
-    // thickness in whole dots, and a dot higher when the line's parts in whole
-    // dots exceed its height in whole dots. It does not simply follow the
-    // printed baseline (measured in Word: single, multi-line, joined, shaded
-    // and Calibri paragraphs, line spacing 240/259/276, space before and a
-    // preceding paragraph's space after each stepped by one twip; the top
-    // border was exact in all of them).
+    // A top border hangs from the first line's highlight top, with the
+    // border's room counted in the space before: the space above the text
+    // and any lead from "at least" spacing round together in whole dots
+    // from the exact start, capped at the printed baseline less the ascent
+    // without the lead, and the border sits its gap and thickness above
+    // that. The lead itself is above the border, not inside it (measured
+    // in Word: all 180 top borders in the reviewer's random documents,
+    // modes 15 and 14, line spacing 220-360 and "at least" 330, exact;
+    // the earlier printed-box inset put "at least" borders up to 61 dots
+    // too high and five others a dot too high).
     let box_text_top = {
-        let before = quire_place::from_points(before_after[0]);
-        let height = before + parts.ascent + parts.descent + parts.extra;
-        let over = quire_place::dots(before + parts.lead) + quire_place::dots(parts.ascent - parts.lead)
-            + quire_place::dots(parts.descent) > quire_place::dots(height);
-        let t = dot(top - before_after[0]);
-        (f64::from(t) + before - f64::from(over as i32) + 0.5).floor() as i32
+        let after = quire_place::from_points(if pl.lines.len() == 1 { before_after[1] } else { 0.0 });
+        let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
+        let top = quire_place::from_points(top - before_after[0]);
+        // The highlight top, without its one-dot shortening when nothing
+        // follows the line: a border does not take that (measured in Word:
+        // a preceding paragraph's space after stepped by one twip, with no
+        // space after the bordered paragraph, was exact only without it).
+        let above = quire_place::dots(parts.before + parts.lead);
+        if above == 0 {
+            quire_place::dots(top)
+        } else {
+            (quire_place::dots(top) + above)
+                .min(parts.baseline(top, after) - quire_place::dots(parts.ascent - parts.lead))
+        }
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
     let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
