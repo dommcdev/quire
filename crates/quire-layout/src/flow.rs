@@ -8036,15 +8036,21 @@ impl<'a> Paginator<'a> {
                             let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
                             let fit = lines.iter().take_while(|l| p.oy + l.top + l.fit_height() <= limit + EPS).count();
                             if fit == lines.len() {
-                                // keepNext: the whole paragraph moves with the next
-                                // paragraph's first line if that cannot stay here.
+                                // keepNext binds only the paragraph's last lines to
+                                // the next paragraph (two under widow control, as
+                                // in an ordinary cell): they move with it if its
+                                // first line cannot stay here, and the rest of a
+                                // long paragraph still fills this page (measured
+                                // in Word; research word-row-splits rules 5, 11).
                                 if p.layout.geom.keep_next
                                     && let Some(next) = paras.get(i + 1)
                                     && let Some(first) = next.layout.lines.get(next.lines.start as usize)
                                     && next.oy + first.top + first.fit_height() > limit + EPS
                                     && !lines.is_empty()
                                 {
-                                    cut = Some(p.oy + lines[0].top);
+                                    let tail = if p.layout.geom.widow_control { 2 } else { 1 };
+                                    let stay = if lines.len() > tail + 1 { lines.len() - tail } else { 0 };
+                                    cut = Some(p.oy + lines[stay].top);
                                     break;
                                 }
                                 continue;
@@ -8062,6 +8068,20 @@ impl<'a> Paginator<'a> {
                             }
                             if stay < fit {
                                 cut = Some(if stay == 0 { p.oy + lines[0].top } else { p.oy + lines[stay].top });
+                                // A paragraph kept with this one gives up its last
+                                // lines too, as in an ordinary cell.
+                                if stay == 0
+                                    && i > 0
+                                    && paras[i - 1].layout.geom.keep_next
+                                {
+                                    let prev = paras[i - 1];
+                                    let plines = &prev.layout.lines[prev.lines.start as usize..prev.lines.end as usize];
+                                    if !plines.is_empty() {
+                                        let tail = if prev.layout.geom.widow_control { 2 } else { 1 };
+                                        let pstay = if plines.len() > tail + 1 { plines.len() - tail } else { 0 };
+                                        cut = Some(prev.oy + plines[pstay].top);
+                                    }
+                                }
                             }
                             break;
                         }
