@@ -104,20 +104,22 @@ impl DrawStyle {
         scaled_advance(self, self.size, own as f32 / 2048.0 * self.size + self.letter_spacing) * self.scale_x
     }
 
-    /// A note mark or reference run's printed advance in dots: the native widths at the
-    /// effective script size, without the line's correction window (measured in Word).
-    pub(crate) fn native_advance(&self, text: &str) -> Option<i32> {
+    /// A note mark or reference run's printed advances in dots, letter by letter: the native
+    /// widths at the effective script size, without the line's correction window and without
+    /// kerning between its letters (measured in Word: Arial 14 pt's mark "11" takes 42 dots
+    /// a digit, as "12" to "22" do, not the kerned 36).
+    pub(crate) fn native_advances(&self, text: &str) -> Option<Vec<i32>> {
         if !self.prints(text) {
             return None;
         }
-        let mut total = 0;
+        let mut advances = Vec::new();
         for (i, ch) in text.char_indices() {
             let r = i..i + ch.len_utf8();
             let own = self.own_width(text, r.clone());
             let adv = self.laid_out(own.unwrap_or(1024));
-            total += self.glyph(ch, adv, own).native;
+            advances.push(self.glyph(ch, adv, own).native);
         }
-        Some(total)
+        Some(advances)
     }
 
     /// Word right-aligns margin line numbers by their starting advances, before the
@@ -799,8 +801,8 @@ struct Piece {
     /// Of each glyph. Those of a field's word have the same.
     clusters: Vec<usize>,
     glyphs: Vec<Glyph>,
-    /// A note mark or reference, with its native printed width in dots.
-    note: Option<(u16, i32)>,
+    /// A note mark or reference, with its native printed width and letter advances in dots.
+    note: Option<(u16, i32, Vec<i32>)>,
 }
 
 impl<'a> Printer<'a> {
@@ -886,9 +888,10 @@ impl<'a> Printer<'a> {
             if let Kind::Object(idx) = c.kind
                 && sh.note_refs.contains(&idx)
                 && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
-                && let Some(width) = sh.styles[*style as usize].native_advance(text)
+                && let Some(advances) = sh.styles[*style as usize].native_advances(text)
             {
-                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), note: Some((idx, width)) });
+                let width = advances.iter().sum();
+                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), note: Some((idx, width, advances)) });
                 open = false;
                 whole = false;
                 pictures_ok = false;
@@ -1129,13 +1132,14 @@ impl<'a> Printer<'a> {
         let mut last_end: Option<i32> = None;
         for (i, piece) in pieces.iter().enumerate() {
             let start = piece.clusters[0];
-            if let Some((obj, width)) = piece.note {
+            if let Some((obj, width, advances)) = &piece.note {
+                let (obj, width) = (*obj, *width);
                 let layout_x = dots(from_points(pl.xs[start]));
                 let trailing = (start + 1..range.end).all(|k| {
                     cl[k].kind == Kind::Space || sh.text[cl[k].start as usize..].chars().next().is_some_and(|c| c == ' ')
                 });
                 let x = if matches!(align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
-                out.fields.push(PrintedField { object: obj, x, advances: Vec::new() });
+                out.fields.push(PrintedField { object: obj, x, advances: advances.clone() });
                 out.edges[start - range.start] = [x, x + width];
                 note_pending = Some((x + width, start));
                 last_end = Some(x + width);

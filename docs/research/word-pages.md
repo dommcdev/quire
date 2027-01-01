@@ -170,7 +170,7 @@ Independent hidden exams (predictions saved before Word printed them; never seen
 ### 4.3 Numbering and superscripts (*confirmed*, modes 15, 14, 12, 11)
 - Numbered in reference order: `displayed = seq_in_scope + numStart − 1`. Formats: `decimal`, `lowerRoman`, `upperRoman`, `lowerLetter`, `upperLetter`, `chicago` (`* † ‡ §`).
 - Superscript effective size: `floor(main_half_points × 0.65 + 0.49)` half-points for Arial, Calibri, Times New Roman; **0.60** for Aptos.
-- Advances of superscript note mark/ref runs use native widths at the effective em; preceding text runs use `wordtext.advances` window-corrected widths. A leading space in the run immediately after `<w:footnoteRef/>`/`<w:endnoteRef/>` is omitted from the emitted text op while advancing the visible text `x`.
+- Advances of superscript note mark/ref runs use native widths at the effective em, letter by letter without kerning between them (measured in Word: Arial 14 pt's mark "11" takes 42 dots a digit, as "12"–"22" do, not the kerned 36); preceding text runs use `wordtext.advances` window-corrected widths. A leading space in the run immediately after `<w:footnoteRef/>`/`<w:endnoteRef/>` is omitted from the emitted text op while advancing the visible text `x`.
 - Superscript does not alter line height/ascent/descent. Exact raises in dots are tabulated in `SUP_RAISE` for Arial, Calibri, Times New Roman, and Aptos (8–20 pt; other font/size combos refused — no general formula found).
 
 ### 4.4 Footnote pagination and splitting (`pageBottom`, *confirmed* with noted mode-11/12 residuals)
