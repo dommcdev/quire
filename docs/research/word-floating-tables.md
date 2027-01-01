@@ -22,11 +22,13 @@ doesn't, 5 documents with a different page count.
    are settled on the page its first part is on; the parts on later pages are not settled
    again for those pages' parity. The text beside each part wraps around that same edge
    (random lab seed 1, two documents splitting across pages).
-3. **Placed by an offset from the page, from Word 2013 on it doesn't start off the page's
-   left edge.** A negative `w:tblpX` with `w:horzAnchor="page"` starts at the page edge
-   instead in mode 15 (random lab seed 1); before Word 2013 it may start off the edge
-   (`tdf80635_pageLeft`, which the clamp at first broke). Not checked: an offset past the
-   right edge, or a centred table wider than the page.
+3. **Placed by an offset, from Word 2013 on it doesn't start off the page's left edge.**
+   A `w:tblpX` that would put it left of the page starts at the page edge instead in
+   mode 15, whatever `w:horzAnchor` says (random lab seed 1; synthetic probes
+   `probe-negx`, `probe-negx-margin`, `probe-negx-text`); before Word 2013 it may start
+   off the edge (`tdf80635_pageLeft`, which the clamp at first broke). An offset past the
+   right edge is not clamped (`probe-bigx`). Not checked: a centred table wider than the
+   page, or the clamp in columns.
 
 After these three (seed 1): 1,910 of 2,953 tokens right (64.7%), 50 of 91 tables wholly
 right, 26 of 72 documents exact, 9 missing tokens, 5 page-count mismatches. The remaining
@@ -37,11 +39,12 @@ page, and tables in cells; the goal of #63 is not reached yet.
 
 - Where a tall floating table's first part starts, and whether its header row repeats
   (mode 14 differs from mode 15 in the lab).
-- A floating table in a header or footer: in the lab Word prints it only on the last page,
-  at a place that is not the header's; whether that is Word's rule or the lab documents'
-  fault is being checked with synthetic probes (`probe-header-*`, `probe-footer-float`).
-- A row of exact height taller than a page starts its page at the page's top, not at the
-  top margin, in the lab; not built yet.
+- A floating table in a header or footer (the first lab documents wrote `w:header` for
+  `w:hdr`, so Word appended them to the body; fixed and reprinted).
+- A row of exact height taller than a page starts its page at the page's top in mode 15
+  and at the top margin in mode 14 (`probe-rowpage-m15`/`-m14`); not built yet. A tall
+  table's header row repeats in both modes (`probe-tallheader-*`), but where its first
+  part starts differs.
 - `w:tblOverlap="never"` against another floating table, and whether the distances from
   text count as overlap.
 - The exact anchor height of a text-anchored table: after rule 1 the lab tables are

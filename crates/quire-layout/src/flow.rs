@@ -10252,14 +10252,14 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
         Some(_) => h1 - tw,
         None => h0 + units::placed_to_pt(f.x, false),
     } + float_shift;
+    // Placed by an offset, from Word 2013 on it doesn't start off the page's left edge,
+    // whatever its anchor; before then it may (measured in Word; random lab seed 1,
+    // synthetic probes `probe-negx*`, and `tdf80635_pageLeft`).
+    let base = if x_align.is_none() && !legacy { base.max(0.0) } else { base };
     if f.h_anchor == AnchorRel::Page {
         match x_align {
             Some(PosAlign::Start) => (ml - pt(f.dist[0]) - tw).max(base),
             Some(PosAlign::End) => (pw - mr + pt(f.dist[1])).min(base),
-            // Placed by an offset from the page, from Word 2013 on it doesn't start off the
-            // page's left edge; before then it may (measured in Word; random lab seed 1 and
-            // `tdf80635_pageLeft`).
-            None if !legacy => base.max(0.0),
             _ => base,
         }
     } else {
