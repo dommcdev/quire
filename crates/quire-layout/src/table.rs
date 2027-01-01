@@ -1967,7 +1967,7 @@ fn layout_table_inner(
             // A bar thicker than the vertical paints no second square
             // (`jq15thick2` left corner, bar 18 against side 8).
             let duplicate_top = |boundary: usize, side: Option<Border>| {
-                if rtl || !side.is_some_and(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0) {
+                if !side.is_some_and(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0) {
                     return false;
                 }
                 let (left_bar, right_bar) = bars_at(boundary);
@@ -2324,7 +2324,7 @@ fn layout_table_inner(
                                 // starts below its own first square.
                                 top: {
                                     let strip = strip_tops[ri];
-                                    if pos == x0 { continued_left_top.map_or(strip, |t| t.max(strip)) } else { strip }
+                                    if k == own_tops + 1 { continued_left_top.map_or(strip, |t| t.max(strip)) } else { strip }
                                 },
                                 bottom: if ri + 1 == nrows {
                                     bottom_strip
@@ -2342,25 +2342,25 @@ fn layout_table_inner(
                                     let bar = |cell: Option<&CellOut>| cell.and_then(|cell| cell.borders.bottom.or(borders.bottom))
                                         .filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
                                         .map(horizontal_stroke_width);
-                                    let (left_bar, right_bar) = if pos == x0 {
+                                    let (left_bar, right_bar) = if k == own_tops + 1 {
                                         (bar(left_cell), bar(Some(c)))
                                     } else {
                                         (bar(Some(c)), bar(right_cell))
                                     };
                                     let junction = [left_bar, right_bar].into_iter().flatten().fold(f32::INFINITY, f32::min);
-                                    ri + 1 == nrows && !rtl && matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0
+                                    ri + 1 == nrows && matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0
                                         && junction.is_finite() && junction <= width + 0.01
-                                        && ((pos == x0 && c.col == 0 && right_bar.is_some())
-                                            || (pos != x0 && end >= ncols && left_bar.is_some())
+                                        && ((k == own_tops + 1 && c.col == 0 && right_bar.is_some())
+                                            || (k != own_tops + 1 && end >= ncols && left_bar.is_some())
                                             || left_bar.is_some_and(|l| right_bar.is_none_or(|r| l > r + 0.01))
                                             || (left_bar.is_none() && right_bar.is_some()
-                                                && if pos == x0 { end >= ncols } else { right_cell.is_some_and(|n| n.col + n.span >= ncols) }))
+                                                && if k == own_tops + 1 { end >= ncols } else { right_cell.is_some_and(|n| n.col + n.span >= ncols) }))
                                 },
                                 junction: {
                                     let bar = |cell: Option<&CellOut>| cell.and_then(|cell| cell.borders.bottom.or(borders.bottom))
                                         .filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
                                         .map(horizontal_stroke_width);
-                                    let bars = if pos == x0 { [bar(left_cell), bar(Some(c))] } else { [bar(Some(c)), bar(right_cell)] };
+                                    let bars = if k == own_tops + 1 { [bar(left_cell), bar(Some(c))] } else { [bar(Some(c)), bar(right_cell)] };
                                     let junction = bars.into_iter().flatten().fold(f32::INFINITY, f32::min);
                                     if ri + 1 == nrows && junction.is_finite() { junction } else { 0.0 }
                                 },
@@ -2399,7 +2399,7 @@ fn layout_table_inner(
                                 // (`76963cd67e92` page 2).
                                 let mut opening = line.clone();
                                 if let Item::Line { style: Rule::Down { top, .. }, .. } = &mut opening {
-                                    *top = if pos == x0 { continued_left_top.unwrap_or(row_top) } else { row_top };
+                                    *top = if k == own_tops + 1 { continued_left_top.unwrap_or(row_top) } else { row_top };
                                 }
                                 others.push(opening);
                             }
@@ -2407,7 +2407,11 @@ fn layout_table_inner(
                             // right. Finish the top before the verticals and
                             // bottom: changing order changes antialiased pixels.
                             if let Item::Line { x, y, w, style: Rule::Down { columns, top, .. }, .. } = line {
-                                let at_left = pos == x0;
+                                // The cell's left side, which stands at
+                                // the visual right in a right-to-left
+                                // table; painting order stays visual.
+                                let at_left = k == own_tops + 1;
+                                let visual_left = pos == x0;
                                 if top > 0.0 && if at_left { left_top.is_none() } else { right_top.is_none() } {
                                     let boundary = if at_left { c.col } else { end };
                                     let (left_bar, right_bar) = bars_at(boundary);
@@ -2432,10 +2436,10 @@ fn layout_table_inner(
                                                     .is_none_or(|b| b.style == BorderStyle::None || b.size == 0))),
                                         tiled: tiling[ri][boundary],
                                     }, grid: false };
-                                    lines.insert(if at_left { before } else { lines.len() }, join);
+                                    lines.insert(if visual_left { before } else { lines.len() }, join);
                                     }
                                 }
-                                down.insert(if at_left { below } else { down.len() }, line);
+                                down.insert(if visual_left { below } else { down.len() }, line);
                                 if let Some((h, color, duplicate)) = if at_left { left_junction } else { right_junction } {
                                     let join = Item::Line { x, y: row_h, w, h: strip_tops[ri + 1].max(h), color, style: Rule::Join { columns, duplicate, junction: h, split: w > h + 0.01 || (h >= strip_tops[ri + 1] - 0.01 && (h > w + 0.01
                                         || verticals.get(ri + 1).and_then(|vs| vs.get(if at_left { c.col } else { end })).copied().flatten()
