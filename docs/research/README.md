@@ -16,6 +16,7 @@ Each file holds rules measured in Word under the [reference environment](../refe
 | [Charts](word-charts.md): gridlines, background, pie slices | Word's stored PDFs and synthetic prints | Interior gridlines on printer dots, white background, cubic pie rims built; bar edges and chart text not yet |
 | [Formulas](word-formulas.md): Office Math spacing, fences, bars | Synthetic documents printed in Word, corpus PDFs | Partly built |
 | [Embedded previews](word-metafiles.md): EMF rectangles, pens, bitmaps, opaque and turned text | Word's stored PDFs; a count of every preview in the test documents | Rectangles, wide, alternate and geometric pens, `StretchDIBits`, opaque and quarter-turned text built; WMF not yet |
+| [Shadows, glow and gradients](word-effects.md): when Word makes a picture, gradient geometry, effect picture box and pixel size | Random lab of 144 one-shape documents printed in Word, plus probes | Real PDF shadings for linear/circle gradients, effect picture pitch and box, see-through sharp shadows as pictures built; rect/shape path gradients, shape soft edge, inner shadow and reflection not yet |
 
 [Architecture audit](architecture-audit.md) and [placement plan](placement-plan.md) explain how the layout code came to be as it is.
 
