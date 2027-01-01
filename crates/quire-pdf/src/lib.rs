@@ -533,7 +533,10 @@ impl Ctx<'_> {
                 })
                 .or_else(|| Image::from_png(data(), false).ok())
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
-            Image::from_jpeg_reencoded(data(), picture_pixels::jpeg).ok()
+            // (Word turns CMYK into RGB. What isn't understood stays as it is.)
+            picture_pixels::cmyk_size(bytes)
+                .map(|size| Image::from_word_jpeg(data(), size, size, krilla::image::ImageColorspace::Rgb, 1, picture_pixels::jpeg))
+                .or_else(|| Image::from_jpeg_reencoded(data(), picture_pixels::jpeg).ok())
         } else if bytes.starts_with(b"GIF8") {
             // Word's GIF rules: /Indexed (>265 px) with >=4 palette entries and
             // 1-bit soft mask + white transparent entry for tRNS; tiny GIFs expand to RGB.

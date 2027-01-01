@@ -775,7 +775,9 @@ impl ImageAdjust {
                 // 33333 in a:lum). Contrast is a gain about mid grey, with
                 // half the brightness added before it and half after; the
                 // result is floored, not rounded.
-                let (b, c) = (f64::from(b), f64::from(c));
+                // Of a:lum's brightness only three decimal places count: 33333 is 33300.
+                let b = if self.vml { f64::from(b) } else { (f64::from(b) * 1000.0 + 1e-3 * f64::from(b).signum()).trunc() / 1000.0 };
+                let c = f64::from(c);
                 let gain = if c > 0.0 { 1.0 / (1.0 - c).max(0.01) } else { 1.0 + c };
                 for v in &mut rgb {
                     let y = gain * (f64::from(*v) - 127.51) + 127.51 + 255.01 * b * (gain + 1.0) / 2.0;

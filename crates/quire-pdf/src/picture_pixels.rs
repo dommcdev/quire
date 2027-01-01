@@ -71,6 +71,13 @@ fn jpeg_cmyk_rgb(source: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((rgb, image.width as u32, image.height as u32))
 }
 
+/// The size of a CMYK JPEG that [`jpeg_cmyk_rgb`] can turn into RGB.
+pub(super) fn cmyk_size(source: &[u8]) -> Option<(u32, u32)> {
+    let info = probe(source).ok()?;
+    let cmyk = matches!(info.color_space, ColorSpace::Cmyk | ColorSpace::Ycck);
+    (cmyk && info.precision == 8 && info.exif_orientation.is_none_or(|o| o == 1)).then_some((info.width as u32, info.height as u32))
+}
+
 /// Source pixel slice kept for an `a:srcRect` crop (`r3_p7_*` Word probes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CropRect {
@@ -558,13 +565,6 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     Some(((info.width, info.height), has_alpha))
 }
 
-/// Source size of a picture Word shrinks when it carries colour adjustments,
-/// or `None` to keep it at full size. Only the formats the plain path shrinks
-/// are measured here (a 512x512 JPEG fill drawn 122.9 pt wide is 341x341 in
-/// Word's PDF), and palette PNGs are not: a 2244x300 palette PNG drawn 538 pt
-/// wide stays 2244x300 in Word's PDF, where the plain rule would shrink it to
-/// 1495x199. That also keeps CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures at
-/// full size when adjusted, as the plain path does.
 /// A black-and-white palette (either order), which Word prints as
 /// `/DeviceGray` 1 bpc rather than `/Indexed` (12 such pictures in Word's
 /// stored PDFs, and flat prints at 200 and 850 dpi; a red/blue palette
@@ -598,30 +598,18 @@ pub(super) fn onebit_png_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     }
 }
 
-/// Target size for a very dense 1-bit picture, or `None` to keep it whole.
-/// Word keeps 1-bit pictures at full size below 750 dpi on each axis; an
-/// axis at 750 dpi or more shrinks to about 600 dpi, by one scale for the
-/// whole picture: `floor(src * 600 / max(dpi_x, dpi_y))` on each dense
-/// axis, the other axis whole (measured in Word: 745 dpi whole, 750 dpi
-/// shrunk, 1661x1017 at about 850 dpi to 1181x726, and axes at 850/400,
-/// 400/850, 850/700 and 700/850 dpi shrinking only on the dense axis).
+/// Target size for a very dense 1-bit picture, or `None` to keep it whole. Each axis at 750 dpi or
+/// more shrinks by itself to just under 600 dpi, `(5 twips - 1) / 12` pixels, as the plain rule
+/// does to 200 (measured in Word at 700 to 1000 dpi: 745 whole, 750 shrunk). 43 of 44
+/// printed pictures have this size.
 pub(super) fn dense_onebit_target(src: (u32, u32), w_pt: f32, h_pt: f32) -> Option<(u32, u32)> {
-    let tw_x = (f64::from(w_pt) * 20.0).round().max(1.0);
-    let tw_y = (f64::from(h_pt) * 20.0).round().max(1.0);
-    let dpi_x = f64::from(src.0) * 1440.0 / tw_x;
-    let dpi_y = f64::from(src.1) * 1440.0 / tw_y;
-    if dpi_x < 750.0 && dpi_y < 750.0 {
-        return None;
-    }
-    let scale = 600.0 / dpi_x.max(dpi_y);
-    let axis = |src: u32, dpi: f64| {
-        if dpi >= 750.0 {
-            ((f64::from(src) * scale) + 1e-9).floor().max(1.0) as u32
-        } else {
-            src
-        }
+    let axis = |src: u32, pt: f32| {
+        let twips = (f64::from(pt) * 20.0).round().max(1.0) as u64;
+        // (The density isn't rounded.)
+        if f64::from(src) * 72.0 >= 749.99 * f64::from(pt) { (((5 * twips - 1) / 12) as u32).max(1) } else { src }
     };
-    Some((axis(src.0, dpi_x), axis(src.1, dpi_y)))
+    let target = (axis(src.0, w_pt), axis(src.1, h_pt));
+    (target != src).then_some(target)
 }
 
 /// Pack 0/1 values MSB-first, rows padded to a byte boundary.
@@ -683,6 +671,13 @@ pub(super) fn png_onebit_resized(source: &[u8], dst: (u32, u32)) -> Result<WordL
     })
 }
 
+/// Source size of a picture Word shrinks when it carries colour adjustments,
+/// or `None` to keep it at full size. Only the formats the plain path shrinks
+/// are measured here (a 512x512 JPEG fill drawn 122.9 pt wide is 341x341 in
+/// Word's PDF), and palette PNGs are not: a 2244x300 palette PNG drawn 538 pt
+/// wide stays 2244x300 in Word's PDF, where the plain rule would shrink it to
+/// 1495x199. That also keeps CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures at
+/// full size when adjusted, as the plain path does.
 pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
     if source.starts_with(&[0xFF, 0xD8]) {
         // Adjusted CMYK pictures are not measured; keep them full size.
@@ -1484,14 +1479,12 @@ mod tests {
 
     #[test]
     fn dense_onebit_pictures_shrink_to_words_size() {
-        // Word prints (onebit-dense.docx, onebit2.docx, onebit4.docx):
-        // whole at 745 and 749 dpi, shrunk at 750 dpi and above.
-        assert_eq!(dense_onebit_target((1498, 600), 144.0, 108.0), None);
-        assert_eq!(dense_onebit_target((1500, 600), 144.0, 108.0), Some((1200, 600)));
-        assert_eq!(dense_onebit_target((1700, 1020), 144.0, 86.4), Some((1200, 720)));
-        // Only the dense axis shrinks, by the one scale.
-        assert_eq!(dense_onebit_target((1700, 400), 144.0, 72.0), Some((1200, 400)));
-        assert_eq!(dense_onebit_target((800, 1700), 144.0, 144.0), Some((800, 1200)));
+        assert_eq!(dense_onebit_target((1300, 900), 133.7, 92.55), None);
+        assert_eq!(dense_onebit_target((1300, 900), 123.15, 85.25), Some((1026, 710)));
+        assert_eq!(dense_onebit_target((1300, 900), 93.6, 64.8), Some((779, 539)));
+        // Each axis by itself.
+        assert_eq!(dense_onebit_target((1498, 600), 144.0, 57.6), Some((1498, 479)));
+        assert_eq!(dense_onebit_target((1500, 603), 144.0, 57.888), Some((1199, 482)));
     }
 
     #[test]
