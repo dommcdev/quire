@@ -699,7 +699,7 @@ impl MathCx<'_> {
                 buf.push(c);
             } else {
                 flush(self, &mut buf, &mut lead, &mut out);
-                let mut b = self.text(&c.to_string(), size, false, bold);
+                let b = self.text(&c.to_string(), size, false, bold);
                 out.push_right(b, gap);
             }
         }
