@@ -479,11 +479,8 @@ impl Rule {
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
                 let (left, right) = (ink(left), ink(right));
-                // A bottom or closing bar whose left side is not given at
-                // all (absent, not `nil`) begins six dots before the
-                // boundary, square first where a bar meets it. This is
-                // independent of the bar's thickness (open-bottom probes,
-                // and bottom strips in f98a9b568f62 and tdf131561).
+                // A bottom or closing bar can begin six dots before the boundary,
+                // whatever its thickness (see `open_side` in `table.rs`).
                 let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;

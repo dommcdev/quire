@@ -1399,15 +1399,15 @@ fn layout_table_inner(
             rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &tables)).collect()
         })
         .collect();
+    // The vertical border at each grid boundary of each row, where a cell
+    // of the row ends or starts there. A boundary a cell spans over has
+    // none, however the rows above and below are divided.
+    let mut verticals: Vec<Vec<Option<Border>>> = Vec::with_capacity(nrows);
     // Boundaries where a row's vertical meets the horizontal strip above it
     // with a junction square of its own, by x. Where
     // the row below has none (a merged cell, a missing side), the vertical
     // above still gets its square in the strip (measured in Word: the
     // junction squares in `41de24930213`, `bf14c9b05261`, `b37d9a4ee66c`).
-    // The vertical border at each grid boundary of each row, where a cell
-    // of the row ends or starts there. A boundary a cell spans over has
-    // none, however the rows above and below are divided.
-    let mut verticals: Vec<Vec<Option<Border>>> = Vec::with_capacity(nrows);
     let joins: Vec<Vec<f32>> = (0..nrows)
         .map(|ri| {
             let borders = tables[ri];
@@ -1495,6 +1495,17 @@ fn layout_table_inner(
             };
             let cell_tops = || tops[ri].iter().filter(|(cols, _, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
             let bottom = c.borders.bottom.or(borders.bottom).filter(|_| ri + 1 == nrows);
+            // In a row with a cell merged into the one above, squares start at the boundary
+            // (measured in Word).
+            let open_left = left.is_none_or(|b| b.style == BorderStyle::None || b.size == 0)
+                && !cells.iter().any(|cell| cell.v_merge == VMerge::Continue)
+                && match left_cell {
+                    Some(p) => {
+                        let (own, other) = shared_candidates((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (None, None));
+                        open_side(own, borders.inside_v, other)
+                    }
+                    None => open_side(c.borders.left, borders.left, None),
+                };
             let mut fill_at = None;
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
@@ -1999,17 +2010,8 @@ fn layout_table_inner(
                                             right_w = edge_w(Some(v));
                                         }
                                     }
-                                    // A bottom piece whose left side is not
-                                    // given at all begins six dots before
-                                    // the boundary (see `open_left`), unless
-                                    // a cell of the row is a vertical-merge
-                                    // continuation: then the strip is
-                                    // treated as an inside strip and its
-                                    // squares start at the boundary
-                                    // (junction-au/aw probes).
-                                    if k == own_tops && v_above.is_none_or(|v| v == Border::NONE)
-                                        && !cells.iter().any(|cell| cell.v_merge == VMerge::Continue) {
-                                        open_piece = true;
+                                    if k == own_tops {
+                                        open_piece = open_left;
                                     }
                                     if from > col_x[0] + 0.01 && (from != x0 || edge_w(l) == 0.0) {
                                         let bar_before = if k < own_tops && pos == 0.0 {
@@ -2068,9 +2070,8 @@ fn layout_table_inner(
                                     // closing piece with no left side
                                     // given begins six dots early, as a
                                     // bottom piece does.
-                                    if k == own_tops + 4 && verticals[ri].get(cols.start).copied().flatten().is_none_or(|v| v == Border::NONE)
-                                        && !cells.iter().any(|cell| cell.v_merge == VMerge::Continue) {
-                                        open_piece = true;
+                                    if k == own_tops + 4 {
+                                        open_piece = open_left;
                                     }
                                     if from > col_x[0] + 0.01 && edge_w(l) == 0.0 {
                                         let bar_before = left_cell.is_some_and(|prev| {
@@ -2364,6 +2365,20 @@ fn shared_candidates(a: (Option<Border>, Option<Border>), b: (Option<Border>, Op
 fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> Option<Border> {
     let (a, b) = shared_candidates(a, b, table);
     stronger(a, b)
+}
+
+/// Whether a bottom bar starts six dots before a boundary no line stands at, rather than at it. The
+/// side `own` decides: that of the cell to the left, or the first cell's left one. `none` with a
+/// colour or size of its own holds the bar at the boundary, `nil` doesn't. A cell that gives none
+/// leaves it to the table, where `nil` holds it too, unless the cell on the other side has `nil`
+/// (measured in Word: all 104 ways to give these sides, `p29b.py` in the lab).
+fn open_side(own: Option<Border>, table: Option<Border>, other: Option<Border>) -> bool {
+    let given = |b: &Border| *b != Border::NONE;
+    match (own.filter(given), table.filter(given)) {
+        (Some(own), _) => own == Border::NIL,
+        (None, Some(Border::NIL)) => other == Some(Border::NIL),
+        (None, table) => table.is_none(),
+    }
 }
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
