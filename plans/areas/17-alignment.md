@@ -12,6 +12,7 @@ Left, centred, right, justified and distributed lines, and how the spare room is
 - What counts as the line's width: spaces at the end and the start, hidden text, hanging punctuation, hyphens, letter spacing.
 - Centring: odd dots, indents, text wider than the line. Lines without any space.
 - Kashida: where Arabic letters stretch (64). Thai and distributed text: 65, 63.
+- The option "Use Smart Justification" of the Advanced Typography group ([74](74-print-and-view-options.md)).
 
 ## Where it can be set
 Direct, paragraph style, defaults, table style with its conditions (34 has a rule about left), numbering level (only for the text, not the label), frames, `w:ptab`.

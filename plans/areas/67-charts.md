@@ -121,7 +121,7 @@ True or false settings: absent element = often false, element without `val` = tr
 - Maps need a service on the web.
 
 ## Where it can be set
-On each element directly; group of series; `c:txPr` of the chart; `c:style`, chart style and colour parts; theme and `c:clrMapOvr`; document theme. Format pane in Word: Chart Area, Plot Area, Axis Options (bounds, units, tick marks, labels, number), Series Options, Data Labels, Legend, Trendline, Error Bars, Gridlines, Up/Down Bars, 3-D Rotation, Select Data (hidden and empty cells).
+On each element directly; group of series; `c:txPr` of the chart; `c:style`, chart style and colour parts; theme and `c:clrMapOvr`; document theme. Format pane in Word: Chart Area, Plot Area, Axis Options (bounds, units, crossing, reverse order, log scale, display units and their label, text or date axis, on or between tick marks, tick marks, interval between labels, label position, number), Series Options by kind (secondary axis, overlap, gap width and depth, column shape, first slice, explosion, hole size, split of the second plot, bubble size), Data Labels (contents, leader lines, legend key, separator, position, number), Legend, Trendline, Error Bars, Gridlines, Up/Down Bars, Data Table, 3-D Rotation (X, Y, right angle axes, autoscale, depth and height in percent), Alignment (vertical alignment, text direction, custom angle), Select Data (hidden and empty cells). For an axis the Effects page has no reflection.
 
 ## Works together with
 - Size and place in the document (48, 49), groups with scaling (56), cut by cells and pages.

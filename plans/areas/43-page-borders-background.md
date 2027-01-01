@@ -15,7 +15,7 @@ Shared type: `w:CT_Border/`.
 - **First page different**, `w:titlePg`: to check whether it matters for `w:display`.
 - **Page background**, `w:background` (3%): `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`, or a drawing inside (gradient, texture, pattern, picture).
 - **Show the background**, `w:displayBackgroundShape`: on, off. Absent: off.
-- Dialog: Borders and Shading > Page Border: None, Box, Shadow, 3-D, Custom; Apply to whole document, this section, first page only, all except first page; Options: margins, Measure from, Align paragraph borders and table edges with page border, Always display in front, Surround header, Surround footer.
+- Dialog: Borders and Shading > Page Border: None, Box, Shadow, 3-D, Custom; Apply to whole document, this section, first page only, all except first page; width ¼ to 6 pt for lines, 1 to 31 pt for art; Options: margins, Measure from, Align paragraph borders and table edges with page border, Always display in front, Surround header, Surround footer.
 
 ## Not in the file
 - Pictures of the art borders: they are part of Word. Their tiling, stretching, corners, and how colour applies.

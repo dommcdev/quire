@@ -7,7 +7,7 @@ Where a section, a page or a column of text ends and what follows. What a sectio
 - **How the section starts**, `w:type` `w:val`: `nextPage`, `continuous` (5%), `evenPage`, `oddPage` (0.2%), `nextColumn`. It describes the start of the section that carries it. Absent: next page. Word requires the value.
 - **Break in text**, `w:br` `w:type` `page` (16%); with other values or none it is a line or column break (17, [42](42-columns.md)).
 - **Saved page ends**, `w:lastRenderedPageBreak`: where Word broke last time; only a hint.
-- **Collapsed heading**, `w15:collapsed` in a paragraph's settings: text under it is folded away; on, off.
+- **Collapsed heading**, `w15:collapsed` in a paragraph's settings: text under it is folded away; on, off. Word's option "Expand all headings when opening a document" is off in a new installation ([74](74-print-and-view-options.md)).
 - Dialog: Breaks (Page, Column, Text Wrapping; Next Page, Continuous, Even Page, Odd Page), Page Setup > Layout > Section start.
 
 ## Not in the file

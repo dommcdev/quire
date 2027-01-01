@@ -8,7 +8,7 @@ Tables with text around them. Position of pictures and shapes is 49, wrapping ar
   - **Alignment instead of distance**: `w:tblpXSpec` `left`, `center`, `right`, `inside`, `outside`; `w:tblpYSpec` `inline`, `top`, `center`, `bottom`, `inside`, `outside`.
   - **Gap to the text**: `w:leftFromText`, `w:rightFromText`, `w:topFromText`, `w:bottomFromText`, twips 0 to 32767; absent: 0.
 - **Overlap with other floating tables**, `w:tblOverlap` `w:val`: `never`, `overlap`. Absent: overlap.
-- Dialog: Table Positioning, with "Move with text" (the vertical anchor `text` or not) and "Allow overlap".
+- Dialog: Table Positioning: across Left, Right, Center, Inside, Outside or a number, from Margin, Page, Column; down Top, Bottom, Center, Inside, Outside or a number, from Margin, Page, Paragraph; distance from text (0.13 in left and right for a new table); with "Move with text" (the vertical anchor `text` or not) and "Allow overlap".
 - Word ignores the position if `w:tblpPr` has no attributes; if X and Y are 0 with `text` across and not `text` down; and for tables in a text box, footnote, endnote or comment.
 
 ## Not in the file

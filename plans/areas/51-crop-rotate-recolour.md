@@ -42,6 +42,7 @@ Documents: crop 6%, rotated 2%, recoloured 1%.
 
 ## Where it can be set
 Directly on the picture; picture styles of the gallery (saved as direct settings); through theme colours in `a:duotone`; on the group around it (turn, flip); picture fills of shapes, charts, SmartArt and bullets use the same `a:blip` changes. Field switches of `INCLUDEPICTURE` don't change colours.
+Word's Format Picture pane: Sharpness, Brightness, Contrast, Saturation, Temperature, recolour presets, Transparency, Artistic Effects, Crop (size and offset of picture and of crop). Compress Pictures > "Delete cropped areas of pictures" throws the hidden part away when saving.
 
 ## Works together with
 - 48 and 49: room and place of a turned or cropped picture. 50: outline for tight wrapping.

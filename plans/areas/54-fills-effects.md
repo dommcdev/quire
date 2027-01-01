@@ -42,7 +42,7 @@ Colours and how they're changed; plain, gradient, pattern, picture fills; transp
 - Transparency in PDF/A, or for printers without it: flattening.
 
 ## Where it can be set
-Directly on shape, line, picture, group; shape style; theme; chart style (67); SmartArt colours and styles (68); page background (43); VML (57). Word's Format Shape pane: Fill (none, solid, gradient with presets, type, direction, angle, stops, position, transparency, brightness; picture or texture with tile offsets, scale, alignment, mirror; pattern), Shadow (presets, colour, transparency, size, blur, angle, distance), Reflection, Glow, Soft Edges, 3-D Format, 3-D Rotation.
+Directly on shape, line, picture, group; shape style; theme; chart style (67); SmartArt colours and styles (68); page background (43); VML (57). Word's Format Shape pane: Fill (none, solid, gradient with presets, type, direction, angle, stops, position, transparency, brightness, rotate with shape; picture or texture with transparency, tile offsets, scale, alignment, mirror, rotate with shape; one of 48 patterns), Shadow (presets, colour, transparency, size, blur, angle, distance), Reflection (transparency, size, blur, distance), Glow (colour, size, transparency), Soft Edges (size), 3-D Format (top and bottom bevel, depth, contour, material, lighting and its angle), 3-D Rotation (X, Y, Z, perspective, keep text flat, distance from ground).
 
 ## Works together with
 - Crop shapes and picture changes (51); shrinking and compression (52) of the pixels effects are made of.

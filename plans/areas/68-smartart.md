@@ -39,7 +39,7 @@ Diagrams laid out by Office: what's stored, what's drawn, and when Word lays the
 - Scaling of the saved drawing to `wp:extent`. Rounding. Cut at the frame?
 
 ## Where it can be set
-Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour parts, theme, theme overrides. Word: SmartArt Design (layout, colours, style, right to left, bullets, promote), Format, Text pane.
+Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour parts, theme, theme overrides. Word: SmartArt Design (176 layouts, 38 colour sets and 14 styles in the reference Word; right to left, add shape, bullet, assistant, promote, demote, reset), Format (change shape, larger, smaller, edit in 2-D), Text pane.
 
 ## Works together with
 - Size, place, wrapping (48, 49, 50); groups (56). Theme fonts and colours (25). Fonts missing (4).

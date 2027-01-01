@@ -34,6 +34,7 @@ Documents: square 8%, tight 4%, top and bottom 3%.
 
 ## Where it can be set
 Directly on the object. Insert and paste defaults in Word's options only decide new objects. For shapes, wrapping of the group counts, not of its parts.
+Word's Layout dialog: In line with text, Square, Tight, Through, Top and bottom, Behind text, In front of text; wrap text on Both sides, Left only, Right only, Largest only; distance top, bottom, left, right.
 
 ## Works together with
 - Everything that gives a line its width and height: indents (18), lists (27), tabs (19), alignment (17), line spacing (20), space before and after (21), line grid (45), hyphenation (16).

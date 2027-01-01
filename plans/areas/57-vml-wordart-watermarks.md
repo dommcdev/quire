@@ -52,7 +52,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 - Font replacement and "auto" size (`font-size:1pt`) in watermarks.
 
 ## Where it can be set
-On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPicBullet`; `w:background`. Design > Watermark (text, language, font, size, colour, semitransparent, diagonal or horizontal; picture, scale, washout). Text Effects > Transform.
+On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPicBullet`; `w:background`. Design > Watermark (text, ten suggestions such as CONFIDENTIAL and DRAFT, language, font, size Auto or 36 to 144, colour, semitransparent, diagonal or horizontal; picture, scale Auto, 50, 100, 150, 200 or 500%, washout). Text Effects > Transform.
 
 ## Works together with
 - Fonts and font replacement (4, 5), right-to-left and East Asian text (63, 64) in WordArt.

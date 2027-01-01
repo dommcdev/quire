@@ -29,6 +29,7 @@ How the settings of a run or paragraph are found. What each setting does is in i
 
 ## Where it can be set
 Here it's about all levels: defaults, table style and its conditions, paragraph style and what it's based on, numbering style and level, character style, direct, paragraph mark `w:rPr`.
+Dialogs: Create New Style (types paragraph, character, linked, table, list; based on, following, add to gallery, automatically update, only in this document), Manage Styles > Set Defaults (font, size, colour, position, spacing) and Design > Paragraph Spacing (Default, No Paragraph Space, Compact, Tight, Open, Relaxed, Double, Custom), which write the document defaults; Design > Themes, Style Set, Colors, Fonts, Effects.
 
 ## Works together with
 Every setting of text and paragraphs. Table styles' special rules on size and alignment (34, `w:compatSetting`), numbering's indent (18, 27), links' style and contents lists (58, 59), notes' styles (47), tracked changes (61: old settings), field results.

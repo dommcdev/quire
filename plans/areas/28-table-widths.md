@@ -26,6 +26,7 @@ Shared types: `w:CT_TblWidth/` (width), `w:CT_OnOffOnly/` (switch).
 
 ## Where it can be set
 Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:noWrap` (in a conditional style it applies to whole rows); `w:tblW`, `w:tblLayout`, `w:bidiVisual` and `w:tcW` are not allowed there.
+Dialogs: Table Properties > Table (preferred width in inches or percent, alignment left, center, right, indent from left, wrapping), Column and Cell (preferred width), Options (default cell margins, spacing between cells, "Automatically resize to fit contents"); AutoFit Contents, AutoFit Window, Fixed Column Width.
 
 ## Works together with
 - [30](30-cell-margins.md) cell margins and spacing are part of the minimum; [32](32-table-borders.md) border thickness moves edges and takes width; [31](31-merged-cells.md) merged cells spread their needs over columns; [36](36-nested-tables.md) the inner table sets the outer's minimum; [38](38-turned-text.md) turned text swaps width and height; [37](37-floating-tables.md).

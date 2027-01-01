@@ -38,7 +38,7 @@ Documents: PNG 29%, JPEG 21%, EMF 3.6%, WMF 2.8%, GIF 0.3%, SVG 0.1%.
 - File limits: picture size in pixels, memory, damaged data, blocked formats, links to the web or to missing files.
 
 ## Where it can be set
-On the picture, in the document settings, and in Word itself: Options > Advanced > Image Size and Quality (Discard editing data, Do not compress images in file, Default resolution), Print (draft quality, drawings off), "Show picture placeholders". Compress Pictures: 330, 220, 150, 96 ppi, document resolution, delete cropped areas.
+On the picture, in the document settings, and in Word itself: Options > Advanced > Image Size and Quality (Discard editing data, Do not compress images in file, Default resolution), Print (draft quality, drawings off), "Show picture placeholders". Compress Pictures: only this picture, delete cropped areas, high fidelity, 330, 220, 150, 96 ppi, default resolution.
 
 ## Works together with
 - Size on the page (48, 49), crop and recolour (51), turning, groups with odd scaling (56), tiling (54), soft edges and effects (54).

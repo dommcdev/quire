@@ -23,6 +23,7 @@ Old effects of the Font dialog and the newer ones of Text Effects. Effects of sh
 
 ## Where it can be set
 Direct, character and paragraph style, defaults, numbering level. Table styles may hold them too.
+Word's Format Text Effects pane: Text Fill (none, solid, gradient), Text Outline (none, solid, gradient; the arrowheads are greyed out), Shadow, Reflection, Glow, Soft Edges, 3-D Format (bevels, depth, contour, material, lighting). It has no 3-D Rotation and no picture or pattern fill. Soft Edges has no element in `w14:`.
 
 ## Works together with
 Text colour and automatic colour (11): `w14:textFill` against `w:color`. Underline and strikethrough (do they get it?), bold, small sizes, letter spacing, highlight and shading behind (11, 12), fonts in colour, PDF numbers (text with effects is sized another way, 6), mode (2), Arabic joins (64).

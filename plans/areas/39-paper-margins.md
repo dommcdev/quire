@@ -9,7 +9,7 @@ Shared types: `w:CT_Rel/` (`r:id`), `w:CT_NonNegativeShort/` (`w:val`).
   - `w:code` 0 to 118: the printer's paper number (1 Letter, 5 Legal, 8 A3, 9 A4, 11 A5, and so on).
 - **Margins**, `w:pgMar`: `w:top`, `w:bottom` −31680 to 31680; negative = fixed, a tall header doesn't push the text. `w:left`, `w:right` 0 to 31680. `w:gutter` 0 to 31680 (0.3%). All are required by the format; missing: to measure.
 - **Gutter on the right**, `w:rtlGutter` (section): on, off. **Gutter at the top**, `w:gutterAtTop` (document): on, off; not with the page arrangements below.
-- **Arrangement of pages** (document, dialog "Multiple pages": Normal, Mirror margins, 2 pages per sheet, Book fold, Reverse book fold):
+- **Arrangement of pages** (document, dialog "Multiple pages": Normal, Mirror margins, 2 pages per sheet, Book fold, Reverse book fold, which the reference Word doesn't offer):
   - `w:mirrorMargins` (0.4%): left means inside, right outside.
   - `w:printTwoOnOne`: each sheet is halved into two pages.
   - `w:bookFoldPrinting` (0.4%), `w:bookFoldRevPrinting`; `w:bookFoldPrintingSheets` `w:val`: pages per booklet, a multiple of 4 ("Sheets per booklet": Auto, All, 4, 8, … 40). Absent: all pages in one booklet.

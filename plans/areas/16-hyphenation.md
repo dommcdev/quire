@@ -16,6 +16,7 @@ Words divided at a line's end with a hyphen that isn't in the text, and hyphens 
 - Shortest word, fewest letters before and after; words with digits, apostrophes, hyphens, capitals, addresses; words across runs; compounds.
 - When Word divides instead of moving a word: zone, justified or not, gaps, mode.
 - The added hyphen's font, size, colour, kerning; underline through it.
+- The option "Use Hyphenation" of the Advanced Typography group ([74](74-print-and-view-options.md)): does it touch this at all?
 
 ## Where it can be set
 Document: first four. Paragraph: direct, style, defaults, table style. `w:lang` and `w:noProof`: run, styles, defaults, numbering level.
