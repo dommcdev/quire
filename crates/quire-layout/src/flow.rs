@@ -7393,7 +7393,7 @@ impl<'a> Paginator<'a> {
                         edge(self, &p.close);
                         below = p.close_w;
                     }
-                    self.fit_held(eng, &mut held, ri, self.y, below);
+                    self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), self.y, below);
                     go_on(self, eng, seg_top);
                     // Its next pages have it where its first row is, beside an object too (measured in Word).
                     tx.set(if floats.is_some() { own_x(self) } else { first_x.get() });
@@ -7742,7 +7742,7 @@ impl<'a> Paginator<'a> {
                             if let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.close);
                             }
-                            self.fit_held(eng, &mut held, ri, self.y, close_w);
+                            self.fit_held(eng, &mut held, ri, ri, self.y, close_w);
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
@@ -7900,7 +7900,7 @@ impl<'a> Paginator<'a> {
 
     /// Fits what's `held` in cells that go on on the next page, from row `ri`, to what the page
     /// has of them, down to `bottom`, `below` of it the border closing the page.
-    fn fit_held(&mut self, eng: &mut Engine, held: &mut Vec<OnPage>, ri: usize, bottom: f32, below: f32) {
+    fn fit_held(&mut self, eng: &mut Engine, held: &mut Vec<OnPage>, ri: usize, frag_ri: usize, bottom: f32, below: f32) {
         let doc = self.doc;
         held.retain(|h| h.end > ri);
         for i in 0..held.len() {
@@ -7916,7 +7916,59 @@ impl<'a> Paginator<'a> {
                 Fit::Upright { v_align, dy, need, margins } => {
                     let top = h.y + margins[0];
                     let raised: Vec<Item> = on_page.iter().map(|it| offset(it, 0.0, -*dy)).collect();
-                    let (stays, rest, used) = match lines_past(&raised, bottom - margins[1]) {
+                    // From Word 2013 on, widow control, keepLines and keepNext hold
+                    // inside a merged cell too while its span still has rows to come:
+                    // a part too small for a legal break takes none of the paragraph,
+                    // which is deferred towards the span's last row, where it then
+                    // splits as it must (measured in Word; research word-row-splits
+                    // rules 5 and 11). Before Word 2013 they are ignored in cells.
+                    let legal = if legacy(doc) || frag_ri + 1 >= h.end {
+                        None
+                    } else {
+                        let limit = bottom - margins[1];
+                        let paras: Vec<&ParaPlace> = raised.iter().filter_map(|it| if let Item::Para(p) = it { Some(p) } else { None }).collect();
+                        let mut cut = None;
+                        for (i, p) in paras.iter().enumerate() {
+                            let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
+                            let fit = lines.iter().take_while(|l| p.oy + l.top + l.fit_height() <= limit + EPS).count();
+                            if fit == lines.len() {
+                                // keepNext: the whole paragraph moves with the next
+                                // paragraph's first line if that cannot stay here.
+                                if p.layout.geom.keep_next
+                                    && let Some(next) = paras.get(i + 1)
+                                    && let Some(first) = next.layout.lines.get(next.lines.start as usize)
+                                    && next.oy + first.top + first.fit_height() > limit + EPS
+                                    && !lines.is_empty()
+                                {
+                                    cut = Some(p.oy + lines[0].top);
+                                    break;
+                                }
+                                continue;
+                            }
+                            let mut stay = fit;
+                            if p.layout.geom.keep_lines && p.lines.start == 0 {
+                                stay = 0;
+                            } else if p.layout.geom.widow_control {
+                                if lines.len() - stay == 1 {
+                                    stay = stay.saturating_sub(1);
+                                }
+                                if stay == 1 {
+                                    stay = 0;
+                                }
+                            }
+                            if stay < fit {
+                                cut = Some(if stay == 0 { p.oy + lines[0].top } else { p.oy + lines[stay].top });
+                            }
+                            break;
+                        }
+                        cut
+                    };
+                    let past = lines_past(&raised, bottom - margins[1]);
+                    let past = match (past, legal) {
+                        (Some(cut), Some(legal)) => Some(cut.min(legal)),
+                        (past, _) => past,
+                    };
+                    let (stays, rest, used) = match past {
                         Some(cut) => {
                             let (stays, rest) = part_items(&raised, cut);
                             (stays, rest.iter().map(|it| offset(it, 0.0, -cut)).collect(), cut - h.y + margins[1])
@@ -8362,7 +8414,7 @@ impl<'a> Paginator<'a> {
                     }
                     below = p.close_w;
                 }
-                self.fit_held(eng, &mut held, ri, y, below);
+                self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), y, below);
                 self.advance(eng, false);
                 y = self.top;
                 seg_top = y;
