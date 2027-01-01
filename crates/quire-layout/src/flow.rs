@@ -4538,7 +4538,17 @@ struct Paginator<'a> {
     /// the trial's page is not settled by consistency alone.
     note_chain_used: bool,
     note_table_used: bool,
+    /// Note area heights already worked out, by column count and width, the
+    /// carried-over notes' shape, the notes starting on the page, and the
+    /// head cut if any: the same area is asked for on every line referring
+    /// to a note and in every trial of a page, and balancing a long note
+    /// is quadratic in its lines.
+    note_area_cache: std::cell::RefCell<rustc_hash::FxHashMap<NoteAreaKey, f32>>,
 }
+
+/// What a note area height depends on: columns, carried-over items (story,
+/// lines, height), note ids, and the head cut. Heights as bits.
+type NoteAreaKey = (usize, u32, Vec<[u32; 6]>, Vec<u32>, Option<u32>);
 
 #[derive(Clone)]
 struct Checkpoint {
@@ -6608,9 +6618,37 @@ impl<'a> Paginator<'a> {
         if cont.is_empty() && ids.is_empty() {
             return Some(0.0);
         }
+        let key: NoteAreaKey = (
+            cols.len(),
+            cols[0].1.to_bits(),
+            cont.iter()
+                .map(|(item, h)| match item {
+                    Item::Para(pp) => {
+                        let (kind, id) = match pp.story {
+                            Story::Body => (0, 0),
+                            Story::HeaderFooter(n) => (1, n),
+                            Story::Footnote(n) => (2, n),
+                            Story::Endnote(n) => (3, n),
+                            Story::Comment(n) => (4, n),
+                        };
+                        let first = if pp.lines.is_empty() { 0.0 } else { pp.line_top(pp.lines.start as usize) };
+                        let last = if pp.lines.is_empty() { 0.0 } else { pp.line_top(pp.lines.end as usize - 1) };
+                        [kind, id, pp.lines.start, pp.lines.end, h.to_bits(), first.to_bits() ^ last.to_bits().rotate_left(16)]
+                    }
+                    _ => [9, 0, 0, 0, h.to_bits(), 0],
+                })
+                .collect(),
+            ids.to_vec(),
+            head.map(f32::to_bits),
+        );
+        if let Some(h) = self.note_area_cache.borrow().get(&key) {
+            return Some(*h);
+        }
         let stream = self.note_stream(eng, cont, ids, head, cols[0].1);
         let (sep_h, _) = self.footnote_separator(eng, cols[0].1, false, None);
-        Some(sep_h + stream.balanced(cols.len()).1)
+        let h = sep_h + stream.balanced(cols.len()).1;
+        self.note_area_cache.borrow_mut().insert(key, h);
+        Some(h)
     }
 
     /// The area height with `add` after the notes already on the page, the last of them
@@ -7983,7 +8021,13 @@ impl<'a> Paginator<'a> {
                     // and with the last of them split at its head.
                     let (whole, head_room) = if area {
                         let whole = (self.note_area_for(eng, &before_ids, &ids[..=k], None) - reserved).max(0.0);
-                        let head_room = (self.note_area_for(eng, &before_ids, &ids[..=k], Some(head)) - reserved).max(0.0);
+                        // Settling decides the fit in columns, so the head area
+                        // is only asked for when a note may be rejected.
+                        let head_room = if self.note_reject {
+                            (self.note_area_for(eng, &before_ids, &ids[..=k], Some(head)) - reserved).max(0.0)
+                        } else {
+                            0.0
+                        };
                         (whole, head_room)
                     } else {
                         (extra + h, extra + head)
@@ -10202,6 +10246,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         note_cont: None,
         note_chain_used: false,
         note_table_used: false,
+        note_area_cache: Default::default(),
     };
     eng.shaper.ink = doc.settings.background.filter(|_| !doc.settings.hide_background).map_or(Rgb::BLACK, crate::shape::ink_on);
     let mut counter = Counter::default();
