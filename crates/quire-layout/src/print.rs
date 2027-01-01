@@ -911,10 +911,16 @@ impl<'a> Printer<'a> {
         // Right to left, the line starts at its right edge. Of its text only letters that read from left to
         // right have been measured, where nothing else is on the line.
         let shown = if geom.bidi { pl.visible_end(li) } else { range.end };
+        // A right-to-left run of punctuation alone (a full stop with `w:rtl`, say) is still a
+        // letter of its line: Word places the whole line on dots (`indentation`).
+        let neutral = |c: &crate::shape::Cluster| {
+            !geom.bidi
+                && sh.text[c.start as usize..c.end as usize].chars().all(|ch| !ch.is_alphanumeric() && (measured(ch) || symbol(ch) || ch == ' '))
+        };
         let unmeasured = |c: &crate::shape::Cluster| match c.kind {
             Kind::Object(_) => geom.bidi && c.adv != 0.0,
             Kind::Tab if geom.bidi => false,
-            _ => c.level % 2 != 0 || !geom.bidi && c.level != 0,
+            _ => (c.level % 2 != 0 || !geom.bidi && c.level != 0) && !neutral(c),
         };
         if geom.bidi && !line.beside.is_empty() || cl[range.start..shown].iter().any(unmeasured) {
             return out;

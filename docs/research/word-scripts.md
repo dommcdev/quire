@@ -56,7 +56,10 @@ On a nonempty line ignore **spaces and the paragraph mark for height**.
 Take the maximum ascent including gap and maximum descent **separately**
 over the remaining text, then apply the usual line box and baseline rules.
 For width keep every space in its own face and size. Correct across joins,
-even within a word.
+even within a word. A right-to-left run of punctuation alone in a
+left-to-right paragraph (a full stop with `w:rtl`) does not stop the line
+being placed on dots: in `indentation` its last line is placed as the
+others are, where leaving the line unplaced put 38 of its letters off.
 
 Blind seed 31101: 36 documents, 432 single-line paragraphs, 3–7 runs each
 from the first eight families, 8–24 pt, marks of 8, 11 or 32 pt, modes
