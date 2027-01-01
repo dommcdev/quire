@@ -298,6 +298,47 @@ Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes
 - **Wrapped ones follow the far-side rule too** (31 December): `tdf173671_textlineTop.doc` has 0.45 pt below its box of 119.4 pixels, not 0.75. So do `e69af22b760a` (18 shapes), `n757890` and the row of `ole-in-text-box-in-table.doc`. DOC shapes take as much room on the right as on the left (5 of 6 within 0.05 pt, the line 0.1).
 - **Not right yet:** turned shapes with an outline (up to 2 pt too little room) and some on their side. Word's distances are whole pixels from the corner of the box *before* it's put on its side. Beyond the turned corners, an outline of 4 pixels always adds 4 to 5 and then rounds up, one of 1 or 2 pixels adds a pixel less on some sides. No rule for which yet.
 
+### 3.13 Text beside a text frame (`w:framePr`) · *built*
+
+Measured 1 January 2027 with synthetic documents printed in Word (lab `old-frames`,
+batches 1–9, about 390 documents): one frame and ordinary text, varying the gaps at
+its sides in twips, `hSpace`, `wrap`, frame width, column width, indents, font size
+and modes 11, 12, 14 and 15, then two frames and a frame with a picture. A stored
+frame offset is a twip more than the place it gives (`placed_to_pt`), so the widths
+below are the gaps as placed: a frame stored at `w:x="1441"` leaves a 1440-twip gap.
+
+- Frames partition the column. A gap between two frames, or between a frame and
+  either edge of the column, holds text only when it is **at least 1440 twips**
+  (1 inch) in modes 11, 12 and 14 and with no compatibility mode, and **at least
+  360 twips** in mode 15. A twip less on either side and the line goes on the
+  frame's other side; if no gap holds text, it goes below the frame. Gaps are
+  measured to the frame's wrap edge, so `hSpace` counts in them (a frame stored
+  at 1800 twips with `hSpace` 360 leaves a 1439-twip left gap and holds no text
+  there in old modes; `hSpace` 359 leaves 1440 and does), and paragraph indents
+  don't: they only decide whether the first word fits in the lane that is left.
+  Frame width, column width and font size don't change the widths. `wrap` `auto`
+  and a missing `wrap` behave as `around`; `notBeside` puts the text below and
+  `none` lets it run through.
+- Other objects split a gap that holds text into lanes as in §3.1 (at least
+  360 twips), on either side of the frame. So text between a picture and a frame
+  follows the 360-twip lane rule, not the 1440-twip one, provided the whole gap
+  beside the frame holds text; a picture in a 1439-twip left gap in an old mode
+  still leaves no text there. Two overlapping frames act as their union, and a
+  picture inside the gap between two frames splits it the same way.
+- The same rule does **not** hold for the other floating things. A picture with
+  square wrapping holds text in a 360-twip gap on either side in every mode
+  (359 holds none). A floating table holds text in a 720-twip left gap in old
+  modes and in mode 15 alike (its exact least gap wasn't measured: the table's own
+  edges move with the mode, so a stored 480 twips holding none and 540 holding
+  text in an old mode isn't a clean width).
+- Not checked: a frame inside a table cell (the probe's table width wasn't what it
+  was meant to be), a floating table or a tight/through picture splitting a frame
+  gap, and drop caps. A negative `hSpace` or `vSpace` is no space.
+  Right-to-left paragraphs follow the rule on the physical sides. In several
+  columns the rule applies within each column, but Quire's text already goes into
+  the next column beside a frame where Word fills the first column below it;
+  that is older than this rule and unchanged by it.
+
 ## Rules discovered that are NOT about pictures (for other builders)
 
 These rules surfaced during mixed-document exams and belong to text, lists, and tables rather than images:
