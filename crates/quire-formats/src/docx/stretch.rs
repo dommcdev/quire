@@ -43,10 +43,14 @@ impl Stretch {
 
     /// Counts a block of the document's body, before it's read.
     pub(super) fn pass(&mut self, block: &El, rels: &[Rel]) {
-        self.starts.clear();
         if self.at.is_some() && self.block(block, rels).is_err() {
             self.at = None;
         }
+    }
+
+    /// Forgets the block's runs once it's read: runs of a header or note read later can get the same addresses.
+    pub(super) fn leave(&mut self) {
+        self.starts.clear();
     }
 
     fn run(&mut self, len: usize) -> bool {

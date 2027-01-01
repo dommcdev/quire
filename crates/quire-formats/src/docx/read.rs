@@ -202,6 +202,7 @@ pub(super) fn read_parts(parts: Vec<(String, quire_model::Blob)>, theme: Option<
             } else {
                 r.stretch.pass(&el, &r.rels);
                 r.read_block_el(&el, &mut blocks, &mut fields, true);
+                r.stretch.leave();
             }
         },
     )
