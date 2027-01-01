@@ -563,11 +563,11 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 /// above, through the gap between them). Beside a wrapped object they end at its edge, with no
 /// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
     let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
-        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid_x, join, out);
+        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid_x, join, before_after, out);
     }
     // The part with a line's first text, and others with more of it.
     let parts = |l: &crate::LineBox| {
@@ -588,18 +588,18 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
         // Nor are they above a line that went below an object.
         if l.gap > 0.0 && !(k == 0 && dropped) {
             if k > 0 && start.0 < y {
-                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid_x, join, out);
+                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid_x, join, before_after, out);
             }
             start = (y + l.gap, k == 0);
             start_line = li;
         }
         for &part in parts(l).iter().skip(1) {
-            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid_x, join, out);
+            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid_x, join, before_after, out);
         }
         let end = k + 1 == chunk.len();
         if end || main(&chunk[k + 1]) != main(l) {
             let to = if end { bottom } else { below };
-            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid_x, join, out);
+            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid_x, join, before_after, out);
             start = (to, false);
             start_line = li + 1;
         }
@@ -634,7 +634,7 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
     // Header and footer paragraphs lay out at x=0 and are moved to the margin later;
     // snap their horizontal edges at the final page x, then store the local x back.
     let x = x + grid_x;
@@ -669,6 +669,15 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         dot(top - join.gap_above)
     } else {
         let base = parts.baseline(quire_place::from_points(top), 0.0);
+        base - quire_place::dots(parts.ascent - parts.lead)
+    };
+    // The border box's top rounds with the line's baseline parts, border room
+    // included; shading's top does not (measured in Word).
+    let box_text_top = if !first || join.joined || join.gap_above != 0.0 {
+        text_top
+    } else {
+        let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
+        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last { before_after[1] } else { 0.0 }));
         base - quire_place::dots(parts.ascent - parts.lead)
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
@@ -716,7 +725,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let left_outer = left_inner - ink(b.left);
     let right_outer = right_inner + ink(b.right);
     let box_top = if first && !join.joined && takes_room(top_line).is_some() {
-        text_top - gap(top_line) - ink(top_line)
+        box_text_top - gap(top_line) - ink(top_line)
     } else if first {
         dot(top - join.top_pad - join.gap_above)
     } else {
@@ -3163,14 +3172,14 @@ fn layout_unpaged_pass(
                 // (7a2f80e62428, fdo76979).
                 let exact_frame = fr.text_frame.is_some_and(|least| least > 0.0);
                 let grid_x = if in_cell || !prefix.is_empty() { 0.0 } else { fr.grid_x };
-                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, exact_frame, grid_x, &join, &mut decor);
+                let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, exact_frame, grid_x, &join, [wrap_before + join.top_pad, after + join.bottom_pad], &mut decor);
                 if eng.shade_from_text {
                     decor = shade_from_text(&pl, top, decor);
                 }
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
-                let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
-                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top, before: wrap_before, after }));
+                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top, before: wrap_before + join.top_pad, after: after + join.bottom_pad }));
                 eng.joined = None;
                 y = bottom + join.bottom_pad;
                 if cut_short || y >= hf_limit - EPS {
@@ -6788,7 +6797,9 @@ impl<'a> Paginator<'a> {
                         }
                     }
                 } else {
-                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, 0.0, &join, &mut decor);
+                    let decor_before = own_before + if lead == 0 { join.top_pad } else { 0.0 };
+                    let decor_after = space_after(doc, &pl, next, false, None) + join.bottom_pad;
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, 0.0, &join, [decor_before, decor_after], &mut decor);
                     if end == n {
                         run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
                     }
@@ -6800,7 +6811,11 @@ impl<'a> Paginator<'a> {
                     self.push(it);
                 }
                 let after = space_after(doc, &pl, next, false, None);
-                let place = ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy, before: own_before, after };
+                // A top/bottom border's room rounds in the baseline rule like space
+                // before/after, not as part of the line's top (measured in Word).
+                let before = own_before + if start == lead && lead == 0 { join.top_pad } else { 0.0 };
+                let after = after + if end == n { join.bottom_pad } else { 0.0 };
+                let place = ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy, before, after };
                 self.push(Item::Para(place.clone()));
                 if let Some(ln) = self.sect.line_numbers
                     && !pl.geom.suppress_line_numbers
