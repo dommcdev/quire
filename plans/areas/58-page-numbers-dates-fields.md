@@ -1,5 +1,5 @@
 # 58. Page numbers, dates and other fields
-Every field whose printed text Word may work out: page and section numbers, dates, document information, sums, mail merge, barcodes, moving and overprinting. Contents, references, captions, indexes, citations are [59](59-contents-references-captions-indexes.md); form fields [60](60-forms-content-controls.md); equations made with `EQ` are 30 too; automatic paragraph numbers 26.
+Every field whose printed text Word may work out: page and section numbers, dates, document information, sums, mail merge, barcodes, moving and overprinting. Contents, references, captions, indexes, citations are [59](59-contents-references-captions-indexes.md); form fields [60](60-forms-content-controls.md); Office equations 66; automatic paragraph numbers 27.
 
 ## Settings
 Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber/` (all `w:val`).
@@ -58,7 +58,7 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 Anywhere in text, also in headers, notes, text boxes, cells, links, list text (not), content controls. Look: from the runs of the saved result, or from the switches above.
 
 ## Works together with
-- [39](39-paper-margins.md), [40](40-sections-breaks.md) restarts and blank pages. [41](41-headers-footers.md) values for each page. [35](35-tables-across-pages.md) repeated headers. [47](47-notes.md) formats. 26 chapter numbers and `LISTNUM`. 27 number formats. 30 `EQ`. 13 and 20 `ADVANCE`, raised text. 48, 52, 56 included pictures and linked objects. 54 `SHAPE`. 15 result text breaks like other text. 64 digits in right-to-left text. [61](61-tracked-changes-comments.md) changed fields. [60](60-forms-content-controls.md). 62 `SYMBOL` fonts.
+- [39](39-paper-margins.md), [40](40-sections-breaks.md) restarts and blank pages. [41](41-headers-footers.md) values for each page. [35](35-tables-across-pages.md) repeated headers. [47](47-notes.md) formats. 27 chapter numbers, `LISTNUM`, number formats. 66 equations beside `EQ`. 8, 20 `ADVANCE`, raised text. 48, 52, 69 included pictures and linked objects. 49, 57 `SHAPE`. 15 result text breaks like other text. 64 digits in right-to-left text. [61](61-tracked-changes-comments.md) changed fields. [60](60-forms-content-controls.md). 5, 14 `SYMBOL` fonts.
 - 3: `convMailMergeEsc`, `uiCompat97To2003`, `displayHangulFixedWidth`.
 
 ## Extremes
@@ -82,7 +82,7 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 10. What is the exact output of each `\*` and `\#` format at 0, negatives, fractions and large values?
 11. How do `w:pgNum` and the old date marks print, and in which format?
 12. Exactly how does `ADVANCE` move text, and does it change line height, breaks, and the next lines?
-13. How does `EQ` draw each part (also 30)?
+13. How does `EQ` draw each part, in which sizes and gaps?
 14. How are barcodes drawn in the PDF: size, quiet space, font of the text, errors?
 15. Does `MACROBUTTON` text print as ordinary text, and can it break over lines?
 16. What prints for merge fields with no data source, and for `w:viewMergedData`?

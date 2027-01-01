@@ -20,7 +20,7 @@ Numbers in the margin beside each line.
 Per section; leaving out per paragraph or style.
 
 ## Works together with
-- [39](39-paper-margins.md) margins, gutter, turned text. [40](40-sections-breaks.md) restart. [42](42-columns.md) a number beside every column. [35](35-tables-across-pages.md), 49, [47](47-notes.md) lines not counted. [45](45-line-grid.md). 9 hidden text. 25 the style. 64 side in right-to-left sections. 50 lines cut in two by an object. [61](61-tracked-changes-comments.md) balloons and change bars in the same margin.
+- [39](39-paper-margins.md) margins, gutter, turned text. [40](40-sections-breaks.md) restart. [42](42-columns.md) a number beside every column. [35](35-tables-across-pages.md), 49, [47](47-notes.md) lines not counted. [45](45-line-grid.md). 14 hidden text. 25 the style. 64 side in right-to-left sections. 50 lines cut in two by an object. [61](61-tracked-changes-comments.md) balloons and change bars in the same margin.
 
 ## Extremes
 - `w:countBy` 0, 1, 5, 100, 101; only other attributes; start 0, 1, 32767; numbers past 9999; distance wider than the margin.

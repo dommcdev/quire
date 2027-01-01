@@ -21,7 +21,7 @@ Shared types: `w:CT_HdrFtr/` (content), `w:CT_HdrFtrRef/` (reference).
 Per section and page kind. Default styles Header and Footer bring tab stops at centre and right that don't follow the real margins.
 
 ## Works together with
-- [39](39-paper-margins.md) margins, mirror, gutter. [40](40-sections-breaks.md) continuous and even or odd sections. [42](42-columns.md) headers never have columns. [43](43-page-borders-background.md) border around header or not. [44](44-line-numbers.md) no line numbers. [45](45-line-grid.md) does the grid count. [46](46-page-vertical-alignment.md). [47](47-notes.md) notes not allowed. [37](37-floating-tables.md), 24, 49, 50: floating things in headers and whether body text wraps round them; 57, 54: watermarks as old shapes. [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md). [60](60-forms-content-controls.md). [61](61-tracked-changes-comments.md). 
+- [39](39-paper-margins.md) margins, mirror, gutter. [40](40-sections-breaks.md) continuous and even or odd sections. [42](42-columns.md) headers never have columns. [43](43-page-borders-background.md) border around header or not. [44](44-line-numbers.md) no line numbers. [45](45-line-grid.md) does the grid count. [46](46-page-vertical-alignment.md). [47](47-notes.md) notes not allowed. [37](37-floating-tables.md), 24, 49, 50: floating things in headers and whether body text wraps round them; 57: watermarks. [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md). [60](60-forms-content-controls.md). [61](61-tracked-changes-comments.md). 
 - 3: `printBodyTextBeforeHeader`, `suppressTopSpacing`, `layoutRawTableWidth`.
 
 ## Extremes

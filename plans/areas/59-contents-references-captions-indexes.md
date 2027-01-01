@@ -30,7 +30,7 @@ Shared types: `w:CT_MarkupRange/`, `b:CT_NameType/`, `b:CT_NameOrCorporateType/`
 Anywhere; `TOC` and `INDEX` usually are whole paragraphs, the index in a continuous section with its own columns.
 
 ## Works together with
-- [58](58-page-numbers-dates-fields.md) switches, update, page format. 26 paragraph numbers in `\n`, `\r`, `\w`. 23 outline level. 19 tabs and leader. [42](42-columns.md) index columns. [41](41-headers-footers.md) running heads. [47](47-notes.md) references to notes. [60](60-forms-content-controls.md) contents control and placeholders. [61](61-tracked-changes-comments.md) deleted headings. 9 hidden headings, `_Toc` bookmarks. 10, 25 link style on entries. 29 to 31 equations in headings. 35, 40.
+- [58](58-page-numbers-dates-fields.md) switches, update, page format. 27 paragraph numbers in `\n`, `\r`, `\w`. 25 outline level. 19 tabs and leader. [42](42-columns.md) index columns. [41](41-headers-footers.md) running heads. [47](47-notes.md) references to notes. [60](60-forms-content-controls.md) contents control and placeholders. [61](61-tracked-changes-comments.md) deleted headings. 14 hidden headings, `_Toc` bookmarks. 11, 25 link style on entries. 66 equations in headings. [35](35-tables-across-pages.md), [40](40-sections-breaks.md).
 - Document settings for new captions (`w:captions`) come from Word's template and don't change a finished file.
 
 ## Extremes

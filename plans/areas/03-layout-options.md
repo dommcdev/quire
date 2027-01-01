@@ -34,7 +34,7 @@ All are children of `w:compat` with `w:val` on or off; absent means off. Numbers
 - Options of the program, not the file: 01, 11 (background and hidden text in print), 64 (digits).
 
 ## Where it can be set
-Only `w:compat` of the document's settings. Files from .doc carry the same as bits ([70](../step-1.md)).
+Only `w:compat` of the document's settings. Files from .doc carry the same as bits ([70](70-old-doc-files.md)).
 
 ## Works together with
 The mode: the same option can be ignored in 15 and obeyed in 11. The options with each other: `w:doNotSuppressParagraphBorders` needs `w:doNotSuppressIndentation`, by Microsoft's notes; `w:allowHyphenationAtTrackBottom` beats `w:useWord2013TrackBottomHyphenation`; `w:noTabHangInd` makes `w:doNotUseIndentAsNumberingTabStop` pointless.

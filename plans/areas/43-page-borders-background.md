@@ -27,7 +27,7 @@ Shared type: `w:CT_Border/`.
 Borders per section; background for the whole document.
 
 ## Works together with
-- [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 53 fills, 54 old shapes for the background. 25 theme colours. 11 automatic colour.
+- [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 54 fills, 57 old shapes for the background. 25 theme colours. 11 automatic colour.
 - 3: `useSingleBorderforContiguousCells`, `printColBlack`.
 
 ## Extremes

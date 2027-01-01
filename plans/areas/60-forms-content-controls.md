@@ -1,5 +1,5 @@
 # 60. Form fields and content controls
-Old form fields, content controls, custom XML around text, ActiveX controls, and the document protection that goes with forms. Other fields are [58](58-page-numbers-dates-fields.md); ActiveX pictures 56.
+Old form fields, content controls, custom XML around text, ActiveX controls, and the document protection that goes with forms. Other fields are [58](58-page-numbers-dates-fields.md); ActiveX pictures 69.
 
 ## Settings
 Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_SdtDocPart/`, `w14:CT_OnOff/`, `w14:CT_SdtCheckboxSymbol/` (attributes `w:val`; `w14:val` `true`, `false`, `1`, `0`; `w14:font`).
@@ -44,7 +44,7 @@ Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_Sd
 Around almost any content, also headers and notes. Look of placeholders: style "Placeholder Text".
 
 ## Works together with
-- [58](58-page-numbers-dates-fields.md) fields inside controls, calculated fields; [59](59-contents-references-captions-indexes.md); 15 breaks at and in check boxes; 20 line height; 8, 62 fonts of check marks; [28](28-table-widths.md), [31](31-merged-cells.md) controls around rows and cells; 48 picture control; 30 equation control; [61](61-tracked-changes-comments.md); 24, 23 paragraphs at the edge of a control; 56 ActiveX pictures; 9 hidden text; 26 lists in controls.
+- [58](58-page-numbers-dates-fields.md) fields inside controls, calculated fields; [59](59-contents-references-captions-indexes.md); 15 breaks at and in check boxes; 20 line height; 5, 14 fonts of check marks; [28](28-table-widths.md), [31](31-merged-cells.md) controls around rows and cells; 48 picture control; 66 equation control; [61](61-tracked-changes-comments.md); 21, 23 paragraphs at the edge of a control; 69 ActiveX pictures; 14 hidden text; 27 lists in controls.
 
 ## Extremes
 - Control with no content, with an empty paragraph, nested 5 deep, around a whole table, one row, one cell, half a sentence, a page break, a section end.

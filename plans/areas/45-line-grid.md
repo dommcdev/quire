@@ -23,7 +23,7 @@ Shared types: `w:CT_TwipsMeasure/`, `w:CT_UnsignedInt7/` (both `w:val`).
 Grid per section; following it per paragraph, run, style, document defaults.
 
 ## Works together with
-- 20 exact, at least and multiple spacing; 21 spacing in lines (`beforeLines`, `afterLines`); 18 indents in characters; 10 letter spacing, 63 autospace and punctuation; 62 fonts; 16 breaks. [29](29-row-heights.md), [28](28-table-widths.md) cells. [41](41-headers-footers.md), [47](47-notes.md), 55: do they follow the grid. [39](39-paper-margins.md) turned text. [42](42-columns.md). [44](44-line-numbers.md). 30 and 48: pictures and equations in lines.
+- 20 exact, at least and multiple spacing; 21 spacing in lines (`beforeLines`, `afterLines`); 18 indents in characters; 10 letter spacing, 63 autospace and punctuation; 5 fonts; 15 breaks. [29](29-row-heights.md), [28](28-table-widths.md) cells. [41](41-headers-footers.md), [47](47-notes.md), 55: do they follow the grid. [39](39-paper-margins.md) turned text. [42](42-columns.md). [44](44-line-numbers.md). 48 and 66: pictures and equations in lines.
 - 3: `adjustLineHeightInTable`, `doNotSnapToGridInCell`, `doNotWrapTextWithPunct`, `doNotUseEastAsianBreakRules`, `ulTrailSpace`, `balanceSingleByteDoubleByteWidth`. 2: modes.
 
 ## Extremes

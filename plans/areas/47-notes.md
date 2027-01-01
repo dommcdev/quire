@@ -38,7 +38,7 @@ Shared types: `w:CT_FtnEdn/` (`w:type`, `w:id`), `w:CT_FtnEdnSepRef/` (`w:id`), 
 Document settings and sections. Look comes from the styles "footnote text", "footnote reference", "endnote text", "endnote reference", else from direct settings.
 
 ## Works together with
-- [40](40-sections-breaks.md) shared pages; `w:type` continuous. [42](42-columns.md) note columns. [41](41-headers-footers.md) footers above which notes stand. [46](46-page-vertical-alignment.md). [45](45-line-grid.md). [35](35-tables-across-pages.md) references in cells, header rows. [37](37-floating-tables.md), 24, 49, 50 objects near the bottom and inside notes. 20, 21, 23 spacing and keeping together in notes. 13 raised marks. [43](43-page-borders-background.md). [44](44-line-numbers.md). [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md) `NOTEREF`, `FTNREF`. [61](61-tracked-changes-comments.md). 64.
+- [40](40-sections-breaks.md) shared pages; `w:type` continuous. [42](42-columns.md) note columns. [41](41-headers-footers.md) footers above which notes stand. [46](46-page-vertical-alignment.md). [45](45-line-grid.md). [35](35-tables-across-pages.md) references in cells, header rows. [37](37-floating-tables.md), 24, 49, 50 objects near the bottom and inside notes. 20, 21, 23 spacing and keeping together in notes. 8 raised marks. [43](43-page-borders-background.md). [44](44-line-numbers.md). [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md) `NOTEREF`, `FTNREF`. [61](61-tracked-changes-comments.md). 64.
 - 2, 3: `footnoteLayoutLikeWW8` (6%), `uiCompat97To2003`, `layoutTableRowsApart`, modes.
 
 ## Extremes

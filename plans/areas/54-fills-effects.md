@@ -1,5 +1,5 @@
 # 54. Fills, transparency, effects
-Colours and how they're changed; plain, gradient, pattern, picture fills; transparency; shadow, glow, reflection, soft edge, blur; 3-D. For shapes, lines, pictures, charts, SmartArt and drawing text. The theme itself is [area 25](../step-1.md); text effects in `w14:` are area 13; recolouring pictures is [51](51-crop-rotate-recolour.md).
+Colours and how they're changed; plain, gradient, pattern, picture fills; transparency; shadow, glow, reflection, soft edge, blur; 3-D. For shapes, lines, pictures, charts, SmartArt and drawing text. The theme itself is [area 25](25-styles-and-themes.md); text effects in `w14:` are area 13; recolouring pictures is [51](51-crop-rotate-recolour.md).
 
 ## Settings
 **Colour**
