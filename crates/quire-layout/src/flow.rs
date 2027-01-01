@@ -728,9 +728,28 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
     let at_line_bottom = (last_top + pl.lines[last_line].height - bottom).abs() < 0.01;
     let last_parts = pl.lines[last_line].parts;
+    // A bottom border is inset from the last line's printed box bottom by the
+    // space below the text (space after and the border's room), plus its gap
+    // and thickness in whole dots, a dot lower when the line's parts in whole
+    // dots exceed its height in whole dots, and with rule 14's adjustment when
+    // multiple spacing adds extra below (measured in Word: single, multi-line,
+    // joined, shaded and Calibri paragraphs, line spacing 240/259/276/300/360,
+    // space before and after each stepped by one twip; the bottom border was
+    // exact in all of them).
     let pbot = {
-        let base = last_parts.baseline(quire_place::from_points(last_top), 0.0);
-        base + quire_place::dots(last_parts.descent) + quire_place::dots(last_parts.extra)
+        let before = if last_line == pl.lead { before_after[0] } else { 0.0 };
+        let after = if last { before_after[1] } else { 0.0 };
+        let height = quire_place::from_points(before + after) + last_parts.ascent + last_parts.descent + last_parts.extra;
+        let over = quire_place::dots(quire_place::from_points(before) + last_parts.lead)
+            + quire_place::dots(last_parts.ascent - last_parts.lead) + quire_place::dots(last_parts.descent)
+            + quire_place::dots(last_parts.extra) + quire_place::dots(quire_place::from_points(after)) > quire_place::dots(height);
+        let off = quire_place::dots(height) - quire_place::dots(last_parts.extra + quire_place::from_points(after))
+            - quire_place::dots(last_parts.descent)
+            - quire_place::dots(quire_place::from_points(before) + last_parts.lead)
+            - quire_place::dots(last_parts.ascent - last_parts.lead);
+        let adj = if last_parts.extra > 0.0 { (off > 0) as i32 - (off < -1) as i32 } else { 0 };
+        quire_place::dots(quire_place::from_points(last_top - before) + height)
+            - quire_place::dots(quire_place::from_points(after)) + over as i32 + adj
     };
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
