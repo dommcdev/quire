@@ -3483,7 +3483,7 @@ fn float_row(doc: &Document, props: &RowProps) -> RowProps {
 fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
     let raised = row.raised(doc);
     let row = raised.as_ref().unwrap_or(row);
-    !matches!(props.height, Some((_, HeightRule::Exact)))
+    !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
         && !(legacy(doc) && props.cant_split)
         && row_blocks(true, doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
 }
@@ -3784,7 +3784,7 @@ fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32,
 /// The least space that can start a row: either the whole row or its minimum
 /// height with enough room for the first lines.
 fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowProps, cell_depth: usize) -> f32 {
-    if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
+    if props.cant_split || matches!(props.specified_height(), Some((_, HeightRule::Exact))) {
         return row.height;
     }
     let raised = row.raised(doc);
@@ -3792,7 +3792,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     // (Below the lines goes the row's bottom margin; its height is for the text between margins and
     // below its top border.)
     let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
-    let specified = if props.height.is_some() { row.whole } else { 0.0 };
+    let specified = if props.specified_height().is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it
@@ -7299,7 +7299,7 @@ impl<'a> Paginator<'a> {
                     // One taller than a page has to split there.
                     let tall = row.height > self.bottom - self.top - EPS
                         && !(props.cant_split && legacy(doc))
-                        && !matches!(props.height, Some((_, HeightRule::Exact)))
+                        && !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
                         && row.items.iter().any(|it| matches!(it, Item::Para(_)));
                     split = overflows(self, row, extra) && (tall || (inline_header || row_by_row && !self.at_top) && can_split_row(self, row, need));
                 }
@@ -7394,7 +7394,7 @@ impl<'a> Paginator<'a> {
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
-                        let least = props.height.map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
+                        let least = props.specified_height().map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)
