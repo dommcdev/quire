@@ -1837,6 +1837,7 @@ fn layout_table_inner(
                 offset: if rule_float.is_some() { float_shift + at } else { offset(at) },
                 float: rule_float,
                 absolute: rule_float.is_none() && float.is_some(),
+                nested: nested && !old,
             };
             let top_corner = |at_left: bool, side: Option<Border>| {
                 if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
