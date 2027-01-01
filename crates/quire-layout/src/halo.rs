@@ -26,6 +26,17 @@ pub struct Halo {
     fade: Option<Fade>,
     /// The most and the smallest cells its mask has.
     cells: (f32, f32),
+    /// The picture's pixel size in points, for a shape's shadow or glow.
+    pitch: Option<f32>,
+}
+
+/// The pixel size of the picture Word prints for a blurred shadow of `blur` points
+/// (a glow's radius counts half): 0.36pt up to 2pt of blur, then a multiple of
+/// 0.36pt growing with the blur — 0.72 at 3–5pt, 1.08 at 6–8, 1.44 at 10, 1.8 at
+/// 12, 2.16 at 16, 3.24 at 24, 4.32 at 32 (measured in Word on probe shapes; at
+/// 20pt Word used 2.52pt where this gives 2.88, unexplained).
+fn pitch(blur: f32) -> f32 {
+    0.36 * (blur * 3.0 / 8.0).ceil().max(1.0)
 }
 
 /// How a reflection of letters fades: nothing over `top`, and between two heights from one opacity
@@ -95,11 +106,11 @@ pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
     if let Some(s) = shadow {
         let paths = shadow_paths(part, &s, w, h, 1.0);
         // Word's blur spreads by a third of `blurRad` around the outline.
-        out.push(Halo { paths, fill, line_w, grow: 0.0, sigma: s.blur / 3.0, color: shadow_color(s.color, if fill { part.fill } else { part.line }), fade: None, cells: SHAPE_CELLS });
+        out.push(Halo { paths, fill, line_w, grow: 0.0, sigma: s.blur / 3.0, color: shadow_color(s.color, if fill { part.fill } else { part.line }), fade: None, cells: SHAPE_CELLS, pitch: Some(pitch(s.blur)) });
     }
     if let Some((radius, color)) = glow {
         // The glow is half gone at half its radius, and spreads by a sixth of it there.
-        out.push(Halo { paths, fill, line_w, grow: radius / 2.0, sigma: radius / 6.0, color, fade: None, cells: SHAPE_CELLS });
+        out.push(Halo { paths, fill, line_w, grow: radius / 2.0, sigma: radius / 6.0, color, fade: None, cells: SHAPE_CELLS, pitch: Some(pitch(radius / 2.0)) });
     }
     out
 }
@@ -107,7 +118,7 @@ pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
 impl Halo {
     /// A soft copy of letters, a path each.
     pub(crate) fn of_letters(paths: Vec<Vec<Contour>>, grow: f32, sigma: f32, color: u32, fade: Option<Fade>) -> Halo {
-        Halo { paths, fill: true, line_w: 0.0, grow, sigma, color, fade, cells: LETTER_CELLS }
+        Halo { paths, fill: true, line_w: 0.0, grow, sigma, color, fade, cells: LETTER_CELLS, pitch: None }
     }
 
     /// Identifies the mask, for caching.
@@ -174,18 +185,35 @@ impl Halo {
     pub fn mask(&self) -> Option<Mask> {
         let boxes = self.boxes();
         let b = boxes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[2]), b[3].max(p[3])]);
-        let room = self.grow + self.line_w / 2.0 + self.sigma * 3.0;
-        let (x0, y0) = (b[0] - room, b[1] - room);
-        let (w, h) = (b[2] + room - x0, b[3] + room - y0);
+        // Word's picture box is the painted box grown by the blur (or glow radius)
+        // and half the outline, plus a dot, with its edges on whole dots of a
+        // 600dpi printer (0.12pt); `room` is that growth before the dot.
+        let room = self.grow + self.line_w / 2.0 + self.sigma * 3.0 + if self.pitch.is_some() { 0.12 } else { 0.0 };
+        let (mut x0, mut y0) = (b[0] - room, b[1] - room);
+        let (mut w, mut h) = (b[2] + room - x0, b[3] + room - y0);
+        if self.pitch.is_some() {
+            let grid = |v: f32, up: bool| if up { (v / 0.12).ceil() * 0.12 } else { (v / 0.12).floor() * 0.12 };
+            let (x1, y1) = (grid(x0 + w, true), grid(y0 + h, true));
+            (x0, y0) = (grid(x0, false), grid(y0, false));
+            (w, h) = (x1 - x0, y1 - y0);
+        }
         if !(w > 0.0 && h > 0.0) {
             return None;
         }
         // Three box blurs of `r` cells either way come to a normal one of this deviation.
         let deviation = |r: f32| ((2.0 * r + 1.0).powi(2) - 1.0).sqrt() / 2.0;
-        let cell = (self.sigma / deviation(3.0)).max(w.max(h) / self.cells.0).max(self.cells.1);
+        let cell = match self.pitch {
+            Some(p) => p,
+            None => (self.sigma / deviation(3.0)).max(w.max(h) / self.cells.0).max(self.cells.1),
+        };
         let least = if self.fade.is_some() || self.sigma == 0.0 { 0 } else { 1 };
-        let r = (least..=3).min_by(|&a, &b| (deviation(a as f32) * cell - self.sigma).abs().total_cmp(&(deviation(b as f32) * cell - self.sigma).abs()))?;
-        let (cols, rows) = ((w / cell).ceil() as usize, (h / cell).ceil() as usize);
+        let most = if self.pitch.is_some() { 16 } else { 3 };
+        let r = (least..=most).min_by(|&a, &b| (deviation(a as f32) * cell - self.sigma).abs().total_cmp(&(deviation(b as f32) * cell - self.sigma).abs()))?;
+        let (cols, rows) = match self.pitch {
+            Some(p) => (((w / p).round() as usize).max(1), ((h / p).round() as usize).max(1)),
+            None => ((w / cell).ceil() as usize, (h / cell).ceil() as usize),
+        };
+        let cell = if self.pitch.is_some() { w / cols as f32 } else { cell };
         let mut a = vec![0.0f32; cols * rows];
         for (i, v) in a.iter_mut().enumerate() {
             let (x, y) = (x0 + ((i % cols) as f32 + 0.5) * cell, y0 + ((i / cols) as f32 + 0.5) * cell);
@@ -208,7 +236,7 @@ impl Halo {
             }
         }
         let alpha = a.into_iter().map(|v| (v * 255.0).round() as u8).collect();
-        Some(Mask { rect: [x0, y0, cols as f32 * cell, rows as f32 * cell], cols, rows, alpha })
+        Some(Mask { rect: if self.pitch.is_some() { [x0, y0, w, h] } else { [x0, y0, cols as f32 * cell, rows as f32 * cell] }, cols, rows, alpha })
     }
 }
 
