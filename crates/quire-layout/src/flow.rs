@@ -7669,7 +7669,7 @@ impl<'a> Paginator<'a> {
                                         let lb = lt + pp.layout.lines[li].height;
                                         // Other cells may have a line that straddles the cut.
                                         // A line placed in this fragment must not reappear in the next.
-                                        let starts_here = if inline_header { lt >= y_lo - EPS } else { lb > y_lo + EPS };
+                                        let starts_here = lt >= y_lo - EPS;
                                         if starts_here && lt < y_hi - EPS {
                                             s_l.get_or_insert(li);
                                             e_l = li + 1;
