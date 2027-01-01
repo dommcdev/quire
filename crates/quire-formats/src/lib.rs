@@ -7,6 +7,7 @@ pub mod html;
 pub mod odt;
 pub mod doc;
 mod eot;
+mod languages;
 mod sfnt;
 mod officeart;
 pub mod gdi_fonts;

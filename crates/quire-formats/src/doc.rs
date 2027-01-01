@@ -251,17 +251,14 @@ fn para_brc(b: &[u8], old: bool) -> Option<Border> {
     }
 }
 
-/// The right-to-left language of an LCID, as far as text is set by it.
-fn complex_lang(lcid: u16) -> Option<&'static str> {
-    match lcid & 0x3FF {
-        0x01 => Some("ar-SA"),
-        0x0D => Some("he-IL"),
-        0x20 => Some("ur-PK"),
-        0x29 => Some("fa-IR"),
-        0x5A => Some("syr-SY"),
-        0x63 => Some("ps-AF"),
-        _ => None,
-    }
+/// Whether an LCID is of a right-to-left language. Others change nothing about complex script text.
+fn reads_right_to_left(lcid: u16) -> bool {
+    matches!(lcid & 0x3FF, 0x01 | 0x0D | 0x20 | 0x29 | 0x5A | 0x63)
+}
+
+/// The tag of an LCID. An unknown one is no language, rather than the one the text had before.
+fn language(lcid: u16) -> std::sync::Arc<str> {
+    crate::languages::tag(lcid).unwrap_or("x-none").into()
 }
 
 fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
@@ -306,18 +303,10 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             0x085C => c.cs_bold = Some(toggle(b)),
             0x085D => c.cs_italic = Some(toggle(b)),
             0x4A61 => c.cs_size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
-            // sprmCRgLid1_80 and sprmCRgLid1
-            0x486E | 0x4874 => {
-                c.east_asian_lang = match u16_at(s.arg, 0) {
-                    0x0404 | 0x0C04 | 0x1404 => Some("zh-TW"),
-                    0x0411 => Some("ja-JP"),
-                    0x0412 => Some("ko-KR"),
-                    0x0804 | 0x1004 => Some("zh-CN"),
-                    _ => Some("en-US"),
-                }
-                .map(Into::into)
-            }
-            0x485F => c.cs_lang = complex_lang(u16_at(s.arg, 0)).map(Into::into),
+            // sprmCRgLid0_80 and sprmCRgLid0, sprmCRgLid1_80 and sprmCRgLid1
+            0x486D | 0x4873 => c.lang = Some(language(u16_at(s.arg, 0))),
+            0x486E | 0x4874 => c.east_asian_lang = Some(language(u16_at(s.arg, 0))),
+            0x485F => c.cs_lang = Some(u16_at(s.arg, 0)).filter(|&lcid| reads_right_to_left(lcid)).map(language),
             0x2A3E => {
                 c.underline = Some(match b {
                     0 => Underline::None,

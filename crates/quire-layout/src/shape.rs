@@ -3707,7 +3707,7 @@ fn hanging_mark(ch: char, lang: &str) -> bool {
     let full_width = matches!(ch, '、' | '。' | '，' | '．');
     match lang.get(..2) {
         Some("ja") => full_width || matches!(ch, ',' | '.'),
-        Some("zh" | "ko") => full_width || matches!(ch, ',' | '.' | ';' | ':' | ')' | '!' | '?' | ']' | '}') || ch == '%' && lang != "zh-TW",
+        Some("zh" | "ko") => full_width || matches!(ch, ',' | '.' | ';' | ':' | ')' | '!' | '?' | ']' | '}') || ch == '%' && !matches!(lang, "zh-TW" | "zh-HK" | "zh-MO"),
         _ => false,
     }
 }

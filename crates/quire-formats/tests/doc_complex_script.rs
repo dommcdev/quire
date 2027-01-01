@@ -55,3 +55,18 @@ fn right_to_left_text_has_its_own_look() {
     assert_eq!((c.bold, c.size), (Some(true), Some(32)));
     assert_eq!((c.cs_bold, c.cs_italic, c.cs_size), (Some(false), Some(false), Some(20)));
 }
+
+#[test]
+fn the_language_is_kept_in_docx() {
+    // sprmCRgLid0_80 (Italian), then sprmCRgLid0 (Swiss German); sprmCRgLid1 (Japanese); sprmCLidBi (Hebrew)
+    let doc = document(&[0x6D, 0x48, 0x10, 0x04, 0x73, 0x48, 0x07, 0x08, 0x74, 0x48, 0x11, 0x04, 0x5F, 0x48, 0x0D, 0x04]);
+    let languages = |doc: &Document| {
+        let Block::Para(p) = &doc.body[0] else { panic!() };
+        let c = doc.styles.resolve_char(None, &p.runs[0].props);
+        [c.lang, c.east_asian_lang, c.cs_lang].map(|l| l.as_deref().map(str::to_owned))
+    };
+    let all = ["de-CH", "ja-JP", "he-IL"].map(|l| Some(l.to_owned()));
+    assert_eq!(languages(&doc), all);
+    let saved = quire_formats::docx::write(&doc).unwrap();
+    assert_eq!(languages(&quire_formats::open(&saved, "language.docx").unwrap()), all);
+}
