@@ -908,11 +908,13 @@ impl Ctx<'_> {
             for ld in &before {
                 let mut st = sh.styles[ld.style as usize].clone();
                 let (x, t, extra) = ld.on_page(pp.x);
-                let step = ld.w / ld.text.chars().count().max(1) as f32;
-                // Word prints leaders 32 characters at a time (`docs/research/word-text.md`).
-                let leader_starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
-                if !self.turned && extra != 0.0 && self.placed_text(s, &t, &st, pp.x + x, baseline, Advances::Step(to_dots(step)), &leader_starts) {
-                    continue;
+                if !self.turned && let Some(pitch) = ld.pitch() {
+                    // Word prints leaders 32 characters at a time, even if their grid pitch
+                    // equals the font advance (`docs/research/word-text.md`).
+                    let starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
+                    if self.placed_text(s, &t, &st, pp.x + x, baseline, Advances::Step(pitch), &starts) {
+                        continue;
+                    }
                 }
                 st.letter_spacing += extra / st.scale_x;
                 self.text(s, &t, &st, pp.x + x, baseline);
