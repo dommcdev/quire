@@ -7715,7 +7715,6 @@ impl<'a> Paginator<'a> {
                                     let mut e_l = 0usize;
                                     for li in pp.lines.start as usize..pp.lines.end as usize {
                                         let lt = pp.oy + pp.layout.lines[li].top;
-                                        let lb = lt + pp.layout.lines[li].height;
                                         // Other cells may have a line that straddles the cut.
                                         // A line placed in this fragment must not reappear in the next.
                                         let starts_here = lt >= y_lo - EPS;
