@@ -1747,6 +1747,7 @@ fn layout_table_inner(
             let columns = |at| RuleGrid {
                 offset: if rule_float.is_some() { float_shift + at } else { offset(at) },
                 float: rule_float,
+                absolute: rule_float.is_none() && (float.is_some() || nested),
             };
             let top_corner = |at_left: bool, side: Option<Border>| {
                 if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
@@ -1803,8 +1804,41 @@ fn layout_table_inner(
                     })
                 })
                 .map(horizontal_stroke_width);
+            // Whether a cell has a bar closing the page, for the junctions
+            // where its neighbour has none (`76963cd67e92`: only the first
+            // cell's bottom border is not `nil`, yet every side stroke runs
+            // down to that bar's level and the first bar gets its corner).
+            let closing_bar = |cell: &CellOut| {
+                cell.borders.bottom.or(borders.bottom).is_some_and(|b| b.style != BorderStyle::None && b.size > 0)
+            };
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
-                let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
+                let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else {
+                    // No closing bar of its own: the side strokes still run
+                    // down to the table's closing level (see `Rule::Meet`).
+                    if k == own_tops + 4 && !rtl
+                        && let Some(level) = borders.bottom.filter(|b| b.style == BorderStyle::Single && b.size > 0)
+                    {
+                        let h = horizontal_stroke_width(level);
+                        for (side, at) in [
+                            (left.filter(|_| left_cell.is_none_or(|prev| !closing_bar(prev))), x0),
+                            (right.filter(|_| right_cell.is_none()), x1),
+                        ] {
+                            if let Some(side) = side.filter(|s| s.style == BorderStyle::Single && s.size > 0) {
+                                let w = edge_width(side);
+                                close.push(Item::Line {
+                                    x: at - w / 2.0,
+                                    y: 0.0,
+                                    w,
+                                    h,
+                                    color: rgb(side.color),
+                                    style: Rule::Meet { columns: columns(at) },
+                                    grid: false,
+                                });
+                            }
+                        }
+                    }
+                    continue;
+                };
                 let isolated = if horizontal {
                     k < own_tops && pos == 0.0 && edge_w(left) == 0.0 && edge_w(right) == 0.0
                 } else {
@@ -1878,12 +1912,21 @@ fn layout_table_inner(
                                         };
                                         if matching(prev_edge).is_some_and(|p| rgb(p.color) == color) {
                                             cut_joins[0] = CutJoin::Inside;
+                                        } else if prev_edge.is_none_or(|p| p.style == BorderStyle::None || p.size == 0) {
+                                            // No bar on the other side of the
+                                            // seam: this is an outside corner.
+                                            cut_joins[0] = CutJoin::Outside(rgb(side.color));
                                         }
                                     } else {
                                         cut_joins[0] = CutJoin::Outside(rgb(side.color));
                                     }
                                 }
-                                if right_cell.is_none() && let Some(side) = matching(r) {
+                                let next_edge = right_cell.and_then(|next| {
+                                    if k == own_tops + 3 { next.borders.top.or(borders.top) } else { next.borders.bottom.or(borders.bottom) }
+                                });
+                                if next_edge.is_none_or(|p| p.style == BorderStyle::None || p.size == 0)
+                                    && let Some(side) = matching(r)
+                                {
                                     cut_joins[1] = CutJoin::Outside(rgb(side.color));
                                 }
                             }
@@ -1907,7 +1950,27 @@ fn layout_table_inner(
                     };
                     match k.checked_sub(own_tops) {
                         Some(3) => open.push(line),
-                        Some(4) => close.push(line),
+                        Some(4) => {
+                            // The side strokes run down to the closing bar
+                            // (see `Rule::Meet`), painted before it.
+                            if !rtl && b.style == BorderStyle::Single && b.size > 0 {
+                                for (side, at) in [(left, x0), (right.filter(|_| right_cell.is_none_or(|next| !closing_bar(next))), x1)] {
+                                    if let Some(side) = side.filter(|s| s.style == BorderStyle::Single && s.size > 0) {
+                                        let w = edge_width(side);
+                                        close.push(Item::Line {
+                                            x: at - w / 2.0,
+                                            y: 0.0,
+                                            w,
+                                            h: width,
+                                            color: rgb(side.color),
+                                            style: Rule::Meet { columns: columns(at) },
+                                            grid: false,
+                                        });
+                                    }
+                                }
+                            }
+                            close.push(line);
+                        }
                         _ => {
                             if paged && (k >= own_tops || pos > 0.0) {
                                 others.push(line.clone());
