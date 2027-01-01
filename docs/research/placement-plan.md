@@ -21,7 +21,7 @@ Advances depend only on the line's width and indents, so they stay valid when a 
 
 **This removes:**
 
-- `printed_transform` and `expanded_text` (`quire-pdf/src/lib.rs`), once scaled text is measured. Until then they apply only to scaled text.
+- `printed_transform` (`quire-pdf/src/lib.rs`), for scaled text that still has no places (East Asian letters, effects). `expanded_text` is gone.
 - The 0.75 pt slack in `build_frags` (`para.rs:2265`). Fragments break on style and direction only.
 - Shaping in `text_across` and `frag_marked`.
 

@@ -258,6 +258,8 @@ struct Glyphs {
     x: f32,
     /// How far right the last one starts.
     w: f32,
+    /// How many times wider they and the ways between them are drawn.
+    scale: f32,
 }
 
 impl Glyphs {
@@ -274,13 +276,23 @@ impl Glyphs {
             })
             .collect();
         let run = GlyphRun::new(font, size * k, glyphs).face_index(face).skew_x(-skew.to_radians().tan()).fake_bold(bold).color(color).unhinted(false).subpixel_y(false);
-        Glyphs { run, x, w }
+        Glyphs { run, x, w, scale: 1.0 }
+    }
+
+    fn scaled(self, scale: f32) -> Self {
+        Glyphs { scale, ..self }
     }
 
     /// Them with the text's start at `x` and its baseline at `y`. The element is around the letters: Rune
     /// leaves out what's off the screen by its box.
     fn el(self, x: f32, y: f32, k: f32) -> El {
         let size = self.run.size / k;
+        if (self.scale - 1.0).abs() > 0.005 {
+            // Around the first one's start.
+            let (left, half, scale) = (x + self.x * self.scale, self.w + 2.0 * size, self.scale);
+            let inner = Glyphs { x: 0.0, scale: 1.0, ..self }.el(half, 2.0 * size, k);
+            return el().absolute((left - half) * k, (y - 2.0 * size) * k).size(2.0 * half * k, 3.0 * size * k).scale_xy(scale, 1.0).child(inner).inert();
+        }
         el().absolute((x + self.x - size) * k, (y - 1.5 * size) * k).size((self.w + 3.0 * size) * k, 2.5 * size * k).glyph_run(self.run).inert()
     }
 }
@@ -319,13 +331,7 @@ fn letters(s: &str, st: &DrawStyle, placing: Placing, x: f32, baseline: f32, k: 
     let make = |dx: f32, dy: f32, col: Color| {
         runs.iter().map(move |r| {
             let scale = st.scale_x * r.squeeze;
-            if (scale - 1.0).abs() <= 0.005 {
-                return Glyphs::new(r.font.clone(), r.face, r.size, r.embolden, r.skew, r.glyphs.iter().copied(), k, col).el(x + dx, base + dy, k);
-            }
-            // Stretched around the text's start, from places that are `scale` times nearer.
-            let half = (r.glyphs.last().map_or(0.0, |g| g.1) / r.squeeze + 2.0 * r.size) * k;
-            let inner = Glyphs::new(r.font.clone(), r.face, r.size, r.embolden, r.skew, r.glyphs.iter().map(|g| (g.0, g.1 / r.squeeze, g.2)), k, col).el(half / k, 2.0 * r.size, k);
-            el().absolute((x + dx) * k - half, (base + dy - 2.0 * r.size) * k).size(2.0 * half, 3.0 * r.size * k).scale_xy(scale, 1.0).child(inner).inert()
+            Glyphs::new(r.font.clone(), r.face, r.size, r.embolden, r.skew, r.glyphs.iter().map(|g| (g.0, g.1 / r.squeeze, g.2)), k, col).scaled(scale).el(x + dx, base + dy, k)
         })
     };
     // Font effects as the PDF draws them: a shadow copy, emboss / imprint copies, then the
@@ -418,8 +424,9 @@ fn printed_letters(pl: &Arc<ParaLayout>, li: usize, k: f32) -> Rc<[(Glyphs, f32)
             alike.map(|same| {
                 let (st, font) = (&sh.styles[style(&same[0]) as usize], &sh.fonts[same[0].font as usize]);
                 let (data, id) = font.data.data.clone().into_raw_parts();
-                let glyphs = same.iter().map(|g| (g.id, dots_to_points(g.x), 0.0));
-                let glyphs = Glyphs::new(ExternalFont::from_raw_parts(data, id), font.data.index, dots_to_points(st.em()), font.embolden, 0.0, glyphs, k, fill_color(st));
+                let scale = st.printed_scale();
+                let glyphs = same.iter().map(|g| (g.id, dots_to_points(g.x) / scale, 0.0));
+                let glyphs = Glyphs::new(ExternalFont::from_raw_parts(data, id), font.data.index, dots_to_points(st.em()), font.embolden, 0.0, glyphs, k, fill_color(st)).scaled(scale);
                 (glyphs, dots_to_points(st.rise()) + rise(&same[0]))
             }).collect()
         }).clone()

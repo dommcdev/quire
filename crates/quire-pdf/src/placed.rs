@@ -26,6 +26,8 @@ pub struct Run<'a> {
     /// Made by `Font::new_with_widths`.
     pub font: &'a Font,
     pub em: i32,
+    /// How wide it's drawn of that: `DrawStyle::printed_scale`.
+    pub scale: f32,
     /// Start and baseline in dots from the page's top left corner.
     pub at: (i32, i32),
     pub text: &'a str,
@@ -79,7 +81,7 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
     let (widths, advances): (Vec<_>, Vec<_>) = run.glyphs.iter().map(|g| (g.width, g.advance)).unzip();
     let size = if run.effects { page.effect_size(run.em, run.at.1) } else { page.text_size(run.em) };
     let mut adjust = Vec::new();
-    let spacing = number(pdf::number(pdf::text_op(&widths, &advances, size, &mut adjust).into(), 3));
+    let spacing = number(pdf::number(pdf::text_op_by(&widths, |k| pdf::points_f32(advances[k]) / run.scale, size, &mut adjust).into(), 3));
     let glyphs: Vec<Out> = run
         .glyphs
         .iter()
@@ -87,7 +89,7 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
         .map(|(g, adjustment)| Out {
             id: GlyphId::new(g.id),
             text: g.text.clone(),
-            advance: g.advance as f32 / run.em as f32,
+            advance: g.advance as f32 / run.em as f32 / run.scale,
             numbers: Placed { adjustment, spacing },
         })
         .collect();
@@ -105,7 +107,13 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
         // Word's synthetic bold: outline the glyph in its own colour, 1/35 em wide.
         s.set_stroke(Some(Stroke { paint: run.paint.paint.clone(), opacity: run.paint.opacity, width: size / 35.0, ..Default::default() }));
     }
-    s.draw_glyphs(at, &glyphs, run.font.clone(), run.text, size, false);
+    if run.scale == 1.0 {
+        s.draw_glyphs(at, &glyphs, run.font.clone(), run.text, size, false);
+    } else {
+        s.push_transform(&Transform::from_row(number(pdf::number(run.scale.into(), 5)), 0.0, 0.0, 1.0, at.x, at.y));
+        s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, run.font.clone(), run.text, size, false);
+        s.pop();
+    }
     if run.embolden {
         s.set_stroke(None);
     }

@@ -98,7 +98,7 @@ fn main() {
             let mut x = at.0;
             for cut in cuts.windows(2) {
                 let glyphs = &placed[cut[0] - first..cut[1] - first];
-                draw(&mut surface, &page, 792.0, &Run { font: &font, em, at: (x, at.1), text, glyphs, skew: 0.0, embolden: false, effects: false, paint: Default::default() });
+                draw(&mut surface, &page, 792.0, &Run { font: &font, em, scale: 1.0, at: (x, at.1), text, glyphs, skew: 0.0, embolden: false, effects: false, paint: Default::default() });
                 x += glyphs.iter().map(|g| g.advance).sum::<i32>();
             }
             top += shape.height() + space;

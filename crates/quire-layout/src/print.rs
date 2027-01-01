@@ -9,7 +9,7 @@ use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, 
 use rustc_hash::FxHashMap;
 
 use crate::para::{Frag, ObjPlace, ParaLayout};
-use crate::shape::{DrawStyle, Kind, ObjBox, Relief};
+use crate::shape::{DrawStyle, Kind, ObjBox, Relief, scaled_advance};
 use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
 /// Whether `c` is a letter or sign of the scripts whose places have been measured.
@@ -50,13 +50,13 @@ impl DrawStyle {
         let key = self.font_name();
         self.plain()
             && self.letter_spacing == 0.0
+            && self.scale_x == 1.0
             && (crate::metric_override::is_east_asian_font(key) || key == "microsoft jhenghei ui")
     }
 
     fn plain(&self) -> bool {
         let fx = &self.fx;
-        self.scale_x == 1.0
-            && self.width_percent == 100
+        (self.scale_x == 1.0 && self.width_percent == 100 || self.printed_width().is_some())
             && !(self.upright || self.leans || self.hidden || self.fitted.is_some())
             && !(fx.hollow || fx.relief != Relief::None || fx.shadow.is_some() || fx.stroke.is_some() || fx.fill.as_ref().is_some_and(|f| f.gradient.is_some()))
     }
@@ -70,21 +70,36 @@ impl DrawStyle {
     /// and its starting width in dots. `own` is its width by itself in 2048ths of an em.
     fn glyph(&self, c: char, adv: f32, own: Option<i32>) -> Glyph {
         let size = f64::from(self.size);
-        let (more, step) = if self.letter_spacing == 0.0 { (0.0, 0) } else { quire_place::letter_spacing(twips(self.letter_spacing)) };
+        let spacing = self.letter_spacing * self.scale_x;
+        let (more, step) = if spacing == 0.0 { (0.0, 0) } else { quire_place::letter_spacing(twips(spacing)) };
         // Nearly always a whole number, which points only come near.
-        let design = (f64::from(adv) - f64::from(self.letter_spacing)) / size * 2048.0;
+        let design = (f64::from(adv) - f64::from(spacing)) / size * 2048.0;
         let design = if (design - design.round()).abs() < 0.015 { design.round() } else { design };
         let em = self.em();
-        let own = own.unwrap_or(design.round() as i32);
+        let own = own.unwrap_or((design / f64::from(self.scale_x)).round() as i32);
         let ligatures = self.ligatures && self.letter_spacing == 0.0;
         let native = if ligatures || self.kern && !self.uses_legacy_pairs() && !self.metrics.is_some_and(crate::font_kerns::is_old) {
             quire_place::shaped_advance(design, em)
         } else {
             let face = hinted::Face::find(self.font_name(), self.bold, self.italic);
-            let kern = if self.kern { quire_place::old_kern(design - f64::from(own), size) } else { 0 };
-            hinted::starting_advance(face, c, own, 2048, em) + kern
+            let normal = hinted::starting_advance(face, c, own, 2048, em);
+            match self.printed_width() {
+                // Its starting width is the normal one's share, rounded, in the dots of the average widths
+                // (157,000 letters in 8 documents: 231 off, 942 by the percentage itself).
+                Some([scaled, width]) => {
+                    let across = f64::from(scaled) / f64::from(width);
+                    let kern = if self.kern { quire_place::old_kern(design - (f64::from(own) * f64::from(self.scale_x)).round(), size) } else { 0 };
+                    (f64::from(normal) * across).round() as i32 + kern
+                }
+                None => normal + if self.kern { quire_place::old_kern(design - f64::from(own), size) } else { 0 },
+            }
         };
         Glyph { exact: quire_place::exact(design, size) + more, native: native + step, space: c == ' ' }
+    }
+
+    /// The advance in layout of a letter that's `own` 2048ths of an em wide.
+    fn laid_out(&self, own: i32) -> f32 {
+        scaled_advance(self, self.size, own as f32 / 2048.0 * self.size + self.letter_spacing) * self.scale_x
     }
 
     /// A note mark or reference run's printed advance in dots: the native widths at the
@@ -97,7 +112,7 @@ impl DrawStyle {
         for (i, ch) in text.char_indices() {
             let r = i..i + ch.len_utf8();
             let own = self.own_width(text, r.clone());
-            let adv = own.map_or_else(|| self.size * 0.5, |o| o as f32 / 2048.0 * self.size) + self.letter_spacing;
+            let adv = self.laid_out(own.unwrap_or(1024));
             total += self.glyph(ch, adv, own).native;
         }
         Some(total)
@@ -112,8 +127,7 @@ impl DrawStyle {
         let mut width = 0;
         for (i, c) in text.char_indices() {
             let own = self.own_width(text, i..i + c.len_utf8())?;
-            let advance = own as f32 * self.size / 2048.0 + self.letter_spacing;
-            width += self.glyph(c, advance, Some(own)).native;
+            width += self.glyph(c, self.laid_out(own), Some(own)).native;
         }
         Some(width)
     }
@@ -130,7 +144,7 @@ impl DrawStyle {
         if !plain || run.glyphs.len() != text.chars().count() && !self.ligatures || !self.prints(text) {
             return None;
         }
-        run.glyphs.iter().map(|g| Some((g.4.start, self.glyph(text[g.4.clone()].chars().next()?, g.3, self.own_width(text, g.4.clone()))))).collect()
+        run.glyphs.iter().map(|g| Some((g.4.start, self.glyph(text[g.4.clone()].chars().next()?, g.3 * self.scale_x, self.own_width(text, g.4.clone()))))).collect()
     }
 
     /// The printed advances of `text` standing by itself, shaped as `runs`.
@@ -943,7 +957,7 @@ impl<'a> Printer<'a> {
                     let ch = sh.text[r.clone()].chars().next().unwrap_or(' ');
                     *glyph = st.glyph(ch, c.adv + pair, st.own_width(&sh.text, r));
                 }
-                piece.glyphs.push(st.glyph('-', own as f32 / 2048.0 * st.size + st.letter_spacing, Some(own)));
+                piece.glyphs.push(st.glyph('-', st.laid_out(own), Some(own)));
                 piece.clusters.push(cl.len());
                 hyphen = Some(piece.glyphs.len());
                 out.glyphs.push(PrintedGlyph { cluster: cl.len() as u32, id, font: last.font, x: 0, advance: 0 });

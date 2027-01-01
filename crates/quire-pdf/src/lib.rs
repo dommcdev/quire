@@ -24,33 +24,12 @@ use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief
 use quire_layout::geom::{Contour, Curve};
 use quire_model::{Document as Doc, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
-/// PDF em size and horizontal transform. For explicit character scaling
-/// Word rounds the em and average width to 600 dpi dots, then truncates
-/// the scaled width. Paragraph fitting uses design units instead.
+/// PDF em size and horizontal transform. Text with a width of its own has whole dots for both.
 pub fn printed_transform(st: &DrawStyle, points: f32) -> (f32, f32) {
-    let original = (points.max(0.1), st.scale_x);
-    let Some(avg) = st.scaled_face_average() else { return original };
-    let dots = (points * 25.0 / 3.0).round();
-    let width = (dots * avg as f32 / 2048.0).round();
-    let scaled = (width * f32::from(st.width_percent) / 100.0).floor();
-    if scaled < 1.0 || st.upright { return original; }
-    (dots * 0.12, scaled / width)
-}
-
-/// PDF drawing style and per-glyph offset in points for scaled, expanded Latin text.
-/// Word's negative TJ adjustments leave the advance one thousandth of the
-/// printed em short of the rounded printer-dot distance. Preserve that bias
-/// without changing layout. Below one 600 dpi dot the adjustments have mixed signs.
-pub fn expanded_text(st: &DrawStyle, text: &str) -> Option<(DrawStyle, f32)> {
-    if st.letter_spacing * st.scale_x < 0.12 || st.upright || st.ligatures
-        || st.scaled_face_average().is_none() || !text.is_ascii() {
-        return None;
+    match st.printed_width() {
+        Some([scaled, width]) if !st.upright => ((points.max(0.1) * 25.0 / 3.0).round() * 0.12, scaled as f32 / width as f32),
+        _ => (points.max(0.1), st.scale_x),
     }
-    let (size, scale) = printed_transform(st, st.size);
-    let step = size * scale / 1000.0;
-    let mut print = st.clone();
-    print.letter_spacing -= step / st.scale_x;
-    Some((print, step))
 }
 
 /// A font file, its face, and the font, bold and italic Word has for it: one of its widths each.
@@ -546,7 +525,7 @@ impl Ctx<'_> {
         s.set_fill(Some(fill.clone()));
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - st.rise());
-        let run = placed::Run { font: &font, em: st.em(), effects: st.fx.modern || self.grouped, at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
+        let run = placed::Run { font: &font, em: st.em(), scale: st.printed_scale(), effects: st.fx.modern || self.grouped, at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
         placed::draw_cut(s, &self.page.0, self.page.1, run, starts);
         true
     }
@@ -610,7 +589,7 @@ impl Ctx<'_> {
         s.set_stroke(None);
         let shift = st.rise();
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
-            let run = placed::Run { font: &font, em: st.em(), effects: st.fx.modern || self.grouped, at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
+            let run = placed::Run { font: &font, em: st.em(), scale: st.printed_scale(), effects: st.fx.modern || self.grouped, at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
             placed::draw(s, &self.page.0, self.page.1, &run);
         }
         end
@@ -958,8 +937,6 @@ impl Ctx<'_> {
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
                 draw_halo(s, &halo, pp.x, baseline);
             }
-            let mut tracked = None;
-            let mut drift = 0.0;
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
@@ -981,21 +958,8 @@ impl Ctx<'_> {
                     while drawn.max(own.start) < own.end {
                         drawn = self.placed_letters(s, pp, p, chars, drawn.max(own.start), to_dots(baseline));
                     }
-                    tracked = None;
-                } else
-                // Justification splits a continuous PDF text run at spaces.
-                {
-                if tracked != Some((f.style, f.bytes.start)) {
-                    drift = 0.0;
-                }
-                if let Some((print, step)) = expanded_text(st, &t) {
-                    self.text_across(s, &t, &print, x - drift, baseline, across);
-                    drift += step * t.len() as f32;
-                    tracked = Some((f.style, f.bytes.end));
                 } else {
                     self.text_across(s, &t, st, x, baseline, across);
-                    tracked = None;
-                }
                 }
                 if st.underline != Underline::None && !(marked && st.bar_lined()) {
                     self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);

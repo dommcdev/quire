@@ -790,26 +790,34 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
 }
 
 impl DrawStyle {
-    /// OS/2 xAvgCharWidth in 2048ths of an em, for faces whose explicit
-    /// horizontal scaling has been measured in Word.
+    /// OS/2 xAvgCharWidth in 2048ths of an em, if its width is set (`w:w`) and Word's font is known.
     pub fn scaled_face_average(&self) -> Option<i32> {
         if self.width_percent == 100 || self.fitted.is_some()
             || self.scale_x != f32::from(self.width_percent) / 100.0 {
             return None;
         }
-        Some(match self.font_name() {
-            "arial" => if self.bold { 980 } else { 904 },
-            "times new roman" => [821, 874, 823, 844][self.bold as usize + 2 * self.italic as usize],
-            "verdana" => if self.bold { 1163 } else { 1041 },
-            _ => return None,
-        })
+        crate::word_fonts::face(self.metrics?, self.bold, self.italic).map(|f| i32::from(f.average))
+    }
+
+    /// How wide text whose width is set is printed: the face's average width in whole dots, and the
+    /// percentage of it, cut to whole dots. (100 of 101 pairs of font and size in 12 of Word's PDFs, also
+    /// Calibri, Courier New and Palatino.)
+    pub fn printed_width(&self) -> Option<[i32; 2]> {
+        let width = (i64::from(self.em()) * i64::from(self.scaled_face_average()?) * 2 + 2048).div_euclid(4096) as i32;
+        let scaled = width * i32::from(self.width_percent) / 100;
+        (scaled > 0).then_some([scaled, width])
+    }
+
+    /// The same as a factor, 1 for other text.
+    pub fn printed_scale(&self) -> f32 {
+        self.printed_width().map_or(1.0, |[scaled, width]| scaled as f32 / width as f32)
     }
 }
 
 // Word scales the face's OS/2 xAvgCharWidth down to an integer, then
 // rounds each scaled advance in design units. Tracking comes afterwards.
 // Return the advance before the horizontal transform used for drawing.
-fn scaled_advance(st: &DrawStyle, size: f32, adv: f32) -> f32 {
+pub(crate) fn scaled_advance(st: &DrawStyle, size: f32, adv: f32) -> f32 {
     if st.width_percent == 100 || adv == 0.0 || size <= 0.0 {
         return adv;
     }
