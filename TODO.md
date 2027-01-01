@@ -9,7 +9,7 @@ None yet.
 ## Waiting
 
 - Branch `rtl-letters` (`../quire-swarm/build-rtl`): letters and lines in Hebrew, Arabic, Chinese and Japanese. A head start for areas 63 and 64, not tested on fresh documents.
-- Pull request 74: joins of table lines, a head start for area 32. It lost one exact document.
+- Pull request 74: joins of table lines, a head start for area 32. Muse sent fixes on 1 January 2027 that nobody has checked. Don't merge before area 32's turn.
 - Muse, the outside builder, is paused.
 
 ## Known bugs outside the layout
