@@ -108,6 +108,8 @@ pub(crate) struct BorderJoin {
     gap_below: f32,
     /// The paragraph shares its box with the one before: `top` is the line between them.
     joined: bool,
+    /// The paragraph shares its box with the one after.
+    joined_next: bool,
     /// Room a shadowed box takes above its top line and below its bottom line.
     shadow: [f32; 2],
 }
@@ -150,7 +152,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     // (With the room above a line between them.)
     let gap_below = after.map_or(0.0, |a| a + takes_room(own.between).map_or(0.0, |b| b.space as f32));
     if !has_borders(own) {
-        return BorderJoin { gap_above, gap_below, joined: joined_prev, ..Default::default() };
+        return BorderJoin { gap_above, gap_below, joined: joined_prev, joined_next, ..Default::default() };
     }
     let top = if joined_prev { takes_room(own.between) } else { takes_room(own.top) };
     let bottom = if joined_next { None } else { takes_room(own.bottom) };
@@ -164,7 +166,7 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     // in Word).
     let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, edge_width);
     let shadow = [if joined_prev { 0.0 } else { shade(top) }, shade(bottom)];
-    BorderJoin { top, bottom, top_pad: snap_points(top_pad + shadow[0]), top_line: snap_points(pad(top)), bottom_pad: snap_points(pad(bottom) + shadow[1]), gap_above, gap_below, joined: joined_prev, shadow }
+    BorderJoin { top, bottom, top_pad: snap_points(top_pad + shadow[0]), top_line: snap_points(pad(top)), bottom_pad: snap_points(pad(bottom) + shadow[1]), gap_above, gap_below, joined: joined_prev, joined_next, shadow }
 }
 
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
@@ -813,24 +815,20 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
                 out.push(Item::grid_shading(to_pt(shade_left), to_pt(from), to_pt(right_inner - shade_left), to_pt(to - from), c, g.shade_pattern));
             }
         };
-        if join.joined {
-            let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0, |b| gap(Some(b))) } else { 0 };
-            rect(top_dot, shade_bottom - room);
-            rect(shade_bottom - room, shade_bottom);
-        } else {
-            // Word paints paragraph shading one line at a time; a single
-            // rectangle changes the antialiased pixels where lines meet
-            // (tdf117988, tdf90906_colAutoB).
-            let mut from = top_dot;
-            for li in lines.start + 1..lines.end {
-                let at = dot(top + (pl.lines[li].top - pl.lines[first_line].top));
-                if at > from && at < shade_bottom {
-                    rect(from, at);
-                    from = at;
-                }
+        // Word paints paragraph shading one line at a time, in a joined box
+        // too; a single rectangle changes the antialiased pixels where
+        // lines meet (tdf117988, tdf90906_colAutoB; joined lines measured
+        // in Word: every line of the joined boxes is its own rectangle,
+        // ending at the between line where there is one).
+        let mut from = top_dot;
+        for li in lines.start + 1..lines.end {
+            let at = dot(top + (pl.lines[li].top - pl.lines[first_line].top));
+            if at > from && at < shade_bottom {
+                rect(from, at);
+                from = at;
             }
-            rect(from, shade_bottom);
         }
+        rect(from, shade_bottom);
     }
     let left_outer = left_inner - ink(b.left);
     let right_outer = right_inner + ink(b.right);
@@ -868,7 +866,11 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     if b.shadow {
         box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], grid_box, out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), grid_box, out);
+    // Where Word cuts the sides: at each line after the first.
+    let cuts: Vec<f32> = (lines.start + 1..lines.end)
+        .map(|li| to_pt(dot(top + (pl.lines[li].top - pl.lines[first_line].top))))
+        .collect();
+    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), &cuts, grid_box, out);
     if grid != (0.0, 0.0) {
         for it in &mut out[first_new..] {
             if let Item::Rect { x, y, grid: true, .. } | Item::Pattern { x, y, grid: true, .. } | Item::Line { x, y, grid: true, .. } = it {
@@ -883,7 +885,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
 /// bottom), and one across it with its top at `between`. Lines of two strokes make a box inside
 /// another; top and bottom lines go over the corners, where dotted and dashed ones are solid, and a
 /// line across stays inside the sides (measured in Word).
-fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], between: Option<(f32, Border)>, grid: bool, out: &mut Vec<Item>) {
+fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], between: Option<(f32, Border)>, cuts: &[f32], grid: bool, out: &mut Vec<Item>) {
     let to_pt = crate::print::dots_to_points;
     let width = |b: Border| if grid { if compound(b).is_some() { edge_width(b) } else { to_pt(border_ink_dots(b)) } } else { b.width_pt() };
     let spare = |b: Option<Border>| b.map_or(0.0, |b| width(b) - if grid { to_pt(border_ink_dots(b.off_page())) } else { b.off_page().width_pt() });
@@ -902,35 +904,79 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
     let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
     let (ix0, ix1) = (x0 + inner(l, true), x1 - inner(r, false));
     let (iy0, iy1) = (y0 + inner(t, true), y1 - inner(b, false));
-    // Around a paragraph with all four sides, Word paints each corner as a
-    // square of its own, twice, and the bars and sides start after it
-    // (measured in Word: a box with sz=4 sides has squares at the corners
-    // twice each, then the top bar between them). Only simple sides are
-    // measured; compound, relief and dotted or dashed boxes keep the
-    // general path below.
-    if grid && between.is_none() {
-        if let [Some(l), Some(t), Some(r), Some(b)] = [l, t, r, b] {
-            let simple = |b: Border| compound(b).is_none() && relief(b).is_none()
-                && matches!(b.style.drawn(), BorderStyle::Single | BorderStyle::Thick);
-            if [l, t, r, b].into_iter().all(simple) {
-                let (lw, tw, rw, bw) = (width(l), width(t), width(r), width(b));
-                let mut rect = |x: f32, y: f32, w: f32, h: f32, b: Border| {
-                    if w > 0.0 && h > 0.0 {
-                        out.push(Item::Line { x, y, w, h, color: b.color.rgb().unwrap_or(Rgb::BLACK), style: crate::print::Rule::Plain(BorderStyle::Single), grid });
-                    }
-                };
-                for (y, h, bar) in [(y0, tw, t), (y1 - bw, bw, b)] {
-                    rect(x0, y, lw, h, bar);
-                    rect(x0, y, lw, h, bar);
-                    rect(x0 + lw, y, x1 - rw - (x0 + lw), h, bar);
-                    rect(x1 - rw, y, rw, h, bar);
-                    rect(x1 - rw, y, rw, h, bar);
-                }
-                rect(x0, y0 + tw, lw, y1 - bw - (y0 + tw), l);
-                rect(x1 - rw, y0 + tw, rw, y1 - bw - (y0 + tw), r);
-                return;
+    // Simple sides are painted line by line: each side is cut at `cuts`,
+    // between the bars, and a bar's corners are squares of their own. At
+    // the top and bottom the right corner is always its own square in
+    // the bar's colour, and the left one only where side and bar are the
+    // same thickness (else the bar runs over it); where they are the
+    // same thickness the square is painted in the side's colour first,
+    // then the bar's. A between line's corners are their own squares in
+    // the side's colour, whatever its thickness. A missing side leaves
+    // the bar ending at that side's inner edge (measured in Word: every
+    // corner and side segment of the even joined and mixed documents,
+    // and a printed probe for between lines thinner, thicker and equal
+    // to the sides in another colour). Only simple sides are measured;
+    // compound, relief and dotted or dashed boxes keep the general
+    // path below.
+    let simple = |b: Border| compound(b).is_none() && relief(b).is_none()
+        && matches!(b.style.drawn(), BorderStyle::Single | BorderStyle::Thick);
+    if grid && [l, t, r, b].into_iter().flatten().all(simple)
+        && between.is_none_or(|(_, m)| simple(m))
+    {
+        let mut rect = |x: f32, y: f32, w: f32, h: f32, b: Border| {
+            if w > 0.0 && h > 0.0 {
+                out.push(Item::Line { x, y, w, h, color: b.color.rgb().unwrap_or(Rgb::BLACK), style: crate::print::Rule::Plain(BorderStyle::Single), grid });
             }
+        };
+        // A horizontal bar at `y`, `across` for a between line.
+        let bar = |y: f32, bar: Border, across: bool, rect: &mut dyn FnMut(f32, f32, f32, f32, Border)| {
+            let h = width(bar);
+            let mut from = x0;
+            if let Some(l) = l && (across || width(l) == h) {
+                rect(x0, y, width(l), h, l);
+                if !across {
+                    rect(x0, y, width(l), h, bar);
+                }
+                from = x0 + width(l);
+            }
+            let to = r.map_or(x1, |r| x1 - width(r));
+            rect(from, y, to - from, h, bar);
+            if let Some(r) = r {
+                if across {
+                    rect(to, y, width(r), h, r);
+                } else {
+                    if width(r) == h {
+                        rect(to, y, width(r), h, r);
+                    }
+                    rect(to, y, width(r), h, bar);
+                }
+            }
+        };
+        if let Some(t) = t {
+            bar(y0, t, false, &mut rect);
         }
+        if let Some((y, m)) = between {
+            bar(y, m, true, &mut rect);
+        }
+        if let Some(b) = b {
+            bar(y1 - width(b), b, false, &mut rect);
+        }
+        let top = match (t, between) {
+            (Some(t), _) => y0 + width(t),
+            (None, Some((y, m))) => y + width(m),
+            (None, None) => y0,
+        };
+        let bottom = b.map_or(y1, |b| y1 - width(b));
+        for (side, x) in [(l, x0), (r, r.map_or(x1, |r| x1 - width(r)))] {
+            let Some(side) = side else { continue };
+            let mut from = top;
+            for &cut in cuts.iter().filter(|&&c| c > top && c < bottom) {
+                rect(x, from, width(side), cut - from, side);
+                from = cut;
+            }
+            rect(x, from, width(side), bottom - from, side);
+        }
+        return;
     }
     let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, stroke: usize, corners: (f32, f32)| {
         let color = match (relief(b), b.color) {
@@ -3028,7 +3074,7 @@ fn run_in_border(eng: &Engine, doc: &Document, para: &Paragraph, pl: &ParaLayout
     let (reach_l, reach_r) = side_reach(&borders, false);
     let left = x + indent(own.indent_left) + indent(own.indent_first).min(0.0) - reach_l;
     let below = bottom + line.space as f32 + edge_width(line);
-    box_lines([left, bottom, x + pl.width - indent(own.indent_right) + reach_r, below], [None, None, None, Some(line)], None, false, out);
+    box_lines([left, bottom, x + pl.width - indent(own.indent_right) + reach_r, below], [None, None, None, Some(line)], None, &[], false, out);
 }
 
 /// The first of `blocks` that takes part in the layout.
@@ -5173,7 +5219,7 @@ impl<'a> Paginator<'a> {
             if art {
                 art_border(rect, &mut sides, out);
             }
-            box_lines(rect, sides, None, false, out);
+            box_lines(rect, sides, None, &[], false, out);
         }
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.

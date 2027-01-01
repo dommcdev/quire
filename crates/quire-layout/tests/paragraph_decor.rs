@@ -167,3 +167,64 @@ fn paragraph_side_borders() {
         ]
     );
 }
+
+#[test]
+fn paragraph_box_corners_of_different_sides() {
+    // Word (probe2, printed for this, 600 dpi dots): Arial 10, exact
+    // 300-twip line, top sz12 red, left sz4 blue, bottom sz4 black,
+    // right sz4 red, all space 1. The top bar runs over the left corner
+    // and stops at a red square on the right; the bottom corners are
+    // squares in the side's colour, then the bottom's.
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(20),
+        ..Default::default()
+    });
+    let mut para = Paragraph::new("mixed corners", style);
+    para.props.line = Some(LineSpacing::Exact(300));
+    let side = |size, color| Some(Border { space: 1, ..Border::single(size, Rgb(color)) });
+    para.props.space_before = Some(0);
+    para.props.space_after = Some(0);
+    para.props.borders = Some(Borders {
+        top: side(12, 0xFF0000),
+        left: side(4, 0x3366CC),
+        bottom: side(4, 0x000000),
+        right: side(4, 0xFF0000),
+        ..Default::default()
+    });
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    doc.body = vec![Block::para(para)];
+    let layout = Engine::new().layout(&doc);
+    let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
+    let len = |pt: f32| (f64::from(pt) / quire_place::DOT).round() as i32;
+    let pieces: Vec<_> = layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Line { x, y, w, h, color, grid: true, .. } => {
+                let (x0, y0) = (dot(*x), dot(*y));
+                Some(([x0, y0, x0 + len(*w), y0 + len(*h)], color.0))
+            }
+            _ => None,
+        })
+        .collect();
+    // The right edge is a dot left of Word's in this synthetic column;
+    // everything else is Word's, including the corner squares.
+    let right = pieces[1].0[0];
+    assert_eq!(right, pieces[0].0[2]);
+    assert_eq!(
+        pieces,
+        [
+            ([576, 601, right, 613], 0xFF0000),
+            ([right, 601, right + 4, 613], 0xFF0000),
+            ([576, 754, 580, 758], 0x3366CC),
+            ([576, 754, 580, 758], 0x000000),
+            ([580, 754, right, 758], 0x000000),
+            ([right, 754, right + 4, 758], 0xFF0000),
+            ([right, 754, right + 4, 758], 0x000000),
+            ([576, 613, 580, 754], 0x3366CC),
+            ([right, 613, right + 4, 754], 0xFF0000),
+        ]
+    );
+}
