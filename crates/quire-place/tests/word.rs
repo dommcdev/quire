@@ -119,7 +119,7 @@ fn check_lines(data: &str) -> Score {
             let tc = pdf::text_op(
                 &widths[at..at + n],
                 &out[at..at + n],
-                w[1].parse().unwrap(),
+                pdf::points_f32(w[1].parse().unwrap()),
                 &mut adjust,
             );
             assert_eq!(
@@ -199,7 +199,7 @@ fn check_calls(data: &str) -> usize {
                 let tc = pdf::text_op(
                     &numbers(f[1]),
                     &numbers(f[2]),
-                    f[3].parse().unwrap(),
+                    pdf::points_f32(f[3].parse().unwrap()),
                     &mut adjust,
                 );
                 assert_eq!(adjust, numbers::<i32>(f[5]), "{row}");
@@ -548,4 +548,22 @@ fn every_lab_case_matches_the_model() {
         "tabbed pieces equal to Word: {}",
         check_calls(&(read("tabs90.tsv") + &read("tabs91.tsv")))
     );
+}
+
+#[test]
+fn font_em_uses_the_printer_forms_vertical_scale() {
+    // Word's A6 landscape direct end formatting sample: 48 pt prints at 48.024 pt.
+    let a6 = pdf::Page::new_oriented(8391.0, 5953.0, true);
+    assert_eq!(pdf::number(a6.text_size(400).into(), 5), "48.024");
+    assert_eq!(pdf::number(a6.text_size(92).into(), 5), "11.04");
+
+    // Word's A5 landscape whitespace sample: the underscore still advances 24 pt.
+    let a5 = pdf::Page::new_oriented(11906.0, 8391.0, true);
+    let mut adjust = Vec::new();
+    let tc = pdf::text_op(&[500; 11], &[200; 11], a5.text_size(400), &mut adjust);
+    assert_eq!(pdf::number(tc.into(), 3), "-0.012");
+    assert_eq!(adjust, [0; 11]);
+
+    let a4 = pdf::Page::new(11906.0, 16838.0);
+    assert_eq!(pdf::number(a4.text_size(4167).into(), 5), "500.11");
 }

@@ -136,6 +136,12 @@ impl Page {
         points(self.height * 5 - self.down.units(dot))
     }
 
+    /// The PDF font em goes through the printer form's vertical scale, then into 1/3000-inch
+    /// units like the text origin. A 48-point em is 48.024 pt on A6 landscape, for example.
+    pub fn text_size(&self, em: i32) -> f32 {
+        self.down.units(em) as f32 / 3000.0 * 72.0
+    }
+
     /// A bar from `left` to `right` and `top` to `bottom`, as `re` has it: its lower left corner, width and
     /// height. Word converts top-down 3000-dpi coordinates to single-precision points before subtracting
     /// endpoints (`0.71997` vs `0.72` on `footnote` / `4bb95ffc6cb1`, `0.95996` / `0.48001` on table borders).
@@ -328,9 +334,8 @@ pub fn restarts(run: usize, line: usize) -> bool {
 
 /// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and
 /// always after the last) and returns `Tc`. `widths` are the font's `/Widths`.
-pub fn text_op(widths: &[i32], advances: &[i32], em: i32, adjust: &mut Vec<i32>) -> f32 {
+pub fn text_op(widths: &[i32], advances: &[i32], size: f32, adjust: &mut Vec<i32>) -> f32 {
     adjust.clear();
-    let size = points_f32(em);
     let inner = advances.len().saturating_sub(1);
     let off = |k: usize| points_f32(advances[k]) - widths[k] as f32 / 1000.0 * size;
     let same = inner > 0 && (0..inner.min(7)).all(|k| (off(k) - off(0)).abs() < 0.01);

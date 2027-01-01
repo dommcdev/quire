@@ -75,8 +75,9 @@ impl Glyph for Out {
 pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
     let number = |v: String| v.parse::<f32>().unwrap_or_default();
     let (widths, advances): (Vec<_>, Vec<_>) = run.glyphs.iter().map(|g| (g.width, g.advance)).unzip();
+    let size = page.text_size(run.em);
     let mut adjust = Vec::new();
-    let spacing = number(pdf::number(pdf::text_op(&widths, &advances, run.em, &mut adjust).into(), 3));
+    let spacing = number(pdf::number(pdf::text_op(&widths, &advances, size, &mut adjust).into(), 3));
     let glyphs: Vec<Out> = run
         .glyphs
         .iter()
@@ -97,7 +98,7 @@ pub fn draw(s: &mut Surface, page: &Page, height: f32, run: &Run) {
         s.push_transform(&Transform::from_row(1.0, 0.0, k, 1.0, 0.0, 0.0));
         s.push_transform(&Transform::from_translate(-at.x, -at.y));
     }
-    let size = pdf::font_size(run.em);
+    let size = number(pdf::number(size.into(), 5));
     if run.embolden {
         // Word's synthetic bold: outline the glyph in its own colour, 1/35 em wide.
         s.set_stroke(Some(Stroke { paint: run.paint.paint.clone(), opacity: run.paint.opacity, width: size / 35.0, ..Default::default() }));

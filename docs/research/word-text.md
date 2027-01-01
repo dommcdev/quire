@@ -47,7 +47,7 @@ Every document ends with an empty paragraph, which the first two predictions lef
 
 ## Horizontal
 
-1. **Font size** · *confirmed*. `em = round(size / 0.12)` dots, so 11 pt prints as 92 dots, 11.04 pt.
+1. **Font size** · *confirmed*. `em = round(size / 0.12)` dots, so 11 pt prints as 92 dots, usually 11.04 pt.
 2. **Line fitting** · *confirmed*. Words fit while the exact width without trailing spaces is ≤ the line width + 2/1024 twip. Lines may end after a space or after a hyphen between letters.
 3. **Squeezed spaces** · *confirmed*. In justified text of mode 15 one more word stays if the spaces shrink by at most a quarter, and by at most half of what each would stretch without that word. This holds for the paragraph's last line too, which is otherwise not justified. Modes 11, 12 and 14 never squeeze Latin text.
 4. **Starting advances** · *confirmed*. Without kerning and ligatures: the advance of DirectWrite's `GetGdiCompatibleGlyphMetrics` with natural widths, at `em` pixels (see [Hinted widths](#hinted-widths)). With either on: `round(shaped advance at em)`, kerning included.
@@ -185,6 +185,7 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 ## PDF numbers
 
 - **Page coordinates** · *likely*. `u = round(round16(dot × S))` in 1/3000 inch, where `round16` rounds to 1/16, then `u × 0.024` in five significant digits. `S = 5 × h/(h − 4)`, with `h` the page size in 0.01 mm. Letter's height needs `h = 27900` instead of 27940, and A4 needs `S = 5 + 4.7288/7016` down and `5 + 4.728/4961` across. The numbers differ from exact dots by up to about 5 units over a page.
+- **PDF font size for placed text** · *confirmed*. Convert the `em` in dots with the printer form's vertical scale and the same two rounds as a page coordinate. Word writes `32.064` for 32 pt and `48.024` for 48 pt on A6 landscape, and `500.11` for 500 pt on A4. `Tc` and `TJ` use this scaled size against advances that are still in printer dots: eleven 48 pt Times New Roman underscores on A5 landscape have `Tf 48.024` and `Tc −0.012`, keeping each advance at 24 pt.
 - **`TJ`** · *confirmed*. In single precision, sum the font's `/Widths` / 1000 and the printed advances / font size separately. When they differ by 0.003 or more, write `trunc(difference × 1000 + 0.5)` and reset both sums. Rounded `/Widths` explain most numbers; they aren't spacing.
 - **`/Widths`** · *confirmed*. Classic GDI widths (`GetCharWidth32`) at an em of 1000: the design widths rounded. Calibri, Calibri Light, Aptos Narrow, Candara, Constantia, Corbel, Tahoma and Verdana are rounded to 1/64 first, so Calibri's `i` of 229.492 is 230 and its `ff` of 583.496 is 584. Word's PDFs have the plain rounding for such widths in Aptos (`G`), Arial (`л`), Cambria (`Y`), Georgia (`U`) and Trebuchet MS (`F`). Only Verdana's `i` and `l` are moved further by hinting (272, not 274). Together this gives all 86 widths that differed from plain rounding among 30,775 measured characters. `quire_place::pdf::width` has them.
 - **`Tc`** · *likely*. If the first seven advances all differ from `/Widths` by the same amount within 0.01 pt, that amount is written as `Tc` and the rest as `TJ`.
