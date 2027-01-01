@@ -2231,7 +2231,11 @@ impl Ctx<'_> {
                                 link = target.first().map(|t| t.trim_matches('"').into());
                             }
                             Some(w) if w == "PAGE" || w == "NUMPAGES" || w == "SECTIONPAGES" => {
-                                let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
+                                let kind = match w.as_str() {
+                                    "PAGE" => FieldKind::Page,
+                                    "NUMPAGES" => FieldKind::NumPages,
+                                    _ => FieldKind::Other,
+                                };
                                 // Like its instruction, or else its first result, as in DOCX.
                                 let own = codes.last().and_then(|c| c.1.clone()).filter(|_| crate::docx::formats_by_instr(&instr));
                                 let at = self.text.chars.get(cp + 1).filter(|c| c.0 != 0x15).map_or(fc, |c| c.1);
@@ -2294,11 +2298,8 @@ impl Ctx<'_> {
                         }
                         if let Some((kind, props)) = live_field.take() {
                             flush(&mut p, &mut buf, &cur);
-                            let (instr, result): (Arc<str>, _) = match kind {
-                                FieldKind::Page => ("PAGE".into(), "1"),
-                                FieldKind::NumPages => ("NUMPAGES".into(), "1"),
-                                FieldKind::Other => (instr.trim().into(), ""),
-                            };
+                            let instr = instr.replace('\u{1}', "").trim().into();
+                            let result = if kind == FieldKind::Other { "" } else { "1" };
                             let at = p.len();
                             p.insert_object(at, Inline::Field(Field { kind, instr, result: result.into(), form: form.take() }), &props);
                         }
