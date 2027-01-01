@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 1 January 2027 (v0.9.0), 986 of 2,235 real documents match Word's PDF exactly.
+As of 1 January 2027 (v0.9.0), 987 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -15,7 +15,7 @@ As of 1 January 2027 (v0.9.0), 986 of 2,235 real documents match Word's PDF exac
 ## Where the notes are
 
 - Line and page breaks: `../quire-corpus/sweep/sw-flow/causes.tsv` sorts every document that breaks elsewhere than in Word (89 left), and `HANDOFF.md` there says what to take next.
-- GitHub issues 56 (paragraph boxes: joined paragraphs, corners), 45 (notes in columns in mode 15: one area under all columns; pull request 54 waits for changes), 57 (text beside shapes and two frames in old modes), 51 (joins of table lines), 52 (rows split across pages, third round) and 53 (lines, fills, pictures and shapes clearly in the wrong place) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Twenty-five pull requests were merged by 1 January 2027, after a full check, reading the code and new prints in Word. It does well, but sometimes guards a rule so that only the lines it fits are touched, and doesn't always look at the page. For anything that changes colours or pictures, also run `../quire-corpus/sweep/colours.py OLD NEW TMP`, which `check.sh` leaves out. The tools for reviews are in `pr-review/` beside it.
+- GitHub issues 56 (paragraph boxes: joined paragraphs, corners), 45 (notes in columns in mode 15: one area under all columns; pull request 54 waits for changes), 57 (text beside shapes and two frames in old modes), 51 (joins of table lines), 52 (rows split across pages, third round) and 59 (shading of table cells) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Twenty-six pull requests were merged by 1 January 2027, after a full check, reading the code and new prints in Word. It does well, but sometimes guards a rule so that only the lines it fits are touched, and doesn't always look at the page. For anything that changes colours or pictures, also run `../quire-corpus/sweep/colours.py OLD NEW TMP`, which `check.sh` leaves out. The tools for reviews are in `pr-review/` beside it.
 - What the builders stopped on 31 December left for later: `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-damaged` never got anywhere.
 
 ## Next, by number of documents
