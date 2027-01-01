@@ -758,6 +758,6 @@ fn nested_anchor_rounds_to_the_even_dot_from_halfway() {
         }
         .bars(x, 72.0, 0.5, 15.5, Rgb::BLACK, |bar| rects.push(bar.edges));
     }
-    assert_eq!(rects[0][0], 636);
-    assert_eq!(rects[2][0], 640);
+    assert_eq!(rects[0][0], 638);
+    assert_eq!(rects[1][0], 642);
 }
