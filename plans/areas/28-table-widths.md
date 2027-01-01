@@ -31,7 +31,7 @@ Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:no
 - [30](30-cell-margins.md) cell margins and spacing are part of the minimum; [32](32-table-borders.md) border thickness moves edges and takes width; [31](31-merged-cells.md) merged cells spread their needs over columns; [36](36-nested-tables.md) the inner table sets the outer's minimum; [38](38-turned-text.md) turned text swaps width and height; [37](37-floating-tables.md).
 - 3: `layoutRawTableWidth`, `doNotAutofitConstrainedTables`, `autofitToFirstFixedWidthCell`, `growAutofit`, `alignTablesRowByRow`, `doNotBreakConstrainedForcedTable`, `useWord2002TableStyleRules`. 2: every mode.
 - 48, 49: pictures in cells, and tables beside floating objects. 42: column as the available width. 64: right-to-left. 19: a single decimal tab aligns cell text by itself. 15: break opportunities.
-- 4 widths of letters, on paper or exact, in a column's minimum; 27 the label in a column's minimum; 6 kerning in a column's minimum; 26 bullets in a column's minimum. Also 16, 24, 29, 34, 45, 50, 58, 60, 61, 63, 65, 66, 70, as their entries say.
+- 4 widths of letters, on paper or exact, in a column's minimum; 27 the label in a column's minimum; 6 kerning in a column's minimum; 26 bullets in a column's minimum. Also 16, 24, 29, 34, 39, 45, 50, 58, 60, 61, 63, 65, 66, 70, as their entries say.
 
 ## Extremes
 - Column of 0, 1 twip, narrower than its margins, narrower than one letter; table of 1 twip, 22 in, wider than the paper; percent of 0, 1, 100, 600; percent cells that add up to less or more than 100%.

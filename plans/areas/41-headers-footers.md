@@ -37,9 +37,9 @@ Per section and page kind. Default styles Header and Footer bring tab stops at c
 1. Where does the body start for a header of any height: which spacing, border and last mark count, and is there a smallest gap?
 2. Do floating pictures, frames, text boxes and floating tables in a header push the body, in each mode?
 3. Where does a footer's first line stand when it grows, and how are footer and notes stacked?
-4. What prints when header and footer leave no room?
+4. When header and footer leave no room: is some height kept for the text, do they overlap, are they cut, or does the text move on?
 5. Which section's headers and distances count on a page with several sections?
-6. Which kind prints on a first page that is also even; on a continuous section's first page?
+6. Which kind prints on a first page that is also even; on a continuous section's first page? Is a first or even header passed on over a section that never shows one?
 7. Is the height worked out per page when a field changes its length?
 8. Is the space before the first header paragraph kept?
 9. What do the missing distances mean?

@@ -6,7 +6,7 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 
 **How a field is written**
 - **Short form**, `w:fldSimple`: `w:instr`, `w:fldLock`, `w:dirty`.
-- **Long form**, `w:fldChar` `w:fldCharType` `begin`, `separate`, `end`; `w:fldLock` (never update), `w:dirty` (update on opening): on, off. The code stands in `w:instrText` (deleted: `w:delInstrText`), with `xml:space` `default` or `preserve`; private data in `w:fldData`; also `w:dirty` as an element. Fields may nest and span paragraphs. Microsoft: at most 10 formatting switches and 10 others per field; space needed between name and arguments; the field name itself can't come from a nested field; a picture switch must come first.
+- **Long form**, `w:fldChar` `w:fldCharType` `begin`, `separate`, `end`; `w:fldLock` (never update), `w:dirty` (update on opening): on, off. The code stands in `w:instrText` (deleted: `w:delInstrText`), with `xml:space` `default` or `preserve`; private data in `w:fldData`. Fields may nest and span paragraphs. Microsoft: at most 10 formatting switches and 10 others per field; space needed between name and arguments; the field name itself can't come from a nested field; a picture switch must come first.
 - **Link around fields**, `w:hyperlink` `r:id` `w:anchor` `w:docLocation` `w:tgtFrame` `w:tooltip` `w:history`.
 - **Old page number mark**, `w:pgNum`, and old date marks `w:dayShort`, `w:dayLong`, `w:monthShort`, `w:monthLong`, `w:yearShort`, `w:yearLong`.
 - **Update all on opening**, `w:updateFields`: on, off (asks first).
@@ -34,7 +34,7 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 - Choice and questions: `IF`, `COMPARE` (with `*` and `?`), `SET`, `ASK` `\d` `\o`, `FILLIN` `\d` `\o`, `QUOTE`.
 - Mail merge: `MERGEFIELD` `\b` `\f` `\m` `\v`, `MERGEREC`, `MERGESEQ`, `NEXT`, `NEXTIF`, `SKIPIF`, `DATABASE` `\b` `\c` `\d` `\f` `\h` `\l` `\o` `\s` `\t`, `ADDRESSBLOCK` `\c` `\d` `\e` `\f` `\l`, `GREETINGLINE` `\e` `\f` `\l`.
 - Text from elsewhere: `INCLUDETEXT` `\!` `\c` `\n` `\t` `\x` (`\e`, `\m` ignored), `INCLUDE`, `INCLUDEPICTURE` `\c` `\d` (1.1%; also `\x`, `\y` seen in files), `IMPORT`, `LINK` `\a` `\b` `\d` `\f` `\h` `\p` `\r` `\t` `\u`, `DDE`, `DDEAUTO`, `EMBED`, `SHAPE`, `AUTOTEXT`, `GLOSSARY`, `AUTOTEXTLIST` `\s` `\t`.
-- Letters and position: `SYMBOL` `\a` `\f` `\h` `\j` `\s` `\u`; `ADVANCE` `\d` `\l` `\r` `\u` `\x` `\y`; `EQ` with `\a` (`\ac \al \ar \co \hs \vs`), `\b` (`\bc \lc \rc`), `\d` (`\ba \fo \li`), `\f`, `\i` (`\fc \in \pr \su \vc`), `\l`, `\o` (`\ac \al \ar`), `\r`, `\s` (`\ai \di \do \up`), `\x` (`\bo \le \ri \to`).
+- Letters and position: `SYMBOL` `\a` `\f` `\h` `\j` `\s` `\u`; `ADVANCE` `\d` `\l` `\r` `\u` `\x` `\y`; `EQ` with `\a` (`\ac \al \ar \co \hs \vs`), `\b` (`\bc \lc \rc`), `\d` (`\ba \fo \li`), `\f`, `\i` (`\fc \in \pr \su \vc`), `\l`, `\o` (`\ac \al \ar`, and `\ad` with `\* jc0` and up, `\* "Font:…"`, `\* hps…`, which old phonetic guides use, 63), `\r`, `\s` (`\ai \di \do \up`), `\x` (`\bo \le \ri \to`).
 - Numbers of paragraphs: `LISTNUM` `\l` `\s`; old: `AUTONUM` `\s`, `AUTONUMLGL` `\e` `\s`, `AUTONUMOUT`, `BIDIOUTLINE`.
 - Barcodes: `DISPLAYBARCODE`, `MERGEBARCODE` (plus `\a`) with data and a type (`QR`, `CODE128`, `CODE39`, `JPPOST`, `EAN8`, `EAN13`, `JAN8`, `JAN13`, `UPCA`, `UPCE`, `NW7`, `ITF14`, `CASE`) and `\h` height in twips, `\s` scale 10 to 1000%, `\q` error level, `\p` `STD` `SUP2` `SUP5` `CASE`, `\x`, `\d`, `\c` `STD` `EXT` `ADD`, `\r` turn 0 to 3, `\f` and `\b` colours, `\t` text; `BARCODE` `\b` `\f` `\u`.
 - Buttons: `MACROBUTTON`, `GOTOBUTTON`. Links: `HYPERLINK` `\h` `\l` `\m` `\n` `\o` `\s` `\t`. Hidden: `PRIVATE`, `ADDIN`, `DATA`, `HTMLCONTROL`. Printer: `PRINT` `\p`. `CONTROL` is [60](60-forms-content-controls.md).
@@ -60,7 +60,7 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 ## Works together with
 - [39](39-paper-margins.md), [40](40-sections-breaks.md) restarts and blank pages. [41](41-headers-footers.md) values for each page. [35](35-tables-across-pages.md) repeated headers. [47](47-notes.md) formats. 27 chapter numbers, `LISTNUM`, number formats. 66 equations beside `EQ`. 8, 20 `ADVANCE`, raised text. 48, 52, 69 included pictures and linked objects. 49, 57 `SHAPE`. 15 result text breaks like other text. 64 digits in right-to-left text. [61](61-tracked-changes-comments.md) changed fields. [60](60-forms-content-controls.md). 5, 14 `SYMBOL` fonts.
 - 3: `convMailMergeEsc`, `uiCompat97To2003`, `displayHangulFixedWidth`.
-- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. Also 09, 11, 19, 25, 55, 59, 70, as their entries say.
+- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. 63 East Asian numbers, calendars and phonetic guides in fields. Also 09, 11, 19, 25, 55, 59, 70, as their entries say.
 
 ## Extremes
 - Field with no result; no `separate`; no `end`; no code; 10 levels deep; begun in one paragraph, cell or note and ended in another; unknown code; misspelt switch; code split over many runs; locked and dirty at once.
@@ -74,7 +74,7 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 1. For each field code: does Word print the saved result or a new one, in the reference setup, in body, header, note and text box?
 2. Does `w:dirty`, `w:fldLock` or `w:updateFields` change that?
 3. What prints when the saved result is missing?
-4. Which look does a new result get with no switch, `CHARFORMAT`, `MERGEFORMAT`?
+4. Which look does a new result get with no switch, `CHARFORMAT`, `MERGEFORMAT`? The last one also when the new result has more or fewer words than the old?
 5. What do `PAGE`, `SECTION`, `SECTIONPAGES`, `NUMPAGES` show on blank pages, shared pages, restarted sections, in repeated header rows and in text boxes?
 6. What does `NUMPAGES` do with a first page numbered 0 (Microsoft describes one less)?
 7. Does `ArabicDash` or a section's format carry over to `NUMPAGES`, `PAGEREF`, `SECTIONPAGES`?
@@ -83,7 +83,7 @@ Anywhere in text, also in headers, notes, text boxes, cells, links, list text (n
 10. What is the exact output of each `\*` format at 0, negatives, fractions and large values, and is it the same as in lists ([27](27-numbering.md), question 1)?
 11. How do `w:pgNum` and the old date marks print, and in which format?
 12. Exactly how does `ADVANCE` move text, and does it change line height, breaks, and the next lines?
-13. How does `EQ` draw each part, in which sizes and gaps?
+13. How does `EQ` draw each part (`\f`, `\r`, `\i`, `\b`, `\a`, `\x`, `\o`, `\s`, `\d`): letter size, line thickness, gaps, baseline?
 14. How are barcodes drawn in the PDF: size, quiet space, font of the text, errors?
 15. Does `MACROBUTTON` text print as ordinary text, and can it break over lines?
 16. What prints for merge fields with no data source, and for `w:viewMergedData`?

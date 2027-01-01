@@ -26,7 +26,7 @@ Shared types: `w:CT_TrackChange/`, `w:CT_RunTrackChange/`, `w:CT_Markup/`, `w:CT
 - Order of colours for authors; texts such as "Formatted:", "Deleted:" in Word's language.
 
 ## Where it can be set
-Text and paragraphs everywhere except in comments; not in table styles. Word doesn't support nested insertions, deletions or moves.
+Text and paragraphs everywhere except in comments; not in table styles. Word doesn't support an insertion inside an insertion, a deletion inside a deletion or a move inside a move.
 
 ## Works together with
 - All areas: with "no markup" the document must lay out as if all changes were accepted, which includes joined paragraphs, removed rows and cells, old sections. [28](28-table-widths.md), [31](31-merged-cells.md), [34](34-table-styles.md) bands. 27 numbers of deleted paragraphs. 21 to 23 joined paragraphs. [58](58-page-numbers-dates-fields.md) changed field codes. [47](47-notes.md) deleted notes and numbers. [39](39-paper-margins.md) scaled pages. [40](40-sections-breaks.md) deleted section marks. 66 changes in equations. 48, 49 deleted pictures. [44](44-line-numbers.md) margin. 11 underline and strike drawn by markup.
@@ -34,7 +34,7 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 
 ## Extremes
 - Everything deleted; a deleted paragraph mark before a table, at a section end, at the end of a cell, of the document; a whole table deleted; only some cells.
-- Inserted and deleted by two people on the same text; a move with one half missing; same author with other dates; 50 authors; empty author.
+- Inserted and deleted by two people on the same text (`w:del` or `w:moveFrom` inside `w:ins`); a move with one half missing; same author with other dates; 50 authors; empty author.
 - Old settings naming a missing style; change of paper size, of columns, of list.
 - Comment on nothing, on a table, across pages, with pictures, longer than a page, 100 on a page; range with no start or end; no comment for the ID.
 - Modes 15 to 11, `.doc`.
@@ -48,7 +48,7 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 6. Which colour does each author get, in which order?
 7. How do deleted letters take part in line breaks and justification with markup?
 8. How do bars beside changed lines stand with columns, tables, mirrored pages?
-9. How are comments laid out in the margin, with replies and done ones, and what if they don't fit?
+9. How are comments laid out in the margin, with replies, done ones, names mentioned by @, lists, tables and pictures, and what if they don't fit?
 10. How are `w:cellIns`, `w:cellDel` and `w:cellMerge` laid out, in both cases?
 11. → [06](06-letter-positions.md), question 12.
 12. Is a move shown as such in tables and equations?
@@ -57,3 +57,5 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 15. Does `w:removePersonalInformation` change colours?
 16. Does the locked reading layout for ink affect print?
 17. Does a printed comment show its task: who, until when, done?
+18. With markup: does a note whose reference is deleted still print, and does it take a number?
+19. Where do balloons, lines and bars stand for changes in headers, footers, notes and text boxes?

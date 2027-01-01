@@ -24,7 +24,7 @@ Direct, paragraph style, defaults, table style. Breaks in runs.
 ## Works together with
 Mode (2): 11, 12 and 14 treat keep with next and space at the top another way. Line spacing (20), footnotes (47), floating objects (50), frames (24), tables (35: keep with next on rows), columns and their balance (42), sections (40), vertical alignment (46), borders (22), hyphenated last lines (16), hidden paragraphs (14), headers that grow (41), line grid (45), pictures in line.
 
-Also 17, 21, 27, 29, 37, 49, 55, 58, 60, 61, 66, as their entries say.
+Also 17, 21, 27, 29, 37, 39, 49, 55, 58, 60, 61, 66, as their entries say.
 
 ## Extremes
 Page lower than one line; paragraph of 1, 2, 3 and 300 lines; 100 paragraphs all kept with the next; kept with a table, a section break, the document's end or a page break; a picture as tall as the page and a bit more; breaks in cells, headers, notes, boxes, frames and columns; a page that is full to the last unit.

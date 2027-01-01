@@ -1,6 +1,6 @@
 # Which areas change each other
 
-Step 2 uses this to choose which combinations to print. 773 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
+Step 2 uses this to choose which combinations to print. 782 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
 
 **Bold** pairs are also in the [list of combinations to print first](#combinations-to-print-first): common in documents, or wrong in our earlier measurements. Areas 71 to 74 are missing until their entries are written.
 
@@ -23,12 +23,12 @@ Print each of these with every other area, not only with the pairs its entry nam
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Basics** | 1 | 7 | 3 | 1 | 2 | 2 | 4 | 2 | 7 | 6 |
 | **Text** |  | 29 | 35 | 4 | 9 | 8 | 9 | 8 | 20 | 4 |
-| **Paragraphs** |  |  | 26 | 15 | 39 | 41 | 26 | 9 | 18 | 8 |
+| **Paragraphs** |  |  | 26 | 15 | 39 | 43 | 26 | 9 | 18 | 8 |
 | **Lists** |  |  |  | 1 | 6 | 1 | 3 | 4 | 4 | 0 |
-| **Tables** |  |  |  |  | 43 | 21 | 20 | 7 | 10 | 2 |
-| **Pages** |  |  |  |  |  | 33 | 28 | 9 | 7 | 4 |
+| **Tables** |  |  |  |  | 43 | 22 | 20 | 7 | 10 | 2 |
+| **Pages** |  |  |  |  |  | 35 | 28 | 10 | 7 | 4 |
 | **Pictures and shapes** |  |  |  |  |  |  | 35 | 6 | 8 | 25 |
-| **Fields** |  |  |  |  |  |  |  | 3 | 2 | 5 |
+| **Fields** |  |  |  |  |  |  |  | 3 | 5 | 5 |
 | **Scripts** |  |  |  |  |  |  |  |  | 1 | 6 |
 | **Special objects** |  |  |  |  |  |  |  |  |  | 1 |
 
@@ -66,8 +66,8 @@ Print each of these with every other area, not only with the pairs its entry nam
 | [19](areas/19-tabs.md) Tabs and leaders | **15** · **17** · **18** · 22 · 24 | 6 · 7 · 10 · **11** · 12 · 26 · **27** · 28 · 30 · 38 · 41 · 42 · 48 · 50 · **58** · **59** · 63 · **64** · 66 | 2 |
 | [20](areas/20-line-spacing.md) Line spacing | **21** · **22** · **23** · **24** | **4** · **5** · 7 · **8** · 9 · **10** · **11** · 12 · 13 · 14 · 26 · 27 · **29** · 30 · **34** · 35 · 38 · 40 · 42 · 44 · **45** · 47 · **48** · 50 · **55** · 58 · 60 · **63** · **65** · **66** · 69 | 1 · 70 |
 | [21](areas/21-space-before-after.md) Space before and after | **15** · **20** · **22** · **23** · 24 | **14** · **26** · **27** · **29** · 30 · 34 · 35 · 37 · 38 · **40** · 41 · 42 · 44 · **45** · 46 · 47 · **49** · **50** · **55** · **60** · **66** | 2 · 25 · 61 · 70 |
-| [22](areas/22-paragraph-borders.md) Paragraph borders and shading | 17 · **18** · 19 · **20** · **21** · **23** · **24** | 11 · 12 · 26 · **27** · 29 · 30 · 32 · **33** · 35 · 37 · 38 · 39 · 42 · 43 · 45 · **49** · 50 · 64 | 61 |
-| [23](areas/23-page-breaks.md) Page-break rules: widows, keep together, keep with next | **16** · **17** · **20** · **21** · **22** · 24 | 11 · 12 · 14 · **27** · 29 · **35** · 37 · **40** · 41 · **42** · 45 · 46 · 47 · 48 · **49** · 50 · 55 · 58 · 60 · 66 | 2 · 61 |
+| [22](areas/22-paragraph-borders.md) Paragraph borders and shading | 17 · **18** · 19 · **20** · **21** · **23** · **24** | 11 · 12 · 26 · **27** · 29 · 30 · 32 · **33** · 35 · 37 · 38 · 39 · 42 · 43 · 45 · 46 · **49** · 50 · 64 | 61 |
+| [23](areas/23-page-breaks.md) Page-break rules: widows, keep together, keep with next | **16** · **17** · **20** · **21** · **22** · 24 | 11 · 12 · 14 · **27** · 29 · **35** · 37 · 39 · **40** · 41 · **42** · 45 · 46 · 47 · 48 · **49** · 50 · 55 · 58 · 60 · 66 | 2 · 61 |
 | [24](areas/24-frames-and-drop-caps.md) Frames and drop caps | 18 · 19 · **20** · 21 · **22** · 23 | 7 · 27 · 28 · 37 · 38 · 39 · 40 · 41 · 42 · 44 · 47 · 49 · 50 · 64 | 70 |
 
 ### Lists
@@ -81,7 +81,7 @@ Print each of these with every other area, not only with the pairs its entry nam
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [28](areas/28-table-widths.md) Table and column widths, indent, alignment | **29** · **30** · **31** · **32** · 34 · **36** · **37** · **38** | 4 · 6 · **15** · 16 · 19 · 24 · 26 · **27** · 42 · 45 · **48** · 49 · **50** · 58 · 60 · 63 · **64** · 65 · **66** | 1 · 2 · 3 · 61 · 70 |
+| [28](areas/28-table-widths.md) Table and column widths, indent, alignment | **29** · **30** · **31** · **32** · 34 · **36** · **37** · **38** | 4 · 6 · **15** · 16 · 19 · 24 · 26 · **27** · 39 · 42 · 45 · **48** · 49 · **50** · 58 · 60 · 63 · **64** · 65 · **66** | 1 · 2 · 3 · 61 · 70 |
 | [29](areas/29-row-heights.md) Row heights | **28** · **30** · **31** · **32** · 33 · **35** · 36 · **38** | 14 · **20** · **21** · 22 · 23 · **45** · 47 · 48 · **49** · 50 · 58 | 3 |
 | [30](areas/30-cell-margins.md) Cell margins and vertical alignment | **28** · **29** · 31 · **32** · 33 · 34 · **35** · 36 · 38 | 10 · 18 · 19 · 20 · 21 · 22 · 49 · 64 · 66 | 3 · 70 |
 | [31](areas/31-merged-cells.md) Merged cells and uneven rows | **28** · **29** · 30 · 32 · **33** · **34** · **35** · 38 | 27 · 49 · 60 · 64 | 61 |
@@ -97,14 +97,14 @@ Print each of these with every other area, not only with the pairs its entry nam
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [39](areas/39-paper-margins.md) Paper and margins | 40 · **41** · 42 · 43 · 44 · 45 · 46 · **47** | 18 · 22 · 24 · 37 · 49 · 55 · 58 · 63 · 64 | 1 · 2 · 3 · 61 |
-| [40](areas/40-sections-breaks.md) Sections and breaks | 39 · 41 · **42** · 43 · 44 · 45 · 46 · **47** | 14 · 20 · **21** · **23** · 24 · 27 · 35 · 37 · 49 · 50 · 58 · 59 | 2 · 3 · 61 |
+| [39](areas/39-paper-margins.md) Paper and margins | 40 · **41** · 42 · 43 · 44 · 45 · 46 · **47** | 18 · 22 · 23 · 24 · 28 · 37 · 49 · 55 · 58 · 63 · 64 | 1 · 2 · 3 · 61 |
+| [40](areas/40-sections-breaks.md) Sections and breaks | 39 · 41 · **42** · 43 · 44 · 45 · 46 · **47** | 14 · 20 · **21** · **23** · 24 · 27 · 35 · 37 · 49 · 50 · 58 · 59 · 60 | 2 · 3 · 61 |
 | [41](areas/41-headers-footers.md) Headers and footers | **39** · 40 · 42 · **43** · 44 · 45 · 46 · **47** | 16 · 19 · 21 · 23 · 24 · 35 · 37 · **49** · 50 · 52 · **54** · **57** · **58** · 59 · 60 · 66 | 3 · 61 |
 | [42](areas/42-columns.md) Columns | 39 · **40** · 41 · 43 · 44 · 45 · 46 · **47** | 15 · 16 · 17 · 18 · 19 · 20 · 21 · 22 · **23** · 24 · 28 · **35** · 37 · 48 · 49 · **50** · 55 · 59 · 64 · 66 | 2 · 3 · 61 |
-| [43](areas/43-page-borders-background.md) Page borders and background | 39 · 40 · **41** · 42 · 46 · 47 | 11 · 22 · 32 · 33 · 49 · 50 · 51 · 54 · 57 | 3 · 25 |
-| [44](areas/44-line-numbers.md) Line numbers | 39 · 40 · 41 · 42 · 45 · 47 | 14 · 18 · 20 · 21 · 24 · 35 · 49 · **50** · 64 | 25 · 61 |
+| [43](areas/43-page-borders-background.md) Page borders and background | 39 · 40 · **41** · 42 · 44 · 46 · 47 | 11 · 22 · 32 · 33 · 49 · 50 · 51 · 54 · 57 | 3 · 25 |
+| [44](areas/44-line-numbers.md) Line numbers | 39 · 40 · 41 · 42 · 43 · 45 · 46 · 47 | 14 · 18 · 20 · 21 · 24 · 35 · 49 · **50** · 64 | 25 · 61 |
 | [45](areas/45-line-grid.md) Line grid | 39 · 40 · 41 · 42 · 44 · 46 · 47 | 4 · 5 · 7 · 8 · 10 · 15 · **17** · 18 · **20** · **21** · 22 · 23 · 28 · **29** · 35 · 36 · 38 · **48** · 50 · 55 · **63** · 66 | 2 · 3 |
-| [46](areas/46-page-vertical-alignment.md) Vertical alignment of a page | 39 · 40 · 41 · 42 · 43 · 45 · **47** | 21 · 23 · **35** · 37 · 49 · 50 |  |
+| [46](areas/46-page-vertical-alignment.md) Vertical alignment of a page | 39 · 40 · 41 · 42 · 43 · 44 · 45 · **47** | 21 · 22 · 23 · **35** · 37 · 49 · 50 |  |
 | [47](areas/47-notes.md) Footnotes and endnotes | **39** · **40** · **41** · **42** · 43 · 44 · 45 · **46** | 8 · 14 · 16 · 20 · 21 · 23 · 24 · 29 · **35** · 37 · 49 · 50 · 55 · 58 · 59 · 63 · 64 · 66 | 2 · 3 · 25 · 61 · 70 |
 
 ### Pictures and shapes
@@ -126,17 +126,17 @@ Print each of these with every other area, not only with the pairs its entry nam
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [58](areas/58-page-numbers-dates-fields.md) Page numbers, dates and other fields | 59 · 60 | 5 · 8 · 9 · 11 · 14 · **15** · **19** · 20 · 23 · **27** · 28 · 29 · 35 · 39 · 40 · **41** · 47 · 48 · 49 · 52 · 55 · 57 · 64 · 66 · 69 | 3 · 25 · 61 · 70 |
-| [59](areas/59-contents-references-captions-indexes.md) Contents, cross-references, captions, indexes | 58 · 60 | 9 · **11** · 14 · **19** · 26 · 27 · 35 · 40 · 41 · 42 · 47 · 63 · 66 | 25 · 61 |
-| [60](areas/60-forms-content-controls.md) Form fields and content controls | 58 · 59 | 5 · 14 · **15** · 20 · **21** · 23 · 27 · 28 · 31 · 35 · 41 · 48 · 66 · 69 | 61 · 70 |
+| [58](areas/58-page-numbers-dates-fields.md) Page numbers, dates and other fields | 59 · 60 | 5 · 8 · 9 · 11 · 14 · **15** · **19** · 20 · 23 · **27** · 28 · 29 · 35 · 39 · 40 · **41** · 47 · 48 · 49 · 52 · 55 · 57 · 63 · 64 · 66 · 69 | 3 · 25 · 61 · 70 |
+| [59](areas/59-contents-references-captions-indexes.md) Contents, cross-references, captions, indexes | 58 · 60 | 9 · **11** · 14 · **19** · 26 · 27 · 35 · 40 · 41 · 42 · 47 · 63 · 64 · 66 | 25 · 61 |
+| [60](areas/60-forms-content-controls.md) Form fields and content controls | 58 · 59 | 5 · 14 · **15** · 20 · **21** · 23 · 27 · 28 · 31 · 35 · 40 · 41 · 48 · 64 · 66 · 69 | 61 · 70 |
 
 ### Scripts
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
 | [62](areas/62-cyrillic-and-greek.md) Cyrillic and Greek | 63 | 4 · 5 · 6 · 9 · 14 · 15 · 16 | 70 |
-| [63](areas/63-cjk.md) Chinese, Japanese and Korean | 62 | 4 · **5** · **6** · 8 · 10 · 11 · 12 · 15 · 16 · **17** · 18 · 19 · **20** · 26 · 27 · 28 · 38 · 39 · **45** · 47 · 50 · 55 · 57 · 59 · 66 · 67 · 68 | 2 |
-| [64](areas/64-arabic-and-hebrew.md) Arabic and Hebrew |  | 5 · **6** · 7 · 9 · 10 · 11 · 12 · 13 · 14 · 15 · **17** · 18 · **19** · 22 · 24 · 26 · **27** · **28** · 30 · 31 · **32** · 34 · 37 · 38 · 39 · 42 · 44 · 47 · 49 · 50 · 55 · 57 · 58 · 66 · 67 · 68 | 70 |
+| [63](areas/63-cjk.md) Chinese, Japanese and Korean | 62 | 4 · **5** · **6** · 8 · 10 · 11 · 12 · 15 · 16 · **17** · 18 · 19 · **20** · 26 · 27 · 28 · 38 · 39 · **45** · 47 · 50 · 55 · 57 · 58 · 59 · 66 · 67 · 68 | 2 |
+| [64](areas/64-arabic-and-hebrew.md) Arabic and Hebrew |  | 5 · **6** · 7 · 9 · 10 · 11 · 12 · 13 · 14 · 15 · **17** · 18 · **19** · 22 · 24 · 26 · **27** · **28** · 30 · 31 · **32** · 34 · 37 · 38 · 39 · 42 · 44 · 47 · 49 · 50 · 55 · 57 · 58 · 59 · 60 · 66 · 67 · 68 | 70 |
 | [65](areas/65-thai-indic-others.md) Thai, Indic and others |  | 4 · 5 · 6 · 7 · **10** · 11 · 15 · 16 · 17 · **20** · 28 · 50 |  |
 
 ### Special objects

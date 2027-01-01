@@ -19,7 +19,7 @@ Lines of Asian text: where they break, how punctuation shrinks and hangs, room b
 - Font `w:rFonts` `w:eastAsia`, `w:hint` `eastAsia`, `default`, `cs`; language `w:lang` `w:eastAsia`: `zh-CN` (33 files), `ja-JP` (23), `zh-TW` (22), `zh-HK`, `zh-SG`, `zh-MO`, `ko-KR`.
 - **Emphasis marks** `w:em` (4 of 613 files): `none`, `dot`, `comma`, `circle`, `underDot`.
 - **Two lines in one, sideways text** `w:eastAsianLayout`: `w:id`, `w:combine`, `w:combineBrackets` `none`, `round`, `square`, `angle`, `curly`, `w:vert`, `w:vertCompress` (Microsoft: ignored). `w:fitText` beats it.
-- **Ruby** `w:ruby` (0.2%): `w:rubyPr` with `w:rubyAlign` `center`, `distributeLetter`, `distributeSpace`, `left`, `right`, `rightVertical`; `w:hps` and `w:hpsBaseText` half points, `w:hpsRaise`, `w:lid`; `w:rt`, `w:rubyBase`, which may hold `w:r`, `w:fldSimple` (`w:instr`, `w:fldLock`, `w:dirty`), `w:hyperlink` (`w:tgtFrame`, `w:tooltip`, `w:docLocation`, `w:history`, `w:anchor`, `r:id`), `w:sdt` with `w:sdtContent`, `w:customXml`.
+- **Ruby** `w:ruby` (0.2%): `w:rubyPr` with `w:rubyAlign` `center`, `distributeLetter`, `distributeSpace`, `left`, `right`, `rightVertical`; `w:hps` and `w:hpsBaseText` half points, `w:hpsRaise`, `w:lid`, `w:dirty`; `w:rt`, `w:rubyBase`, which may hold `w:r`, `w:fldSimple` (`w:instr`, `w:fldLock`, `w:dirty`), `w:hyperlink` (`w:tgtFrame`, `w:tooltip`, `w:docLocation`, `w:history`, `w:anchor`, `r:id`), `w:sdt` with `w:sdtContent`, `w:customXml`.
 - `w:fitText`, `w:w` (10).
 
 **Vertical writing** `w:textDirection` on section, cell and frame: `lrTb`, `tbRl`, `btLr`, `lrTbV`, `tbLrV`, `tbRlV`, `tb`, `rl`, `lr`, `tbV`, `rlV`, `lrV`.
@@ -40,7 +40,7 @@ Given above. Signs for lines can also come from the program's own list ("Standar
 ## Works together with
 Mode (2): squeezing and hanging differ before 15. Grid (45), alignment (17), line breaks (15), fonts and hints (5), kerning (6), letter spacing and width (10), line spacing (20), lists, tabs, cells, text boxes, hyphenation of Latin words, footnotes, ruby in contents lists.
 
-18 indents counted in characters. 62 the Asian hint on these letters, room beside Asian text. Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 66, 67, 68, as their entries say.
+18 indents counted in characters. 62 the Asian hint on these letters, room beside Asian text. Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 58, 66, 67, 68, as their entries say.
 
 ## Extremes
 A line of only signs; 20 opening brackets; a column one letter wide; a hanging sign at the paper's edge; ruby longer than its base, over a line's end, and in exact lines; two-in-one with an odd count, over 2 lines; `w:vert` of 1 and 20 letters, in horizontal text; marks on spaces and Latin; three languages in a line; Asian text with no Asian font; letter spacing of −5 pt; all these in vertical pages.

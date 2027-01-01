@@ -56,7 +56,7 @@ Document settings and sections. Look comes from the styles "footnote text", "foo
 3. Which separator, notice and spacing stand over and under split notes in each mode?
 4. Where do notes stand for `beneathText` and `sectEnd`, on full and short pages and with columns?
 5. Which settings are read from the section and which from the document, for both kinds of notes?
-6. How do notes of two sections on a page combine: number, format, columns, separators?
+6. How do notes of two sections on a page combine: number, format, columns, separators? Which section's width, direction and columns does a note get that goes on in the next section?
 7. With several columns, where does each note go, and how is the area evened out?
 8. How are references in table rows that split or repeat handled?
 9. Do `w:numStart` and `w:numRestart` contradict each other in practice, e.g. each page with start 5?
@@ -65,6 +65,7 @@ Document settings and sections. Look comes from the styles "footnote text", "foo
 12. How do vertical alignment and a grid treat notes?
 13. Where do endnotes start after a table, a floating object, in columns, or with `w:noEndnote` in the last section?
 14. What prints for a missing note, missing separator, unused note?
-15. What does `footnoteLayoutLikeWW8` change?
+15. What does `footnoteLayoutLikeWW8` change, above all on pages with a continuous section break, with columns and with notes that split?
 16. Is a mark's own space or font kept when numbers are superscript by style, direct, or both?
 17. What do `w:separator`, `w:continuationSeparator` and `w:footnoteRef` print where they don't belong: in the body, a header, an ordinary note?
+18. On which side does the separator stand in right-to-left sections and notes?

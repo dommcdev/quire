@@ -9,7 +9,7 @@ Shared types: `w:CT_MarkupRange/`, `b:CT_NameType/`, `b:CT_NameOrCorporateType/`
 - **References**: `REF` (or the bookmark's name alone) `\d` `\f` `\h` `\n` `\p` `\r` `\t` `\w`; `PAGEREF` `\h` `\p`; `NOTEREF` and old `FTNREF` `\f` `\h` `\p`; `STYLEREF` `\l` `\n` `\p` `\r` `\t` `\w` (style name or number 1 to 9).
 - **Caption numbers**, `SEQ` name, bookmark, `\c` repeat, `\h` hide, `\n` next, `\r` reset to, `\s` reset at heading level (0.8%).
 - **Index**, `INDEX`: `\b` bookmark, `\c` columns 1 to 4, `\d` separator of counter and page, `\e` between entry and number, `\f` type, `\g` in ranges, `\h` heading letters, `\k` before cross-references, `\l` between numbers, `\o` Chinese order, `\p` letters, `\r` run in, `\s` counter, `\y` readings, `\z` language. Entry `XE` text with levels by `:`, up to 7 (the dialog makes 2), `\b` `\f` `\i` `\r` `\t` `\y`.
-- **Table of authorities**, `TOA` `\b` `\c` `\d` `\e` `\f` `\g` `\h` `\l` `\p` `\s`; entry `TA` `\b` `\c` `\i` `\l` `\r` `\s`. Categories are kept by Word, 16.
+- **Table of authorities**, `TOA` `\b` `\c` `\d` `\e` `\f` `\g` `\h` `\l` `\p` (five or more pages become "passim") `\s`; entry `TA` `\b` `\c` `\i` `\l` `\r` `\s`. Categories are kept by Word, 16.
 - **Other documents**, `RD` path `\f`.
 - **Citation and bibliography**, `CITATION` tag `\f` `\l` `\m` `\n` `\p` `\s` `\t` `\v` `\y`; `BIBLIOGRAPHY` `\f` `\l` `\m`. Content controls `w:citation`, `w:bibliography` mark them ([60](60-forms-content-controls.md)).
 - **Sources**, `b:Sources` (`SelectedStyle`, `StyleName`, `URI`), each `b:Source`:
@@ -32,7 +32,7 @@ Anywhere; `TOC` and `INDEX` usually are whole paragraphs, the index in a continu
 ## Works together with
 - [58](58-page-numbers-dates-fields.md) switches, update, page format. 27 paragraph numbers in `\n`, `\r`, `\w`. 25 outline level. 19 tabs and leader. [42](42-columns.md) index columns. [41](41-headers-footers.md) running heads. [47](47-notes.md) references to notes. [60](60-forms-content-controls.md) contents control and placeholders. [61](61-tracked-changes-comments.md) deleted headings. 14 hidden headings, `_Toc` bookmarks. 11, 25 link style on entries. 66 equations in headings. [35](35-tables-across-pages.md), [40](40-sections-breaks.md).
 - Document settings for new captions (`w:captions`) come from Word's template and don't change a finished file.
-- Also 09, 26, 63, as their entries say.
+- Also 09, 26, 63, 64, as their entries say.
 
 ## Extremes
 - Empty result; result of 1 line and of 20 pages; entries longer than the line; numbers wider than the tab; tab stop beyond the margin; entry with picture, equation, line break.
@@ -54,3 +54,4 @@ Anywhere; `TOC` and `INDEX` usually are whole paragraphs, the index in a continu
 11. Do zero-width entries (`XE`, `TC`, `TA`) take place, break a word, or hold a line open?
 12. How is an index laid out in columns, and what is balanced?
 13. Which marks does `w:displacedByCustomXml` shift?
+14. When contents are updated: which formatting of a heading goes along, from its style and set by hand?

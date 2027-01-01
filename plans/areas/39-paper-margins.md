@@ -33,7 +33,7 @@ Per section, except the arrangement, gutter at top and facing headers, which hol
 - [40](40-sections-breaks.md) which pages a section covers; mixed sizes (2%). [41](41-headers-footers.md) a tall header pushes the top margin. [42](42-columns.md) columns divide what is left. [43](43-page-borders-background.md). [44](44-line-numbers.md) stand in the margin. [45](45-line-grid.md) lines per page. [47](47-notes.md). [58](58-page-numbers-dates-fields.md) odd or even page decides the mirror side. 24, [37](37-floating-tables.md), 49: inside, outside, margins as origin. 55: turned text in shapes. 63: vertical writing. 64: right-to-left.
 - [61](61-tracked-changes-comments.md): markup makes Word scale the page.
 - 2, 3: `suppressTopSpacing`, `printBodyTextBeforeHeader`, `useWord97LineBreakRules`.
-- Also 18, 22, 46, as their entries say.
+- 23 how many lines fit. 28 100% and autofit tables follow the text width. Also 18, 22, 46, as their entries say.
 
 ## Extremes
 - Paper of 22 × 22 in, the smallest Word keeps, 0; code contradicting the size; `orient` contradicting the size.
@@ -44,7 +44,7 @@ Per section, except the arrangement, gutter at top and facing headers, which hol
 ## Questions for step 2
 1. What page does Word use with no `w:sectPr`, no `w:pgSz`, no `w:pgMar`, or with single attributes missing?
 2. Does `w:orient` change anything when it contradicts width and height? Does `w:code`?
-3. What does Word do with sizes and margins out of range, or with no room left?
+3. What does Word do with sizes and margins out of range, or with no room left: refuse the file, cut to a limit, keep a smallest width and height for the text?
 4. On which page side does mirroring start: page number, physical page, and after an inserted blank page?
 5. Where does the gutter go for every mix of `w:rtlGutter`, `w:gutterAtTop`, `w:mirrorMargins`, `w:bidi`?
 6. What exactly is a page for two-on-one and book fold: size, margins, rounding of the half, order of pages in the PDF?
@@ -53,4 +53,4 @@ Per section, except the arrangement, gutter at top and facing headers, which hol
 9. Does the paper tray or the printer's margin change the layout in the reference setup?
 10. → [14](14-symbols.md), question 11.
 11. How are page sizes rounded in the PDF (A4 = 11906 × 16838 twips)?
-12. And headers, footers, notes, page borders and floating objects in a turned section?
+12. In a section with turned text: at which edges of the paper are headers, footers, notes, page borders and floating objects, and does their text turn too?
