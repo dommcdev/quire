@@ -474,7 +474,7 @@ mod text_rect_tests {
     #[test]
     fn an_open_head_is_words() {
         let effects = ShapeEffects { head_end: ArrowEnd::Open, ..Default::default() };
-        let (line, heads) = arrowed(&[[0.0, 0.0], [80.0, 0.0]], 4.5, 1.0, &effects);
+        let (line, heads) = arrowed(&[[0.0, 0.0], [80.0, 0.0]], 4.5, 1.0, &effects, false);
         let near = |p: [f32; 2], q: [f32; 2]| assert!((p[0] - q[0]).abs() < 0.02 && (p[1] - q[1]).abs() < 0.02, "{p:?} {q:?}");
         near(line[0], [4.455, 0.0]);
         let h = &heads[0];
@@ -1280,18 +1280,18 @@ fn dash_by(pts: &[[f32; 2]], closed: bool, pattern: &[f32], w: f32) -> Vec<Vec<[
 
 /// The heads of an open line with arrows of medium size, see [`arrowed`].
 pub fn arrow_heads(pts: &[[f32; 2]], line_w: f32, head: ArrowEnd, tail: ArrowEnd) -> Vec<Contour> {
-    arrowed(pts, line_w, 1.0, &ShapeEffects { head_end: head, tail_end: tail, ..Default::default() }).1
+    arrowed(pts, line_w, 1.0, &ShapeEffects { head_end: head, tail_end: tail, ..Default::default() }, false).1
 }
 
 /// What's left of an open line under its arrow heads, `head` at its start and `tail` at its end, and
 /// their shapes. Heads are 2, 3 or 5 times as long and wide as the line, which counts as at least
 /// 2pt wide (`pt` is the length of a point; all measured in Word).
-pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects) -> (Vec<[f32; 2]>, Vec<Contour>) {
+pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects, mirrored: bool) -> (Vec<[f32; 2]>, Vec<Contour>) {
     let mut line = pts.to_vec();
     let mut heads = Vec::new();
     for (kind, size) in [(effects.tail_end, effects.tail_size), (effects.head_end, effects.head_size)] {
         line.reverse();
-        if let Some((cut, points, curves)) = arrow_head(&line, line_w, line_w.max(2.0 * pt), kind, size) {
+        if let Some((cut, points, curves)) = arrow_head(&line, line_w, line_w.max(2.0 * pt), kind, size, mirrored) {
             heads.push(Contour { points, curves, closed: true, fill: true, stroke: false, fill_mod: FillMod::Norm });
             // (A longer head than the line leaves nothing of it.)
             let mut left = cut;
@@ -1311,13 +1311,17 @@ pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects) -
 }
 
 /// The head at the start of a line as Word draws it (measured in Word), and how much of the line it takes the place of.
-fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: ArrowSize) -> Option<(f32, Vec<[f32; 2]>, Vec<Curve>)> {
+fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: ArrowSize, mirrored: bool) -> Option<(f32, Vec<[f32; 2]>, Vec<Curve>)> {
     let tip = *line.first()?;
     let from = line.iter().find(|p| (p[0] - tip[0]).hypot(p[1] - tip[1]) > 1e-4)?;
     let d = (from[0] - tip[0]).hypot(from[1] - tip[1]);
     let (ux, uy) = ((from[0] - tip[0]) / d, (from[1] - tip[1]) / d);
-    // A point so far along the line and beside it.
-    let at = |x: f32, y: f32| [tip[0] + ux * x - uy * y, tip[1] + uy * x + ux * y];
+    // Word reflects the outline with the line, including which side of the
+    // arrow it starts on. One flip changes handedness; two preserve it.
+    let at = |x: f32, y: f32| {
+        let y = if mirrored { -y } else { y };
+        [tip[0] + ux * x - uy * y, tip[1] + uy * x + ux * y]
+    };
     let of = |size: u8, [small, medium, large]: [f32; 3]| unit * [small, medium, large][size.min(2) as usize];
     let (len, half) = (of(size.len, [2.0, 3.0, 5.0]), of(size.width, [1.0, 1.5, 2.5]));
     let mut points = Vec::new();

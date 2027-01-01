@@ -1702,9 +1702,10 @@ impl Ctx<'_> {
                         continue;
                     }
                     for c in contours.iter().filter(|c| c.stroke) {
-                        let (points, heads) = if c.closed { (c.points.clone(), Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects) };
+                        let mirrored = part.flip_h ^ part.flip_v;
+                        let (points, heads) = if c.closed { (c.points.clone(), Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects, mirrored) };
                         if !heads.is_empty()
-                            && let Some(shaft) = shaft(quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw).as_deref().unwrap_or(std::slice::from_ref(&points)), lw)
+                            && let Some(shaft) = shaft(quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw).as_deref().unwrap_or(std::slice::from_ref(&points)), lw, mirrored)
                         {
                             let heads = heads.iter().map(|h| (&h.points[..], &h.curves[..]));
                             fill_outlines(s, pdf_h, [px, py], shaft.iter().map(|q| (&q[..], &[][..])).chain(heads), l, FillRule::NonZero);
@@ -2168,10 +2169,11 @@ fn draw_compound<'a>(s: &mut Surface, page_h: Option<f32>, at: [f32; 2], outline
 
 /// The outlines of straight strokes `width` wide, to fill as one with their arrow heads as Word
 /// does: viewers draw a thin stroke heavier. `None` if some have a corner.
-fn shaft(lines: &[Vec<[f32; 2]>], width: f32) -> Option<Vec<[[f32; 2]; 4]>> {
+fn shaft(lines: &[Vec<[f32; 2]>], width: f32, mirrored: bool) -> Option<Vec<[[f32; 2]; 4]>> {
     let outline = |line: &Vec<[f32; 2]>| {
         let &[a, b] = &line[..] else { return None };
-        let k = width / 2.0 / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-3);
+        let side = if mirrored { -width } else { width };
+        let k = side / 2.0 / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-3);
         let (dx, dy) = ((a[1] - b[1]) * k, (b[0] - a[0]) * k);
         Some([[a[0] - dx, a[1] - dy], [b[0] - dx, b[1] - dy], [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]])
     };
