@@ -4,12 +4,12 @@ How wide a table and its columns are and where the table stands between the marg
 ## Settings
 Shared types: `w:CT_TblWidth/` (width), `w:CT_OnOffOnly/` (switch).
 - **Table**, `w:tbl` with `w:tblPr`, `w:tblGrid`, then rows. 49% of documents. At most 63 cells in a row; more and Word won't open the file.
-- **Preferred table width**, `w:tblW`: `w:type` `auto` (28%), `dxa` (twips, 31%), `pct` (fiftieths of a percent, 7%; a number with `%` is whole percent and overrides the type), `nil` (read as auto). `w:w` 0 to 32767, 0 means auto; also with a unit (`mm`, `cm`, `in`, `pt`, `pc`, `pi`). Word's dialog allows up to 22 in and 600%. Absent: auto.
+- **Preferred table width**, `w:tblW`: `w:type` `auto` (28%), `dxa` (twips, 31%), `pct` (fiftieths of a percent, 7%; a number with `%` is whole percent and overrides the type), `nil` (read as auto). `w:w` 0 to 32767, 0 means auto; also with a unit (`mm`, `cm`, `in`, `pt`, `pc`, `pi`). Absent: auto.
 - **Column grid**, `w:gridCol` `w:w` in twips, one per column. Absent, too few, too many, 0, or at odds with the cells: to measure.
 - **Preferred cell width**, `w:tcW`: same types and values; `dxa` 47%, `pct` 5%, `auto` 3%. 0 and `nil` mean auto.
 - **Column sizing**, `w:tblLayout` `w:type`: `autofit` (34%) or `fixed` (26%). Absent: autofit.
 - **Alignment**, `w:jc` on the table and on a row: `left`, `center`, `right` (11% not left), and `start`, `end` in newer files. Absent: left, with the indent.
-- **Indent from the margin**, `w:tblInd` (22%): `w:w`, may be negative; `dxa`, `nil`, `auto`, `pct`. Word uses it even when the table isn't left-aligned (Microsoft's note; our measurements say centred and right ignore it).
+- **Indent from the margin**, `w:tblInd` (22%): `w:w`, may be negative; `dxa`, `nil`, `auto`, `pct`. Microsoft says it also counts for centred and right-aligned tables, our notes say it doesn't.
 - **Don't wrap text**, `w:noWrap` (6%): `w:val` `on`/`off` (also 1/0, true/false; absent value = on).
 - **Right-to-left table**, `w:bidiVisual` (1%): columns run from the right; left and right swap meaning. Ignored in table styles.
 - **Exceptions for a row**, `w:tblPrEx`: its own `w:tblW`, `w:jc`, `w:tblCellSpacing`, `w:tblInd`, `w:tblBorders`, `w:shd`, `w:tblLayout`, `w:tblCellMar`, `w:tblLook`. Width, indent and layout only count on the first row and then for the whole table; layout only when it is `fixed`.
@@ -20,8 +20,8 @@ Shared types: `w:CT_TblWidth/` (width), `w:CT_OnOffOnly/` (switch).
 - What counts as narrowest: longest word, picture, nested table, number with its hyphens, field, no-break space, forced line break, tab, hanging or negative indent, list label.
 - Rounding of column edges to twips and printer dots; which column takes the leftover twips.
 - Where the left edge stands: text or border on the margin, by compatibility mode.
-- Smallest column width; widest table (22 in); tables wider than the page.
-- The language-dependent template gives every table `Normal Table` margins of 108 twips left and right.
+- Smallest column width, widest table, tables wider than the page.
+- The default table style usually gives every table margins of 108 twips left and right.
 
 ## Where it can be set
 Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:noWrap` (in a conditional style it applies to whole rows); `w:tblW`, `w:tblLayout`, `w:bidiVisual` and `w:tcW` are not allowed there.

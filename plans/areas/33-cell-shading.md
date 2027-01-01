@@ -2,7 +2,7 @@
 Background colours and patterns of cells and tables. Paragraph and text shading are 22 and 12.
 
 ## Settings
-- **Shading**, `w:shd` on a cell (16% of documents shade tables), a table, a row exception, or a style:
+- **Shading**, `w:shd` on a cell (16% of documents shade tables), a table, a row exception (`w:tblPrEx`), or a style:
   - **Pattern**, `w:val`: `nil`, `clear`, `solid`, `horzStripe`, `vertStripe`, `reverseDiagStripe`, `diagStripe`, `horzCross`, `diagCross`, `thinHorzStripe`, `thinVertStripe`, `thinReverseDiagStripe`, `thinDiagStripe`, `thinHorzCross`, `thinDiagCross`, `pct5`, `pct10`, `pct12`, `pct15`, `pct20`, `pct25`, `pct30`, `pct35`, `pct37`, `pct40`, `pct45`, `pct50`, `pct55`, `pct60`, `pct62`, `pct65`, `pct70`, `pct75`, `pct80`, `pct85`, `pct87`, `pct90`, `pct95`. Required; absent: to measure.
   - **Background**: `w:fill` (`auto` or RGB), `w:themeFill`, `w:themeFillTint`, `w:themeFillShade`.
   - **Pattern colour**: `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`.

@@ -8,9 +8,9 @@ Shared type: `w:CT_OnOffOnly/` with `w:val` `on`, `off`; no value = on.
 - Both in `w:trPr`, direct or from a table style.
 
 ## Not in the file
-- When a row moves whole, when it splits, and where each cell splits; a split is laid out as small rows with margins and borders of their own.
+- When a row moves whole, when it splits, and where each cell splits; whether each part keeps the row's margins and borders.
 - Word starts a row that can't split on a new page; what is too long is cut off (Microsoft's note; our notes say mode 15 splits it).
-- "Keep with next" and "page break before" count from certain paragraphs only; page breaks inside cells are ignored.
+- Which paragraphs' "keep with next" and "page break before" count for a row, and what a page break inside a cell does (our notes: first paragraph of the first cell; nothing).
 - When repeated headers are left out (no room, can't split, only headers).
 - What may stand past the bottom margin: last line, closing border, trailing space.
 - Which border closes the page and opens the next.

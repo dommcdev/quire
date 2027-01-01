@@ -11,7 +11,7 @@ Shared types: `w:CT_DecimalNumber/` (`w:val`), `w:CT_TblWidth/` (`w:w`, `w:type`
 
 ## Not in the file
 - What a merged cell needs beyond its columns or rows is given to some of them; which ones, and how much.
-- Text in the continuation cells of a merge down isn't printed.
+- What becomes of text in the continuation cells of a merge down.
 - Cells of one merge that don't line up in columns or have different spans.
 - The grid Word builds when rows have different cells: a column edge for every cell edge.
 
@@ -19,7 +19,7 @@ Shared types: `w:CT_DecimalNumber/` (`w:val`), `w:CT_TblWidth/` (`w:w`, `w:type`
 Direct only. Table styles allow none of these.
 
 ## Works together with
-- [28](28-table-widths.md) both column algorithms; [29](29-row-heights.md) the last row takes the excess; [30](30-cell-margins.md) vertical alignment over the whole merge; [32](32-table-borders.md) whose borders count at each edge; [33](33-cell-shading.md) shading of continuation cells; [34](34-table-styles.md) which condition (first column, band, corner) a merged cell gets; [35](35-tables-across-pages.md) a merge cut by a page end or by repeated headers; [38](38-turned-text.md); [61](61-tracked-changes-comments.md) `w:cellMerge`; 64 right-to-left.
+- [28](28-table-widths.md) both column algorithms; [29](29-row-heights.md) which row takes the excess; [30](30-cell-margins.md) vertical alignment over the whole merge; [32](32-table-borders.md) whose borders count at each edge; [33](33-cell-shading.md) shading of continuation cells; [34](34-table-styles.md) which condition (first column, band, corner) a merged cell gets; [35](35-tables-across-pages.md) a merge cut by a page end or by repeated headers; [38](38-turned-text.md); [61](61-tracked-changes-comments.md) `w:cellMerge`; 64 right-to-left.
 
 ## Extremes
 - A span over all columns, over more columns than exist, over columns of zero width; every row with different spans; a table where no single cell stands in some column.

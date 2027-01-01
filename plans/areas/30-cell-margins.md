@@ -6,11 +6,11 @@ Shared types: `w:CT_TblWidth/`, `w:CT_TblWidthDxaNil/` (width), `w:CT_OnOffOnly/
 - **Cell margins of the table**, `w:tblCellMar`, and **of one cell**, `w:tcMar` (6%): sides `w:top`, `w:left` or `w:start`, `w:bottom`, `w:right` or `w:end`. `w:w` in twips, 0 or more; `w:type` `dxa`, `nil`, `pct`, `auto`. Left and right are set in 18% of documents, top and bottom in 5%. Absent: 0 top and bottom, 108 left and right from Word's normal table style, 0 without any style. `nil` on a cell: ignored, so the table's margin counts. `pct` and `auto`: 0 in the table's margins.
 - **Space between cells**, `w:tblCellSpacing` (0.3%), on the table, a row or a row exception: `w:w`, `dxa`; `pct` and `auto` count as 0. Each cell then has borders of its own.
 - **Fit text**, `w:tcFitText` (one document): `w:val` `on`, `off`. Stretches or squeezes the first paragraph's text to the cell width. Not allowed in styles.
-- **Vertical alignment**, `w:vAlign` (26%): `top`, `center`, `bottom`. `both` is not accepted in a cell. Absent: top.
+- **Vertical alignment**, `w:vAlign` in `w:tcPr` of a `w:tc` (26%): `top`, `center`, `bottom`. `both` is not accepted in a cell. Absent: top.
 
 ## Not in the file
-- All cells of a row share the largest top offset, so one cell's margin moves the others' text.
-- Spacing is doubled between cells; the table frame stands around it.
+- Whether one cell's top margin moves the text of the whole row (our notes say so).
+- How spacing adds up between two cells and at the table's edge (our notes say double).
 - How text is scaled for fitting: letters, gaps or both; which characters are left alone.
 - Rounding of centred positions; what happens when the content is taller than the cell.
 

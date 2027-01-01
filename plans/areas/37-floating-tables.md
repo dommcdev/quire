@@ -7,7 +7,7 @@ Tables with text around them. Position of pictures and shapes is 49, wrapping ar
   - **Distance**: `w:tblpX`, `w:tblpY` in twips. Word stores 1 more than it means, so 1 is read as 0. Negative values occur in files though Microsoft's note lists 0 to 32767.
   - **Alignment instead of distance**: `w:tblpXSpec` `left`, `center`, `right`, `inside`, `outside`; `w:tblpYSpec` `inline`, `top`, `center`, `bottom`, `inside`, `outside`.
   - **Gap to the text**: `w:leftFromText`, `w:rightFromText`, `w:topFromText`, `w:bottomFromText`, twips 0 to 32767; absent: 0.
-- **Overlap with other floating tables**, `w:tblOverlap`: `never`, `overlap`. Absent: overlap.
+- **Overlap with other floating tables**, `w:tblOverlap` `w:val`: `never`, `overlap`. Absent: overlap.
 - Dialog: Table Positioning, with "Move with text" (the vertical anchor `text` or not) and "Allow overlap".
 - Word ignores the position if `w:tblpPr` has no attributes; if X and Y are 0 with `text` across and not `text` down; and for tables in a text box, footnote, endnote or comment.
 

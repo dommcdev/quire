@@ -9,7 +9,7 @@ How tall a row is and where its text starts. Splitting over pages is [35](35-tab
 
 ## Not in the file
 - The natural height: tallest cell, from lines, paragraph spacing, margins, borders. An exact row grows by the largest bottom margin of its cells (Microsoft's note).
-- All cells of a row start their text at the same height, set by the thickest top border plus margin.
+- Whether all cells of a row start their text at the same height, and which border and margin set it.
 - The cell's last paragraph mark has a font and size of its own and sets the height of an empty cell.
 - Clipping of text taller than an exact row, and which lines are left out altogether.
 - Rounding of row positions to twips and printer dots.
