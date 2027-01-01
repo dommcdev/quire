@@ -15,7 +15,7 @@ As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exac
 ## Where the notes are
 
 - Line and page breaks: `../quire-corpus/sweep/sw-flow/causes.tsv` sorts every document that breaks elsewhere than in Word (89 left), and `HANDOFF.md` there says what to take next.
-- GitHub issues 5 (pictures), 11 (table lines), 12 (pixels only), 13 (fills) and 14 (line breaks) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Its first four pull requests were merged without changes on 1 January 2027, after a full check of each rule.
+- GitHub issues 5 (pictures), 11 (table lines), 12 (pixels only), 13 (fills), 14 (line breaks), 17 (line heights), 18 (places of pictures and shapes), 19 (charts) and 20 (wrong letters and fonts) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Its first four pull requests were merged without changes on 1 January 2027, after a full check of each rule. Pull request 16 (pictures) was sent back: the sizes were right but CMYK colours got worse, which `check.sh` doesn't show. So for anything that changes colours or pictures, also run `../quire-corpus/sweep/colours.py OLD NEW TMP`.
 - What the builders stopped on 31 December left for later: `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-damaged` never got anywhere.
 
 ## Next, by number of documents
