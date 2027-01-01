@@ -96,7 +96,10 @@ pub fn shadow_paths(part: &ShapePart, s: &ShapeShadow, w: f32, h: f32, scale: f3
 pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
     let fill = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
     let glow = part.effects.glow.filter(|g| g.0 > 0.0);
-    let shadow = part.effects.shadow.filter(|s| s.blur > 0.0);
+    // A see-through shadow is a picture even with no blur; an opaque sharp one is a
+    // real outline (measured in Word: lab shadows with alpha are pictures at
+    // 0.36pt a pixel, the opaque one is two filled paths).
+    let shadow = part.effects.shadow.filter(|s| s.blur > 0.0 || shadow_color(s.color, if fill { part.fill } else { part.line }) & 0xFF < 0xFF && !part.effects.pen.old);
     if !fill && part.line.is_none() || glow.is_none() && shadow.is_none() {
         return Vec::new();
     }

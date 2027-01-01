@@ -824,8 +824,8 @@ fn compound<'a>(outlines: impl Iterator<Item = &'a [[f32; 2]]>) -> rune::Path {
 #[allow(clippy::too_many_arguments)]
 fn shadow_els(part: &ShapePart, px: f32, py: f32, pw: f32, ph: f32, k: f32, out: &mut Vec<El>) {
     let lw = (part.line_w * k).max(0.75);
-    // Drop shadow behind the shape.
-    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
+    // Drop shadow behind the shape. A see-through sharp one is a halo picture below.
+    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0 && (quire_layout::halo::shadow_color(s.color, if part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some() { part.fill } else { part.line }) & 0xFF == 0xFF || part.effects.pen.old)) {
         let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
         let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
         let mut cast = rune::Shape::new();

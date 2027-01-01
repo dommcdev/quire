@@ -2344,7 +2344,8 @@ fn fill_outlines_paint<'a>(s: &mut Surface, page_h: Option<f32>, [px, py]: [f32;
 /// The shadow and glow behind a part whose box is `(px, py, pw, ph)`.
 fn draw_shadow(s: &mut Surface, page_h: Option<f32>, part: &quire_model::ShapePart, px: f32, py: f32, pw: f32, ph: f32) {
     let lw = part.line_w.max(THINNEST);
-    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
+    // A see-through sharp shadow is drawn as a picture by `halos` below.
+    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0 && (quire_layout::halo::shadow_color(s.color, if part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some() { part.fill } else { part.line }) & 0xFF == 0xFF || part.effects.pen.old)) {
         let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
         let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
         // The fill's and the outline's are one: they don't darken each other. Else each piece has the
