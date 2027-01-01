@@ -1052,6 +1052,7 @@ impl Ctx<'_> {
                         }
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
+                        let ruby = matches!(sh.objects.get(o.index as usize), Some(ObjBox::Ruby { .. }));
                         let x0 = pp.x + o.x;
                         let mut ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
                         for (px, py, piece) in parts.iter() {
@@ -1059,7 +1060,11 @@ impl Ctx<'_> {
                             match piece {
                                 Piece::Text(t, st) => {
                                     let (t, st) = (t.to_string(), st.clone());
-                                    self.text_across(s, &t, &st, x, y, None);
+                                    if ruby {
+                                        self.text(s, &t, &st, x, y);
+                                    } else {
+                                        self.text_across(s, &t, &st, x, y, None);
+                                    }
                                 }
                                 Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),

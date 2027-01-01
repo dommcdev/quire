@@ -226,6 +226,8 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 
 One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and how often a long run is cut depend on the mode.
 
+- **East Asian letters and punctuation** · *confirmed in six fonts at 10.5 to 16 pt, modes 11 and 15*. They take the same rounding as other letters, from a printed em. 10.5 pt letters stand at 0, 88, 176, 263, 351 and 438 dots. Squeezed punctuation starts from what it has left, and justified letters from what they were widened to. A line whose last mark is squeezed or hangs over the margin ends where layout put it, not on the margin. In six real documents that took the exact letters from 388 to 7,391 of 10,035. Not measured: letter spacing and the character grid.
+
 ## Unexplained
 
 - **No-break spaces in justified lines** usually keep their own width, but in some documents they stretch like the others. In ten copies of one such document, each with one thing changed, they stopped only in mode 15 and when the default `w:rFonts` named `minorHAnsi` instead of `minorEastAsia` as `eastAsiaTheme`. `w:useFELayout`, the run's East Asian font and `w:lang` made no difference there, nor did the setting and the font in 96 lines of a document without that theme font. Of four such spaces in real documents with `minorEastAsia` before mode 15, three stretch and one, in a run of its own on a line with very wide spaces, doesn't. Quire never stretches them.

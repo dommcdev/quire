@@ -18,6 +18,13 @@ fn measured(c: char) -> bool {
         && c != '\u{AD}'
 }
 
+/// East Asian letters and punctuation: their rounding goes on like that of other letters, from a printed
+/// em or what squeezed punctuation has left of it (measured in MS Mincho, MS PMincho, SimSun, PMingLiU,
+/// Yu Mincho and Microsoft JhengHei UI, and in 50 real documents).
+fn wide(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{FF01}'..='\u{FF60}')
+}
+
 /// Points in twips. Nearly always whole, but layout has them in 1/4096 pt: 18 twips are 7.5 dots, and a bit
 /// less would round down.
 fn twips(points: f32) -> f64 {
@@ -31,6 +38,13 @@ impl DrawStyle {
     pub fn printable(&self) -> bool {
         let key = self.font_name();
         self.plain() && !crate::metric_override::is_east_asian_font(key) && !crate::metric_override::is_proportional(key) && !symbols::is_symbol_font(key)
+    }
+
+    fn prints_wide(&self) -> bool {
+        let key = self.font_name();
+        self.plain()
+            && self.letter_spacing == 0.0
+            && (crate::metric_override::is_east_asian_font(key) || key == "microsoft jhenghei ui")
     }
 
     fn plain(&self) -> bool {
@@ -137,6 +151,7 @@ impl DrawStyle {
     /// Whether `text` standing by itself is printed by the measured rules.
     pub fn prints(&self, text: &str) -> bool {
         !text.is_empty() && (text.chars().all(measured) && self.printable()
+            || text.chars().all(wide) && self.prints_wide()
             || text.chars().count() == 1 && self.in_symbol_font() && self.plain())
     }
 
@@ -827,9 +842,9 @@ impl<'a> Printer<'a> {
                 continue;
             }
             let glyphs = &sh.glyphs[from..found];
+            let is_wide = wide(ch) && st.prints_wide() && geom.char_space == 0.0;
             let own = matches!(c.kind, Kind::Text | Kind::Space)
-                && self.printable[c.style as usize]
-                && measured(ch)
+                && (self.printable[c.style as usize] && measured(ch) || is_wide)
                 && c.adv > 0.0
                 && match glyphs {
                     [g, rest @ ..] => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),
@@ -863,7 +878,9 @@ impl<'a> Printer<'a> {
                 }
                 continue;
             };
-            let own = *self.own.entry((c.style, ch)).or_insert_with(|| st.own_width(&sh.text, c.start as usize..c.end as usize));
+            let own = if is_wide { ((c.adv - st.size).abs() < 0.0002).then_some(2048) } else {
+                *self.own.entry((c.style, ch)).or_insert_with(|| st.own_width(&sh.text, c.start as usize..c.end as usize))
+            };
             let mut glyph = st.glyph(ch, c.adv, own);
             glyph.space = c.kind == Kind::Space;
             let more = pl.advs[k] - c.adv;
@@ -1019,6 +1036,12 @@ impl<'a> Printer<'a> {
             quire_place::widen(spaces.into_iter().map(|(g, _)| g).collect(), free, !geom.legacy);
             Some(glyphs)
         }).flatten();
+        let is_wide = |k: usize| k < cl.len() && wide(sh.text[cl[k].start as usize..].chars().next().unwrap_or(' '));
+        // Squeezed or hanging punctuation ends a line of East Asian text off the margin.
+        let wide_end = |piece: &Piece| {
+            let last = piece.glyphs.iter().rposition(|g| !g.space).map(|n| piece.clusters[n]).filter(|&k| k < cl.len())?;
+            piece.clusters.iter().any(|&k| is_wide(k)).then(|| at(pl.xs[last] + pl.advs[last]))
+        };
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
         let mut last_end: Option<i32> = None;
@@ -1051,6 +1074,7 @@ impl<'a> Printer<'a> {
                     Align::Justify if stretched => Side::Justify,
                     _ => Side::Left,
                 };
+                let right = right.max(wide_end(piece).unwrap_or(right));
                 let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
                 left + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else if let Some((left, line)) = lane_line(piece) {
@@ -1059,7 +1083,7 @@ impl<'a> Printer<'a> {
                 // Spaces are as wide as they were made for the line.
                 let glyphs: Vec<Glyph> = if let Some(shared) = &shared { shared[i].clone() } else {
                     piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
-                        let more = if g.space { more(k) } else { 0.0 };
+                        let more = if g.space || is_wide(k) { more(k) } else { 0.0 };
                         Glyph { exact: g.exact + more, native: g.native + quire_place::stretch(more), space: g.space }
                     }).collect()
                 };
@@ -1081,7 +1105,7 @@ impl<'a> Printer<'a> {
                 }
                 if stretched && i + 1 == count && geom.align == Align::Justify && line.beside.is_empty() {
                     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
-                    quire_place::fit_end(&mut printed, shown, right - x, true);
+                    quire_place::fit_end(&mut printed, shown, wide_end(piece).unwrap_or(right) - x, true);
                 }
                 x
             };
