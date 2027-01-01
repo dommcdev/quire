@@ -193,7 +193,18 @@ fn round5_f32(v: f32) -> f32 {
 }
 
 fn points(units: i32) -> String {
-    number((units * 72) as f64 / 3000.0, 5)
+    // Five significant digits, but never fewer than two decimal places:
+    // 46505 units is 1116.12, not 1116.1 (Tabloid pages in issue #17).
+    let v = (units * 72) as f64 / 3000.0;
+    if v.abs() >= 1000.0 {
+        let mut s = format!("{v:.2}");
+        while s.ends_with('0') {
+            s.pop();
+        }
+        s.trim_end_matches('.').into()
+    } else {
+        number(v, 5)
+    }
 }
 
 /// A decimal with at most `digits` significant digits, without trailing zeros or an exponent.

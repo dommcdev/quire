@@ -51,7 +51,7 @@ Independent hidden exams (predictions saved before Word printed them; never seen
   1. `r = 100 M / N`; `q = round((D − 1) × r)`.
   2. `scale = f32(f32(5 D / q) × f32(r))`.
   3. Multiply dot position `d` by `scale` in `f32`, round to 1/16, round half-up to integer `u`.
-  4. Write `0.024 × u` across and `0.024 × (5 D − u)` vertically to 5 significant digits.
+  4. Write `0.024 × u` across and `0.024 × (5 D − u)` vertically as exact thousandths (46505 units is `1116.12` on Tabloid, not five-significant-digit `1116.1`; issue #17).
 - **Form selection:** Perturbed standard sizes keep their base printer form. When `w:orient` contradicts `w > h`, Word selects the **Letter** form rotated to the stated `w:orient`, regardless of actual dimensions.
 - **Unknown:** Printer form selection for arbitrary far custom paper sizes (e.g. `12000×16200` picks a height ratio matching Legal/Executive rather than nearest Letter; affects 40/612 web, 244/1,667 LO docs).
 
