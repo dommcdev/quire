@@ -7531,20 +7531,44 @@ impl<'a> Paginator<'a> {
                                     if kept_start && header_omitted && b.0 == 0 {
                                         return loose.iter().filter(crosses).find(|l| l.0 == b.0);
                                     }
-                                    // A keepNext chain taller than this part of the row
+                                    // A keepNext chain that cannot fit on one page
                                     // cannot be kept: Word breaks keepNext and fills
-                                    // the page, rather than cutting inside the kept
-                                    // paragraph (measured in Word; research
-                                    // word-row-splits rule 5).
-                                    let kept_para = row.items.iter().find_map(|it| match it {
-                                        Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) && p.layout.geom.keep_next => {
-                                            let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
-                                            lines.iter().any(|l| (p.oy + l.top - b.1).abs() <= EPS).then(|| p.oy + lines[0].top)
-                                        }
-                                        _ => None,
-                                    });
-                                    if let Some(start) = kept_para
-                                        && b.2 - start.max(cut_y) > cut - cut_y + EPS
+                                    // the page. One that can fit a page is kept, its
+                                    // last line moving with the next paragraph even
+                                    // when it cannot fit what is left of this page
+                                    // (measured in Word; research word-row-splits
+                                    // rule 5).
+                                    let capacity = self.bottom - self.top - close_w - margin_b;
+                                    let kept_para = {
+                                        let paras: Vec<_> = row.items.iter().filter_map(|it| match it {
+                                            Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) => Some(p),
+                                            _ => None,
+                                        }).collect();
+                                        paras.iter().position(|p| {
+                                            p.layout.geom.keep_next && p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().any(|l| (p.oy + l.top - b.1).abs() <= EPS)
+                                        }).map(|i| {
+                                            let a = paras[i];
+                                            let start = a.oy + a.layout.lines[a.lines.start as usize].top;
+                                            // keepNext binds the paragraph to the next one's
+                                            // first line, or to all of it if keepLines keeps
+                                            // it together and it can fit a page (measured in
+                                            // Word; research word-row-splits rule 5).
+                                            let mut end = b.2;
+                                            for p in &paras[i + 1..] {
+                                                let first = &p.layout.lines[p.lines.start as usize];
+                                                if p.layout.geom.keep_lines && p.bottom() - (p.oy + first.top) <= capacity + EPS {
+                                                    end = p.bottom();
+                                                    if !p.layout.geom.keep_next { break; }
+                                                } else {
+                                                    end = p.oy + first.top + first.height;
+                                                    break;
+                                                }
+                                            }
+                                            (start, end)
+                                        })
+                                    };
+                                    if let Some((start, end)) = kept_para
+                                        && end - start > capacity + EPS
                                         && let Some(part) = loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > b.1 + EPS)
                                     {
                                         return Some(part);
