@@ -70,6 +70,8 @@ pub enum What {
     Line { from: [i32; 2], to: [i32; 2], width: i32, color: Rgb, square_cap: bool },
     /// `EMR_RECTANGLE`: the box as written, filled and outlined in one path.
     Rect { at: Box4, fill: Option<Rgb>, stroke: Option<(i32, Rgb)> },
+    /// `EMR_POLYGON`: its points as written, filled and outlined in one closed path.
+    Polygon { points: Vec<[i32; 2]>, fill: Option<Rgb>, stroke: Option<(i32, Rgb)> },
     /// Its rows go up from the bottom of the box.
     Image { at: Box4, pixels: Pixels },
 }
@@ -530,6 +532,11 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 dc.at = to;
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
             }
+            3 => {
+                if let Some(what) = polygon(&dc, grid, r)? {
+                    ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
+                }
+            }
             43 => {
                 if let Some(what) = rectangle(&dc, grid, [n(0)?, n(1)?, n(2)?, n(3)?].map(f64::from))? {
                     ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
@@ -640,6 +647,36 @@ fn rectangle(dc: &Dc, grid: &Grid, b: [f64; 4]) -> Option<Option<What>> {
     Some((fill.is_some() || stroke.is_some()).then_some(What::Rect { at, fill, stroke }))
 }
 
+/// `EMR_POLYGON`: its points as written, with no half-pixel shift, filled with the brush and
+/// outlined with the pen in one closed path (13 polygons in `tdf122563`, the grid lines of a
+/// table, all with a null pen). Nothing when neither brush nor pen draws.
+fn polygon(dc: &Dc, grid: &Grid, r: &[u8]) -> Option<Option<What>> {
+    if !dc.copies {
+        return None;
+    }
+    let fill = match dc.brush {
+        Object::Brush(c) => Some(color(c)),
+        Object::Nothing(Kind::Brush) => None,
+        _ => return None,
+    };
+    let stroke = match dc.pen {
+        Object::Pen(pen) if pen.style & 0xF != 6 => Some((pen_width(pen, dc, grid)?.0, color(pen.color))),
+        Object::Nothing(Kind::Pen) => None,
+        _ => return None,
+    };
+    let count = usize::try_from(i32_at(r, 24)?).ok()?;
+    if count < 2 || count > 100_000 {
+        return None;
+    }
+    let [[sx, dx], [sy, dy]] = dc.upright()?;
+    let mut points = Vec::with_capacity(count);
+    for i in 0..count {
+        let (x, y) = (f64::from(i32_at(r, 28 + i * 8)?), f64::from(i32_at(r, 32 + i * 8)?));
+        points.push([grid.at(x * sx + dx, 0), grid.at(y * sy + dy, 1)]);
+    }
+    Some((fill.is_some() || stroke.is_some()).then_some(What::Polygon { points, fill, stroke }))
+}
+
 /// The bitmap `AlphaBlend` draws, if it's a whole one with an alpha channel. Word keeps its rows and its
 /// colours, which are already multiplied, and has white where nothing shows (5 icons).
 fn blended(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
@@ -722,6 +759,7 @@ enum ReadyOp {
     Fill(Path, Fill),
     Line(Path, Stroke),
     Rect(Path, Option<Fill>, Option<Stroke>),
+    Polygon(Path, Option<Fill>, Option<Stroke>),
     /// Left, top, width and height.
     Image { image: Image, at: [f32; 4] },
 }
@@ -790,7 +828,7 @@ impl Ctx<'_> {
                     s.draw_path(path);
                     s.set_stroke(None);
                 }
-                ReadyOp::Rect(path, fill, stroke) => {
+                ReadyOp::Rect(path, fill, stroke) | ReadyOp::Polygon(path, fill, stroke) => {
                     s.set_fill(fill.clone());
                     s.set_stroke(stroke.clone());
                     s.draw_path(path);
@@ -842,6 +880,19 @@ impl Ctx<'_> {
                 What::Rect { at, fill, stroke } => {
                     let stroke = stroke.map(|(width, color)| Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Default::default() });
                     ReadyOp::Rect(area(at)?, fill.map(solid), stroke)
+                }
+                What::Polygon { points, fill, stroke } => {
+                    let mut path = PathBuilder::new();
+                    for (i, [x, y]) in points.iter().enumerate() {
+                        if i == 0 {
+                            path.move_to(num(d.across(*x)), num(d.up(*y)));
+                        } else {
+                            path.line_to(num(d.across(*x)), num(d.up(*y)));
+                        }
+                    }
+                    path.close();
+                    let stroke = stroke.map(|(width, color)| Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Default::default() });
+                    ReadyOp::Polygon(path.finish()?, fill.map(solid), stroke)
                 }
                 What::Image { at: [l, t, r, b], pixels: p } => {
                     let at = [d.across(l), d.up(t), d.across(r.saturating_sub(l)), d.tall(b.saturating_sub(t))].map(num);
@@ -1030,6 +1081,39 @@ mod tests {
         line(alternate, [32.872, 77.741, 400.31, 77.741, 0.14], true);
         // Word: `36.957 255.59 m 45.755 255.59 l`, 1.3535 wide, square caps.
         line(legend, [36.957, 255.59, 45.755, 255.59, 1.3535], true);
+    }
+
+    #[test]
+    fn polygons_are_where_word_has_them() {
+        // `tdf122563`: a table's top grid line as a polygon, in a window of 2540 logical units
+        // to 96 pixels, in a file whose EMF+ header says 94 by 96 dpi.
+        let plus = |records: &[[i32; 7]]| {
+            let data: Vec<i32> = records.iter().flat_map(|r| r[..(r[1] / 4) as usize].to_vec()).collect();
+            record(70, &[&[data.len() as i32 * 4 + 4, i32::from_le_bytes(*b"EMF+")][..], &data].concat())
+        };
+        let d = read(&emf([9031, 2257], [341, 85, 90, 22], &[
+            plus(&[[0x1_4001, 28, 16, 0xDBC0_1002u32 as i32, 1, 94, 96], [0x4004, 12, 0, 0, 0, 0, 0]]),
+            record(17, &[8]),
+            record(11, &[96, 96]),
+            record(9, &[2540, 2540]),
+            record(39, &[1, 0, 0, 0]),
+            record(37, &[1]),
+            record(38, &[2, 5, 0, 0, 0xFF_FFFF]),
+            record(37, &[2]),
+            record(3, &[-13, -13, 11258, 13, 7, -13, 13, -13, 0, -13, -13, 11258, -13, 11258, 0, 11258, 13, -13, 13]),
+        ]))
+        .unwrap();
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.013, "{a} isn't {b}");
+        let [Op { what: What::Polygon { points, fill, stroke }, .. }] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        assert_eq!(*fill, Some(Rgb(0)));
+        assert_eq!(*stroke, None);
+        // Word: `-0.37062 65.789 m -0.37062 66.152 l -0.37062 66.515 l 326.69 66.515 l … h f*`.
+        let want = [[-0.37062, 65.789], [-0.37062, 66.152], [-0.37062, 66.515], [326.69, 66.515], [326.69, 66.152], [326.69, 65.789], [-0.37062, 65.789]];
+        assert_eq!(points.len(), want.len());
+        for ([x, y], [wx, wy]) in points.iter().zip(want) {
+            near(d.across(*x), wx);
+            near(d.up(*y), wy);
+        }
     }
 
     #[test]

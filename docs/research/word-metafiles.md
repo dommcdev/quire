@@ -43,6 +43,16 @@ statefulness is not reproduced. Those documents still stay pictures for other re
 width and other faults remain), so this rule is checked against Word's numbers, not by documents
 turning exact.
 
+## Polygons
+
+- **`EMR_POLYGON`** is its points as written, with no half-pixel shift, filled with the brush and
+  outlined with the pen in one closed path. The 13 grid lines of `tdf122563` are polygons with a
+  null pen; the top one, logical points from (-13, 13) through (11258, -13) in a window of 2540
+  units to 96 pixels, is `-0.37062 65.789 m -0.37062 66.152 l -0.37062 66.515 l 326.69 66.515 l
+  … h f*` in Word's form. A stroked polygon is not in the evidence; the pen is drawn as for a
+  rectangle. `tdf122563` still stays a picture: its text carries the opaque option, which is not
+  yet measured.
+
 ## WMF: the box and the grid, measured so far (issue #6, third part)
 
 Not built. This is what Word's stored PDFs of the six named documents show, written down before
