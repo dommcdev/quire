@@ -138,6 +138,31 @@ class Exact(unittest.TestCase):
         r = self.swap(IMAGE, m[0], m[0].replace(m[1], b"%.2f" % (float(m[1]) - 0.12), 1))
         self.assertEqual(self.kinds(r), {"image position"})
 
+    def test_image_pixels_at_full_size(self):
+        """A single-pixel change or 1-px size change in a large image is caught, not subsampled away."""
+
+        def page(name, w, h, dot):
+            d = pymupdf.open()
+            p = d.new_page()
+            x = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
+            x.set_rect(x.irect, (100, 100, 100))
+            if dot is not None:
+                x.set_pixel(50, 50, (dot, 100, 100))
+            p.insert_image(pymupdf.Rect(72, 72, 272, 272), pixmap=x, keep_proportion=False)
+            d.save(self.file(name))
+            return self.file(name)
+
+        a = page("ia", 200, 200, None)
+        b = page("ib", 200, 200, 250)
+        c = page("ic", 200, 201, None)
+        self.assertTrue(exact.compare(a, a)["exact"])
+        r = exact.compare(a, b, (150,))
+        self.assertEqual(self.kinds(r), {"image content"})
+        self.assertEqual(r["first"]["word"], "0.0% of its pixels, by up to 150")
+        r = exact.compare(a, c, (150,))
+        self.assertEqual(self.kinds(r), {"image content"})
+        self.assertEqual(r["first"]["word"], "200x200 > 200x201 pixels")
+
     def test_line_break(self):
         def change(doc):
             c = content(doc)

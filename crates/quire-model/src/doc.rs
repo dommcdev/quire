@@ -1794,6 +1794,8 @@ pub struct PageBorders {
     pub offset_from: PageBorderOffset,
     pub first_page_only: bool,
     pub not_first_page: bool,
+    /// `w:zOrder="back"` (or `.doc` `pgbDepth = 1`): drawn behind page content instead of in front.
+    pub back: bool,
 }
 
 /// When section line numbering restarts (`w:lnNumType/@w:restart`).

@@ -2961,6 +2961,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x522F => {
                         pgb.first_page_only = b & 7 == 1;
                         pgb.not_first_page = b & 7 == 2;
+                        pgb.back = (b >> 3) & 3 == 1;
                         pgb.offset_from = if b >> 5 == 1 { PageBorderOffset::Page } else { PageBorderOffset::Text };
                     }
                     // sprmSVerticalAlign: top, centre, justified, bottom.
@@ -3339,6 +3340,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         s.read_to_end(&mut data)?;
     }
     let (bstore, shapes) = read_drawings(&word, &table, fc_dgg, lcb_dgg);
+    // Word prints a filled OfficeArt background shape (`fBackground` & `fFilled`) behind every page.
+    if let Some(fill) = shapes
+        .values()
+        .filter(|s| s.background && s.art.fill_type == 0)
+        .min_by_key(|s| s.drawing_order)
+        .and_then(|s| s.fill)
+    {
+        Arc::make_mut(&mut doc.settings).background = Some(Rgb(colorref_rgb(fill, 0xFFFFFF)));
+    }
     let pics = Pictures {
         data: &data,
         objects: read_objects(&mut cfb),

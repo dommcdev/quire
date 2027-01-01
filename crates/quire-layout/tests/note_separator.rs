@@ -75,13 +75,14 @@ fn separator_edges(font: &str, size: u16, sep_line: i32) -> [f32; 4] {
 #[test]
 fn note_separator_rule_uses_whole_dot_strikeout_metrics() {
     // Calibri 11 (default separator run): 6 dots thick, 23 dots above baseline.
+    // Word subtracts top-down f32 endpoints (700.056_f32 - 699.336_f32 = 0.72003).
     assert_eq!(
         separator_edges("Calibri", 22, 300),
-        [72.024, 91.944, 144.02, 0.72]
+        [72.024, 91.944, 144.02, 0.72003]
     );
     // Arial 10: 4 dots thick, 21 dots above baseline. Exact 200-twip separator line.
-    assert_eq!(separator_edges("Arial", 20, 300), [72.024, 91.944, 144.02, 0.48]);
-    assert_eq!(separator_edges("Arial", 20, 200), [72.024, 90.864, 144.02, 0.48]);
+    assert_eq!(separator_edges("Arial", 20, 300), [72.024, 91.944, 144.02, 0.48004]);
+    assert_eq!(separator_edges("Arial", 20, 200), [72.024, 90.864, 144.02, 0.47998]);
 }
 
 #[test]

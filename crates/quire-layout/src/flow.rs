@@ -211,9 +211,10 @@ fn solid_page_box(pb: &PageBorders, page: &mut Page) -> bool {
     };
     let (inner_l, inner_t, inner_r, inner_b) = (left + lw, top + tw, right - rw, bottom - bw);
     let pt = crate::print::dots_to_points;
+    let out = if pb.back { &mut page.hf_items } else { &mut page.border_items };
     let mut rect = |x0, y0, x1, y1, color| {
         if x1 > x0 && y1 > y0 {
-            page.items.push(Item::Line { x: pt(x0), y: pt(y0), w: pt(x1 - x0), h: pt(y1 - y0), color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
+            out.push(Item::Line { x: pt(x0), y: pt(y0), w: pt(x1 - x0), h: pt(y1 - y0), color, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true });
         }
     };
     // Word prints the corners separately where the two sides have equal widths.
@@ -4931,15 +4932,16 @@ impl<'a> Paginator<'a> {
                     (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32 + edge_width(e))).min(h),
                 ),
             };
+            let out = if pb.back { &mut page.hf_items } else { &mut page.border_items };
             if b.shadow {
-                box_shadow([x0, y0, x1, y1], [l, t, r, bt], false, &mut page.items);
+                box_shadow([x0, y0, x1, y1], [l, t, r, bt], false, out);
             }
             let mut sides = [l, t, r, bt];
             let rect = [x0, y0, x1.max(x0), y1.max(y0)];
             if art {
-                art_border(rect, &mut sides, &mut page.items);
+                art_border(rect, &mut sides, out);
             }
-            box_lines(rect, sides, None, false, &mut page.items);
+            box_lines(rect, sides, None, false, out);
         }
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.

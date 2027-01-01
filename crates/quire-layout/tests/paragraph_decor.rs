@@ -162,7 +162,8 @@ fn paragraph_side_borders() {
         header_edges(props),
         [
             [65.664, 741.0, 0.96, 15.0],
-            [545.5, 741.0, 0.96, 15.0]
+            // Word subtracts top-down f32 endpoints (546.456_f32 - 545.496_f32 = 0.95996).
+            [545.5, 741.0, 0.95996, 15.0]
         ]
     );
 }

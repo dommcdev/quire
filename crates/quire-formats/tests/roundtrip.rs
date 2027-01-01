@@ -1207,6 +1207,7 @@ fn page_borders_and_column_separator_roundtrip() {
         offset_from: PageBorderOffset::Page,
         first_page_only: true,
         not_first_page: false,
+        back: false,
     });
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "pb.docx").unwrap();
@@ -1648,6 +1649,7 @@ fn odt_page_borders_column_sep_textbox_and_mathml() {
         offset_from: PageBorderOffset::Text,
         first_page_only: false,
         not_first_page: false,
+        back: false,
     });
     let tb = quire_formats::docx::text_box("ODT box text", 180.0, 60.0);
     let mut p = Paragraph::new("Before ", Arc::default());

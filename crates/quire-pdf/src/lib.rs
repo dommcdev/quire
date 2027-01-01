@@ -287,6 +287,10 @@ fn shade_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb, pattern: 
 }
 
 fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern) {
+    fill_pattern_with(s, x, y, w, h, p, Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 0.0));
+}
+
+fn fill_pattern_with(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern, transform: Transform) {
     let mut pb = PathBuilder::new();
     Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).into_iter().for_each(|r| pb.push_rect(r));
     let (Some(path), Some(size)) = (pb.finish(), Size::from_wh(ShadePattern::SIZE, ShadePattern::SIZE)) else { return };
@@ -297,12 +301,11 @@ fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern
     let mut builder = s.stream_builder();
     let mut one = builder.surface();
     // Upright in the file as Word's are: viewers round them alike.
-    let flip = |by| Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, by);
-    one.push_transform(&flip(ShadePattern::SIZE));
+    one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, ShadePattern::SIZE));
     one.draw_image(Image::from_rgba8(dots.collect(), 8, 8), size);
     one.pop();
     one.finish();
-    let pattern = krilla::paint::Pattern { stream: builder.finish(), transform: flip(0.0), width: ShadePattern::SIZE, height: ShadePattern::SIZE };
+    let pattern = krilla::paint::Pattern { stream: builder.finish(), transform, width: ShadePattern::SIZE, height: ShadePattern::SIZE };
     s.set_fill(Some(Fill { paint: pattern.into(), ..Default::default() }));
     s.set_stroke(None);
     s.draw_path(&path);
@@ -617,7 +620,7 @@ impl Ctx<'_> {
     fn grid_pattern(&self, s: &mut Surface, edges: [i32; 4], pattern: ShadePattern) {
         let [x, y, w, h] = self.on_page(edges, || self.page.0.bar_f32(edges));
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
-        fill_pattern(s, x, y, w, h, pattern);
+        fill_pattern_with(s, x, y, w, h, pattern, Transform::from_translate(0.0, self.page.1));
         s.pop();
     }
 
@@ -1449,6 +1452,28 @@ impl Ctx<'_> {
                 Item::Rect { x, y, w, h, color, cell: None, grid: true } => self.table_bar(s, Bar { edges: grid_edges(*x, *y, *w, *h), color: *color }),
                 Item::Pattern { x, y, w, h, pattern, grid: false } => fill_pattern(s, *x, *y, *w, *h, *pattern),
                 Item::Pattern { x, y, w, h, pattern, grid: true } => self.grid_pattern(s, grid_edges(*x, *y, *w, *h), *pattern),
+                Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
+                    let media = media.clone();
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
+                }
+                Item::Shape { front: false, .. } => self.shape(s, it),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
+                _ => {}
+            }
+        }
+        clip_to(s, None, &mut clipped);
+        for it in visible() {
+            match it {
+                Item::Para(pp) => self.para(s, pp),
+                Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
+                _ => {}
+            }
+        }
+        clip_to(s, None, &mut clipped);
+        // Word draws paragraph and table borders after text and run highlights, before front objects.
+        for it in visible() {
+            match it {
                 Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), grid: false } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);
@@ -1464,23 +1489,11 @@ impl Ctx<'_> {
                     }
                 }
                 Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
-                Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
-                    let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
-                }
-                Item::Shape { front: false, .. } => self.shape(s, it),
                 Item::Clip(area) => clip_to(s, *area, &mut clipped),
                 _ => {}
             }
         }
-        for it in visible() {
-            match it {
-                Item::Para(pp) => self.para(s, pp),
-                Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
-                Item::Clip(area) => clip_to(s, *area, &mut clipped),
-                _ => {}
-            }
-        }
+        clip_to(s, None, &mut clipped);
         // Images and shapes in front of text.
         for it in visible() {
             match it {
@@ -1511,15 +1524,18 @@ impl Ctx<'_> {
         // A stroke-only shape has no area for a stretched or tiled picture.
         let Some(outline) = pb.finish() else { return };
         if let Some(tile) = fill.tile {
-            // A pattern's tile has a unit for each of its pixels, as Word's do: viewers round them alike.
+            // A pattern's tile has a unit for each of its pixels, upright as Word writes it.
             let k = if tile.on_page { 16.0 / tile.size[0] } else { 1.0 };
-            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tile.size[0] * k, tile.size[1] * k)) else { return };
+            let (tw, th) = (tile.size[0] * k, tile.size[1] * k);
+            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tw, th)) else { return };
             let mut builder = s.stream_builder();
             let mut one = builder.surface();
+            one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, th));
             one.draw_image(img, size);
+            one.pop();
             one.finish();
             let stream = builder.finish();
-            // From the first tile to the turned box, about its centre.
+            // From the first tile to the turned box, about its centre, then upright in PDF space.
             let (ox, oy) = if tile.on_page {
                 // The one above the box's corner, on the page's grid.
                 ((fx / tile.size[0]).floor() * tile.size[0], ((fy / tile.size[1]).floor() - 1.0) * tile.size[1])
@@ -1530,9 +1546,47 @@ impl Ctx<'_> {
             let (sn, cs) = rot.to_radians().sin_cos();
             let (mx, my) = (if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 });
             let (a, b, c, d) = (cs * mx, sn * mx, -sn * my, cs * my);
-            let transform = Transform::from_row(a / k, b / k, c / k, d / k, cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
-            let pattern = krilla::paint::Pattern { stream, transform, width: tile.size[0] * k, height: tile.size[1] * k };
+            let (tx, ty) = (cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
             let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
+            if let Some(pdf_h) = pdf_page_h(s, self.page.1) {
+                let mut npb = PathBuilder::new();
+                for cont in paths.iter().flatten().filter(|cont| cont.fill && cont.points.len() >= 3) {
+                    if let Some(corners) = cont.curves.is_empty().then(|| quire_layout::geom::box_corners(&cont.points, cont.closed)).flatten() {
+                        let x0 = pdf_num(f64::from(x) + f64::from(corners[0][0]));
+                        let y_bot = f64::from(y) + f64::from(corners[0][1]);
+                        let y_top = f64::from(y) + f64::from(corners[2][1]);
+                        let rw = pdf_num(f64::from(corners[2][0]) - f64::from(corners[0][0]));
+                        let rh = pdf_num(y_bot - y_top);
+                        let y0 = pdf_num(f64::from(pdf_h) - y_bot);
+                        npb.move_to(x0, y0);
+                        npb.line_to(x0 + rw, y0);
+                        npb.line_to(x0 + rw, y0 + rh);
+                        npb.line_to(x0, y0 + rh);
+                        npb.close();
+                    } else {
+                        let map = |p: [f32; 2]| (pdf_num(f64::from(x) + f64::from(p[0])), pdf_num(f64::from(pdf_h) - (f64::from(y) + f64::from(p[1]))));
+                        let (x0, y0) = map(cont.points[0]);
+                        npb.move_to(x0, y0);
+                        for &p in &cont.points[1..] {
+                            let (px, py) = map(p);
+                            npb.line_to(px, py);
+                        }
+                        npb.close();
+                    }
+                }
+                if let Some(native_outline) = npb.finish() {
+                    let transform = Transform::from_row(a / k, -b / k, -c / k, d / k, tx + c / k * th, pdf_h - (ty + d / k * th));
+                    let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
+                    s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, pdf_h));
+                    s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
+                    s.set_stroke(None);
+                    s.draw_path(&native_outline);
+                    s.pop();
+                    return;
+                }
+            }
+            let transform = Transform::from_row(a / k, b / k, -c / k, -d / k, tx + c / k * th, ty + d / k * th);
+            let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
             s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
             s.set_stroke(None);
             s.draw_path(&outline);
@@ -1784,7 +1838,18 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
         if let Some(bg) = doc.settings.print_page_color() {
-            fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
+            // Word clips page background fills to the MediaBox and overshoots the bottom/right
+            // edges past the physical paper size (~0.10–0.13 pt, measured in px_bg_letter, px_bg_a4)
+            // so edge rows render at full coverage while fractional A4 right-edge pixels match.
+            if let Some(clip) = Rect::from_xywh(0.0, 0.0, width, height).and_then(|r| {
+                let mut pb = PathBuilder::new();
+                pb.push_rect(r);
+                pb.finish()
+            }) {
+                s.push_clip_path(&clip, &FillRule::EvenOdd);
+                fill_rect(&mut s, 0.0, 0.0, width + 0.13, height + 0.13, bg);
+                s.pop();
+            }
         }
         // Word prints the page tiles as one upright PDF pattern, one unit per
         // pixel. Drawing images separately rounds every edge independently.
@@ -1828,6 +1893,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             s.pop();
             s.pop();
         }
+        ctx.items(&mut s, &page.border_items);
         s.finish();
         p.finish();
     }
@@ -1858,8 +1924,9 @@ fn line_join(end: PenEnd) -> LineJoin {
     }
 }
 
-/// Word formats PDF path and image operands as `f32` to 5 significant digits (measured in Word,
-/// `px_tri_ties`, `px_oval_ties`, `px_rects`, `px_img_*`).
+/// Word formats PDF path and image operands as `f32` to 5 significant digits, rounding exact
+/// halfway ties away from zero (measured in Word: `px_oval_ties` `612.125 -> 612.13`,
+/// `552.125 -> 552.13`; `dml-shape-fillpattern` `243.125 -> 243.13`; `tdf137850` `296.625 -> 296.63`).
 fn pdf_num(v: f64) -> f32 {
     if v.abs() < 1e-9 || !v.is_finite() {
         return 0.0;
@@ -1867,7 +1934,7 @@ fn pdf_num(v: f64) -> f32 {
     let v = f64::from(v as f32);
     let places = (4 - v.abs().log10().floor() as i32).max(0);
     let scale = 10f64.powi(places);
-    ((v * scale).round_ties_even() / scale) as f32
+    ((v * scale).round() / scale) as f32
 }
 
 /// Returns `Some(page_h)` when no outer transform (e.g. rotated text box or vertical page) is
@@ -2186,7 +2253,9 @@ mod tests {
         assert_eq!(super::pdf_num(f64::from(151.85_f32 + 83.25_f32 / 2.0_f32)), 193.48);
         assert_eq!(super::pdf_num(f64::from(419.52_f32 - 169.875_f32)), 249.64);
         assert_eq!(super::pdf_num(f64::from(792.0_f32 - 118.125_f32)), 673.88);
-        assert_eq!(super::pdf_num(187.125), 187.12);
+        assert_eq!(super::pdf_num(612.125), 612.13);
+        assert_eq!(super::pdf_num(243.125), 243.13);
+        assert_eq!(super::pdf_num(296.625), 296.63);
         let mut adj = quire_model::ImageAdjust::default();
         adj.rot = 45.0;
         assert_eq!(
