@@ -7774,7 +7774,18 @@ impl<'a> Paginator<'a> {
                                 let need = if kept_start || props.cant_split && !legacy(doc) {
                                     remaining_h
                                 } else {
-                                    table_row_first_lines_height(row, &blocks, cut_y).map_or(remaining_h, |h| h + margin_b)
+                                    // Merged text still to come needs only room for
+                                    // its first line under the header, even when the
+                                    // row's own cells are done (measured in Word;
+                                    // research word-row-splits rules 10 and 11).
+                                    let held_line = held.iter().filter_map(|h| h.rest.iter().find_map(|it| match it {
+                                        Item::Para(pp) => pp.layout.lines.get(pp.lines.start as usize).map(|l| l.height),
+                                        _ => None,
+                                    })).reduce(f32::max);
+                                    table_row_first_lines_height(row, &blocks, cut_y)
+                                        .map(|h| h + margin_b)
+                                        .or_else(|| held_line.map(|h| h + margin_b))
+                                        .unwrap_or(remaining_h)
                                 };
                                 next_h = need + lead + inner_around(row, cut_y, 0).1;
                             }
