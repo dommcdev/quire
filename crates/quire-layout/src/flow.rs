@@ -7526,14 +7526,9 @@ impl<'a> Paginator<'a> {
                                 // the new page (measured in Word; research
                                 // word-row-splits rule 4).
                                 over.map(|b| {
-                                    let bottom = blocks
-                                        .iter()
-                                        .filter(|o| o.0 == b.0 && o.2 <= b.1 + EPS && o.2 > cut_y + EPS)
-                                        .map(|o| o.2)
-                                        .reduce(f32::max)
-                                        .filter(|bottom| *bottom < b.1 - EPS);
-                                    // Only where the gap is the next paragraph's space
-                                    // before beyond the last one's space after.
+                                    // Only where the next part starts a paragraph:
+                                    // the cut then falls at the end of the paragraph
+                                    // above, whatever the spacing between them.
                                     let paras: Vec<_> = row
                                         .items
                                         .iter()
@@ -7543,10 +7538,21 @@ impl<'a> Paginator<'a> {
                                         })
                                         .collect();
                                     let at = paras.iter().position(|p| (p.oy + p.layout.lines[p.lines.start as usize].top - b.1).abs() <= EPS);
-                                    match (bottom, at) {
-                                        (Some(bottom), Some(i)) if i > 0 => {
-                                            let residual = (paras[i].layout.geom.before - paras[i - 1].layout.geom.after).max(0.0);
-                                            if (b.1 - bottom - residual).abs() <= 1.0 { bottom } else { b.1 }
+                                    match at {
+                                        // The end of the paragraph above, with its
+                                        // space after it; blocks may merge that
+                                        // paragraph with this one, so measure the
+                                        // paragraph itself, not the block above.
+                                        Some(i) if i > 0 => {
+                                            let prev = paras[i - 1];
+                                            let last = &prev.layout.lines[prev.lines.end as usize - 1];
+                                            let end = prev.oy + last.top + last.height + prev.layout.geom.after;
+                                            // A wider gap is not spacing but padding
+                                            // to another cell's break: the cut then
+                                            // falls at the padded top, and the
+                                            // paragraph starts the next page plain.
+                                            let residual = (paras[i].layout.geom.before - prev.layout.geom.after).max(0.0);
+                                            if (b.1 - end - residual).abs() <= EPS { end.min(b.1) } else { b.1 }
                                         }
                                         _ => b.1,
                                     }
