@@ -1910,7 +1910,7 @@ fn floating_images(
                 fitted = Some(Arc::new(g));
             }
         }
-        let in_cell_box = cell.filter(|_| in_cell(doc, a)).map(|_| col.1);
+        let in_cell_box = cell.filter(|_| in_cell(doc, a)).map(|(_, width)| width);
         let outside = cell.is_some() && in_cell_box.is_none() && eng.outside.is_some();
         let marks = (out.len(), excl.len(), placed.len());
         let (top, para_top) = if outside { (0.0, 0.0) } else { (top, top - before_up) };
@@ -1933,12 +1933,19 @@ fn floating_images(
             (x, x)
         } else if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
-            // horizontal references to the enclosing table cell box. The areas outside the
-            // margins have no width there: they are its edges (measured in Word).
+            // horizontal references to the enclosing table cell. Which box of the cell
+            // depends on the reference (printed anchor-cell-0/108/288.docx,
+            // anchor-cell-align-left/center/right.docx and anchor-cell-rel-*.docx, second
+            // cell with 288-twip margins): page and the left margin strip count from the
+            // cell's left edge, edge to edge for alignment, whatever the cell margin;
+            // margin, column and character count from its text area; the right margin
+            // strip starts at the text area's right edge.
+            let edge = fr.ox - cell.map_or(0.0, |(inset, _)| inset);
             match a.rel_x {
-                AnchorRel::StartMargin => (fr.ox, fr.ox),
-                AnchorRel::EndMargin => (fr.ox + cw, fr.ox + cw),
-                _ => (fr.ox, fr.ox + cw),
+                AnchorRel::Page => (edge, edge + cw),
+                AnchorRel::StartMargin => (edge, edge),
+                AnchorRel::EndMargin => (fr.ox + col.1, fr.ox + col.1),
+                _ => (fr.ox, fr.ox + col.1),
             }
         } else if cell.is_some() && legacy_column_anchor(doc, a) {
             fr.column.unwrap_or((fr.ml, fr.w - fr.mr))
