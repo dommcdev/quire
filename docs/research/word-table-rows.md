@@ -105,6 +105,8 @@ At the closing and reopening borders of a collapsed table, equal-size single str
 
 The lab's `page-cut` and `page-cut-swap` sets confirm 120 opening and 120 closing junctions in Word, including cuts between rows and inside a row, modes 11, 14 and 15, one and two columns, and both colour orders. For example, `page-cut-15-between-4-4-2` reopens on page 2 at dots 590–594: the two passes are at x=600–604 and x=3100–3104, with the single inside pass at x=1850–1854. Unequal strokes, conflicting horizontal colours at an inside seam and patterned strokes are outside this rule.
 
+The closing bar is anchored by its bottom: its top is `dot(row bottom + bar width) − ink(bar width)`, which is one dot below `dot(row bottom)`, where the side strokes end, whenever the row bottom falls in the third of a dot below a half. Word runs each single side stroke down that dot to meet the bar. This is what the 16 closing side strokes in `Cool16066_addRowsUnderOmittedHeading`, `tdf58944-repeating-table-header`, `815fbb9a3680`, `4bd3aed0e4a7` and `8a928112d82e` do; all five documents are layout-exact with it. Whether unequal or patterned side strokes also run down was not checked, so only single side strokes meeting a single closing bar do.
+
 ## Questions
 
 1. Automatic row height and cell baselines (above).

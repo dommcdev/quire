@@ -1907,7 +1907,27 @@ fn layout_table_inner(
                     };
                     match k.checked_sub(own_tops) {
                         Some(3) => open.push(line),
-                        Some(4) => close.push(line),
+                        Some(4) => {
+                            // The side strokes run down to the closing bar
+                            // (see `Rule::Meet`), painted before it.
+                            if !rtl && b.style == BorderStyle::Single && b.size > 0 {
+                                for (side, at) in [(left, x0), (right.filter(|_| right_cell.is_none()), x1)] {
+                                    if let Some(side) = side.filter(|s| s.style == BorderStyle::Single && s.size > 0) {
+                                        let w = edge_width(side);
+                                        close.push(Item::Line {
+                                            x: at - w / 2.0,
+                                            y: 0.0,
+                                            w,
+                                            h: width,
+                                            color: rgb(side.color),
+                                            style: Rule::Meet { columns: columns(at) },
+                                            grid: false,
+                                        });
+                                    }
+                                }
+                            }
+                            close.push(line);
+                        }
                         _ => {
                             if paged && (k >= own_tops || pos > 0.0) {
                                 others.push(line.clone());

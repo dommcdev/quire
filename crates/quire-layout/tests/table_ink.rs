@@ -363,6 +363,23 @@ fn cut_table_restarts_with_joined_corners() {
 }
 
 #[test]
+fn side_stroke_meets_the_closing_bar() {
+    // Word's closing junctions in Cool16066 and tdf58944: the row bottom
+    // falls at 2858.4 dots, the side stroke ends at dot 2858 and the
+    // closing bar (sz=4) starts at dot 2859, and the side stroke runs
+    // down that one dot to meet it.
+    let mut rects = Vec::new();
+    Rule::Meet {
+        columns: RuleGrid {
+            offset: 0.25,
+            float: None,
+        },
+    }
+    .bars(72.0, 343.008, 0.5, 0.5, Rgb::BLACK, |bar| rects.push(bar.edges));
+    assert_eq!(rects, [[600, 604, 2858, 2859]]);
+}
+
+#[test]
 fn solid_cell_fill_and_line_background() {
     // Word 16.0.20729, g-3 and cell-fill-g3. Word paints the cell and the area
     // behind the line separately in all three modes, excluding the borders.
