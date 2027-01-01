@@ -348,6 +348,11 @@ pub struct TabLeaderPlace {
 }
 
 impl TabLeaderPlace {
+    /// The pitch of a tab leader in printer dots.
+    pub fn pitch(&self) -> Option<i32> {
+        self.gap.map(|(_, _, pitch)| pitch)
+    }
+
     /// Whether it's the hyphen ending its line.
     pub fn ends_line(&self) -> bool {
         self.gap.is_none() && &*self.text == "-"
