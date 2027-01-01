@@ -1396,6 +1396,41 @@ fn layout_table_inner(
             rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &tables)).collect()
         })
         .collect();
+    // Boundaries where a row's vertical meets the horizontal strip above it
+    // with a junction square of its own, by x. Where
+    // the row below has none (a merged cell, a missing side), the vertical
+    // above still gets its square in the strip (measured in Word: the
+    // junction squares in `41de24930213`, `bf14c9b05261`, `b37d9a4ee66c`).
+    let joins: Vec<Vec<f32>> = (0..nrows)
+        .map(|ri| {
+            let borders = tables[ri];
+            let cells = &rows[ri].0;
+            let mut out = Vec::new();
+            for (ci, c) in cells.iter().enumerate() {
+                let end = c.col + c.span;
+                let left_cell = ci.checked_sub(1).and_then(|i| cells.get(i)).filter(|p| p.col + p.span == c.col);
+                let left = match left_cell {
+                    Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                    None => c.borders.left.or(borders.left),
+                };
+                let right_cell = cells.get(ci + 1).filter(|n| n.col == end);
+                let right = match right_cell {
+                    Some(n) => shared_edge((c.borders.right, c.borders.inside_v), (n.borders.left, n.borders.inside_v), (borders.inside_v, borders.inside_v)),
+                    None => c.borders.right.or(borders.right),
+                };
+                let top = tops[ri].iter().filter(|(cols, _)| cols.start < end && cols.end > c.col).filter_map(|(_, b)| *b).map(horizontal_stroke_width).fold(0.0, f32::max);
+                if top > 0.0 || c.v_merge == VMerge::Continue {
+                    if left.is_some_and(|b| b.style == BorderStyle::Single && b.size > 0) {
+                        out.push(col_x[c.col.min(ncols)]);
+                    }
+                    if right.is_some_and(|b| b.style == BorderStyle::Single && b.size > 0) {
+                        out.push(col_x[end.min(ncols)]);
+                    }
+                }
+            }
+            out
+        })
+        .collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
     // (Its margin is at least as wide as the inner half of the border.)
@@ -1722,6 +1757,33 @@ fn layout_table_inner(
                 })
             };
             let (left_top, right_top) = (top_corner(true, left), top_corner(false, right));
+            // The junction square in the strip below, where the row below
+            // paints none of its own at this boundary.
+            let junction = |boundary: usize, at: f32, side: Option<Border>| -> Option<(f32, Rgb)> {
+                if rtl || ri + 1 >= nrows {
+                    return None;
+                }
+                let side = side.filter(|b| b.style == BorderStyle::Single && b.size > 0)?;
+                if joins[ri + 1].iter().any(|&x| (x - at).abs() < 1.0) {
+                    return None;
+                }
+                // The strip is the row below's top, or this row's bottom
+                // where the row below has no cells under it.
+                let strip = tops[ri + 1]
+                    .iter()
+                    .filter(|(cols, _)| cols.start <= boundary && cols.end >= boundary)
+                    .filter_map(|(_, b)| *b)
+                    .find(|b| b.style == BorderStyle::Single && b.size == side.size)
+                    .or_else(|| {
+                        let below = &taken[ri + 1];
+                        (boundary <= below.start || boundary >= below.end)
+                            .then(|| c.borders.bottom.or(borders.between))
+                            .flatten()
+                            .filter(|b| b.style == BorderStyle::Single && b.size == side.size)
+                    });
+                strip.map(|b| (horizontal_stroke_width(b), rgb(b.color)))
+            };
+            let (left_junction, right_junction) = (junction(c.col, x0, left), junction(end, x1, right));
             if paged {
                 edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
@@ -1858,6 +1920,10 @@ fn layout_table_inner(
                                     lines.insert(if left { before } else { lines.len() }, join);
                                 }
                                 down.insert(if left { below } else { down.len() }, line);
+                                if let Some((h, color)) = if left { left_junction } else { right_junction } {
+                                    let join = Item::Line { x, y: row_h, w, h, color, style: Rule::Join { columns, corner: false }, grid: false };
+                                    down.push(join);
+                                }
                             } else if k == own_tops {
                                 down.push(line);
                             } else {

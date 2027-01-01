@@ -564,3 +564,39 @@ fn odd_horizontal_border_reserves_whole_twips_in_row_height() {
         .collect();
     assert_eq!(baselines, [729, 880, 1031, 1163]);
 }
+
+#[test]
+fn junction_square_where_the_vertical_below_is_missing() {
+    // Word prints a junction square in the horizontal strip at every equal
+    // single vertical that meets it, even where a merged cell below has no
+    // vertical of its own (`41de24930213`, `bf14c9b05261`, `b37d9a4ee66c`:
+    // the vertical and its square are one run, 0.48 pt longer than the row).
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    Arc::make_mut(&mut doc.final_section).margin_top = 1440;
+    Arc::make_mut(&mut doc.final_section).margin_left = 1440;
+    let mut table = Table::new(2, 2, 4800, Arc::default());
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth { w: 4800, kind: WidthType::Dxa };
+    for row in &mut table.rows {
+        row.props.height = Some((600, HeightRule::Exact));
+    }
+    table.rows[1].cells.truncate(1);
+    table.rows[1].cells[0].props.grid_span = 2;
+    doc.body = vec![Block::Table(Arc::new(table.clone()))];
+    let layout = Engine::new().layout(&doc);
+    let mut squares = Vec::new();
+    for it in &layout.pages[0].items {
+        if let Item::Line { x, y, w, h, style: rule @ Rule::Join { .. }, color, .. } = it {
+            rule.bars(*x, *y, *w, *h, *color, |bar| {
+                if bar.edges[3] - bar.edges[2] == 4 && bar.edges[1] - bar.edges[0] == 4 {
+                    squares.push(bar.edges);
+                }
+            });
+        }
+    }
+    // The inside boundary of the first row gets its square in the strip
+    // below it (dots 1600..1604 across), as the outside ones do.
+    assert!(squares.iter().any(|e| e[0] == 1600 && e[2] > 600), "{squares:?}");
+
+}
