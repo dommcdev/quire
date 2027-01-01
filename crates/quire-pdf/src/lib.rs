@@ -66,7 +66,7 @@ fn grid_edges(x: f32, y: f32, w: f32, h: f32) -> [i32; 4] {
 /// What placed letters are filled with.
 fn ink(st: &DrawStyle) -> Fill {
     let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
-    Fill { paint: color(c), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
+    Fill { paint: color(c), opacity: opacity(alpha), ..Default::default() }
 }
 
 /// Every glyph's width in the PDF: Word's for the letters it's known for, else the font's own.
@@ -185,7 +185,7 @@ fn gradient(g: &TextGradient, [l, t, r, b]: [f32; 4], transform: Transform) -> O
         .iter()
         .map(|&(at, c)| {
             let [r, g, b, a] = c.to_be_bytes();
-            Stop { offset: NormalizedF32::new(at).unwrap_or(NormalizedF32::ZERO), color: rgb::Color::new(r, g, b).into(), opacity: NormalizedF32::new(a as f32 / 255.0).unwrap_or(NormalizedF32::ONE) }
+            Stop { offset: NormalizedF32::new(at).unwrap_or(NormalizedF32::ZERO), color: rgb::Color::new(r, g, b).into(), opacity: opacity(a as f32 / 255.0) }
         })
         .collect();
     let (spread_method, anti_alias) = (SpreadMethod::Pad, false);
@@ -323,7 +323,7 @@ fn fill_rect_rgba(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
     pb.push_rect(r);
     if let Some(p) = pb.finish() {
         let c = paint_u8((rgba >> 24) as u8, (rgba >> 16) as u8, (rgba >> 8) as u8);
-        let opacity = NormalizedF32::new(a.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE);
+        let opacity = opacity(a);
         s.set_fill(Some(Fill { paint: c, opacity, ..Default::default() }));
         s.draw_path(&p);
     }
@@ -804,7 +804,7 @@ impl Ctx<'_> {
             s.set_stroke(None);
         };
         // A paint of colour `c` at `alpha` opacity.
-        let paint = |c: Rgb, alpha: f32| (color(c), NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE));
+        let paint = |c: Rgb, alpha: f32| (color(c), opacity(alpha));
         let fill = |c: Rgb, alpha: f32| {
             let (paint, opacity) = paint(c, alpha);
             Some(Fill { paint, opacity, ..Default::default() })
@@ -1661,7 +1661,7 @@ impl Ctx<'_> {
             let (mx, my) = (if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 });
             let (a, b, c, d) = (cs * mx, sn * mx, -sn * my, cs * my);
             let (tx, ty) = (cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
-            let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
+            let opacity = opacity(1.0 - fill.transparency);
             if let Some(pdf_h) = pdf_page_h(s, self.page.1) {
                 let mut npb = PathBuilder::new();
                 for cont in paths.iter().flatten().filter(|cont| cont.fill && cont.points.len() >= 3) {
@@ -2014,7 +2014,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
 
 /// A colour (`0xRRGGBBAA`) as paint and opacity.
 fn paint(c: u32) -> (krilla::paint::Paint, NormalizedF32) {
-    (paint_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
+    (paint_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8), opacity((c & 255) as f32 / 255.0))
 }
 
 /// The thinnest outline of a shape or picture, in points (measured in Word).
@@ -2034,6 +2034,14 @@ fn line_join(end: PenEnd) -> LineJoin {
         PenEnd::Round => LineJoin::Round,
         PenEnd::Sharp => LineJoin::Miter,
     }
+}
+
+/// An opacity as Word writes it in an ExtGState: five significant digits
+/// (measured in Word: alpha 77/255 is `.30196`, 173/255 `.67843`, 36/255
+/// `.14118`). Writing the full f32 instead moves antialiased and composited
+/// pixels by one level in viewers that round the blend.
+fn opacity(a: f32) -> NormalizedF32 {
+    NormalizedF32::new(pdf_num(f64::from(a.clamp(0.0, 1.0)))).unwrap_or(NormalizedF32::ONE)
 }
 
 /// Word formats PDF path and image operands as `f32` to 5 significant digits, rounding exact
@@ -2314,7 +2322,7 @@ fn draw_shadow(s: &mut Surface, page_h: Option<f32>, part: &quire_model::ShapePa
         // opacity itself, as in Word's PDFs.
         let both = filled && shadow.outline && part.line.is_some();
         if both {
-            s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
+            s.push_opacity(opacity((color & 0xFF) as f32 / 255.0));
         }
         let color = if both { color | 0xFF } else { color };
         for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
