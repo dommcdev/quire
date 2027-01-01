@@ -375,11 +375,11 @@ impl CellShade {
 pub struct RuleGrid {
     pub offset: f32,
     pub float: Option<RuleFloat>,
-    /// A nested table, or a floating one with no measured float rule: its
-    /// column boundaries round where they fall on the page, not from the
-    /// table's own left edge, so a horizontal bar ends at the side stroke
-    /// below it instead of a dot short of it (`table-style-conf-nested`,
-    /// `fdo76741`).
+    /// A floating table with no measured float rule (centred or right-aligned,
+    /// for example): its column boundaries round where they fall on the page.
+    /// Nested and column-anchored floating tables instead round from their
+    /// anchor like ordinary tables (measured in Word, stepping the outer
+    /// column and tblpX by one twip).
     pub absolute: bool,
 }
 
@@ -745,7 +745,7 @@ impl ParaPlace {
                 continue;
             }
             let own = pl.clusters_of(f);
-            if (line.is_placed(own.clone()) || f.bytes.is_empty() && st.bar_lined() && st.printable()) && st.strike_bars().is_some() {
+            if (line.is_placed(own.clone()) || f.bytes.is_empty() && (st.bar_lined() || st.strike || st.dstrike || st.highlight.is_some()) && st.printable()) && st.strike_bars().is_some() {
                 own.for_each(|k| marked[k - line.first] = true);
             }
         }
@@ -776,7 +776,8 @@ impl ParaPlace {
             return None;
         }
         let clusters = self.layout.clusters_of(frag);
-        line.is_placed(clusters.clone()).then_some((clusters, color))
+        // A tab's empty fragment: its shading is the tab advance, joining the text before it.
+        (line.is_placed(clusters.clone()) || frag.bytes.is_empty()).then_some((clusters, color))
     }
 
     /// Word gives solid character shading the same span and line height as a highlight,
@@ -786,6 +787,7 @@ impl ParaPlace {
             return Vec::new();
         }
         let mut bars: Vec<Bar> = Vec::new();
+        let mut last_end = usize::MAX;
         let visible = self.layout.visible_end(li);
         let (top, bottom) = self.highlight(li);
         for frag in self.layout.frags.iter().filter(|f| f.line as usize == li) {
@@ -795,11 +797,14 @@ impl ParaPlace {
                 continue;
             }
             let bar = self.bar(line, &clusters, top, bottom, color);
-            if let Some(last) = bars.last_mut().filter(|last| last.color == color && last.edges[1] == bar.edges[0]) {
+            // Contiguous clusters are one fill in Word, even across a tab, whose printed
+            // edges need not meet the text's to the dot.
+            if let Some(last) = bars.last_mut().filter(|last| last.color == color && (last.edges[1] == bar.edges[0] || clusters.start == last_end)) {
                 last.edges[1] = bar.edges[1];
             } else {
                 bars.push(bar);
             }
+            last_end = clusters.end;
         }
         bars
     }

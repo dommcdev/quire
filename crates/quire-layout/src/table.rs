@@ -1370,16 +1370,8 @@ fn layout_table_inner(
     }
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
-    // Modes 11 and 14 also paint the cell and its line backgrounds separately
-    // (cell-fill-modes). Their merged grids and cells containing tables need
-    // separate measurements before using the same paint geometry.
-    let solid_cell_shades = !old || t.rows.iter().all(|r| {
-        r.props.grid_before == 0 && r.props.grid_after == 0 && r.cells.len() == ncols
-            && r.cells.iter().all(|c| c.span() == 1 && c.props.v_merge == VMerge::None
-                && c.blocks.iter().all(|b| matches!(b, Block::Para(_))))
-    });
     let rule_float = float.as_ref()
-        .filter(|f| matches!(f.h_anchor, AnchorRel::Page | AnchorRel::Margin) && f.x_align.is_none() && !nested && !rtl)
+        .filter(|f| matches!(f.h_anchor, AnchorRel::Page | AnchorRel::Margin | AnchorRel::Column) && f.x_align.is_none() && !nested && !rtl)
         .map(|f| {
             let inset = if !old && let Some(b) = first_left.filter(|b| b.size > 0 && matches!(b.style, BorderStyle::Single | BorderStyle::Thick)) {
                 pt((i32::from(b.size) * 5 / 2 + 1) / 2) - float_shift
@@ -1596,12 +1588,14 @@ fn layout_table_inner(
                     } else {
                         (0.0, span_h)
                     };
+                    // Every collapsed cell's shading is painted the same way
+                    // (cell-shading synthetics, modes 12/14/15): merged, nested,
+                    // floating, RTL and compound borders included. Cell spacing
+                    // and a floating table inside another table still take the
+                    // plain box; their fill geometry differs.
                     if let Some(at) = fill_at
                         && let Item::Rect { cell, .. } = &mut items[at]
-                        && solid_cell_shades && !rtl && !nested && float.is_none() && cell_sp.is_none()
-                        && k == ri + 1 && c.inner.is_empty()
-                        && [left, right].into_iter().chain(cell_tops().map(|(_, b, _)| *b)).flatten()
-                            .all(|b| matches!(b.style, BorderStyle::None | BorderStyle::Single | BorderStyle::Thick))
+                        && cell_sp.is_none() && (float.is_none() || !nested)
                     {
                         let m = t.rows[ri].cells[ci].props.margins;
                         let top_width = cell_tops().map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max);
@@ -1614,14 +1608,14 @@ fn layout_table_inner(
                             next_top: tops.get(ri + 1).into_iter().flatten()
                                 .filter(|(cols, _, _)| cols.start < end && cols.end > c.col)
                                 .map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max),
-                            lines: c.items.iter().filter_map(|it| match it {
+                            lines: if c.inner.is_empty() { c.items.iter().filter_map(|it| match it {
                                 Item::Para(p) => Some(p),
                                 _ => None,
                             }).flat_map(|p| p.lines.clone().map(move |i| {
                                 let line = &p.layout.lines[i as usize];
                                 let t = p.oy + line.top + dy;
                                 (t, t + line.height)
-                            })).collect(),
+                            })).collect() } else { Vec::new() },
                             old,
                         }));
                     }
@@ -1764,11 +1758,11 @@ fn layout_table_inner(
             let own_tops = edges.len() - 3;
             let before = lines.len();
             let below = down.len();
-            let offset = |at| if float.is_some() || nested { 0.0 } else { x + at };
+            let offset = |at| if float.is_some() { 0.0 } else { x + at };
             let columns = |at| RuleGrid {
                 offset: if rule_float.is_some() { float_shift + at } else { offset(at) },
                 float: rule_float,
-                absolute: rule_float.is_none() && (float.is_some() || nested),
+                absolute: rule_float.is_none() && float.is_some(),
             };
             let top_corner = |at_left: bool, side: Option<Border>| {
                 if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
