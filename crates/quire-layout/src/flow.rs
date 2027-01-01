@@ -9208,8 +9208,10 @@ impl<'a> Paginator<'a> {
             // the page area from the row's top: its box ends there, however far
             // the row itself runs on (see `row_area_cap`).
             let cap = row_area_cap(doc, props, self.bottom - self.top).filter(|c| row.height > *c + EPS);
-            if let Some(cap) = cap {
-                self.push(Item::cut_below(self.y + cap));
+            // (The text of a row that may not split runs on to the paper's edge.)
+            let cut = cap.filter(|_| !props.cant_split);
+            if let Some(cut) = cut {
+                self.push(Item::cut_below(self.y + cut));
             }
             self.hold(&mut held, row, ri, self.col_x + tx.get(), self.y);
             for (i, it) in row.items.iter().enumerate() {
@@ -9234,7 +9236,7 @@ impl<'a> Paginator<'a> {
                 let it = table_offset(doc, &it, self.col_x + tx.get(), self.y);
                 self.push(it);
             }
-            if cap.is_some() {
+            if cut.is_some() {
                 self.push(Item::Clip(None));
             }
             over.into_iter().for_each(|it| self.push(it));
