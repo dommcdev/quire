@@ -1140,21 +1140,23 @@ impl Excl {
         if legacy && self.side == WrapSide::Left && !self.poly && self.x0 - left < 18.0 { WrapSide::Right } else { self.side }
     }
 
-    fn band(&self, left: f32, width: f32, y: f32, down: f32, legacy: bool) -> Band {
+    fn band(&self, left: f32, _width: f32, y: f32, down: f32, legacy: bool) -> Band {
         let mut side = self.open_side(left, legacy);
-        // Square "largest" compares the column gaps including wrap
-        // distances before paragraph indents. Ties go left. Legacy Word instead breaks
-        // ties to the right and can squeeze text into even a zero-width indented gap.
-        if side == WrapSide::Largest && !self.poly {
-            let (l, r) = (self.x0 - left, left + width - self.x1);
-            side = if l > r || !legacy && l == r { WrapSide::Left } else { WrapSide::Right };
+        // A square wrap's side before Word 2013 is settled in `line_spans`, against
+        // the gaps next to the object. From Word 2013 "largest" compares the column
+        // gaps including wrap distances, before paragraph indents, ties to the left,
+        // and "left"/"right" close the whole other side of the column (measured in
+        // Word).
+        if side == WrapSide::Largest && !self.poly && !legacy {
+            let (l, r) = (self.x0 - left, left + _width - self.x1);
+            side = if l >= r { WrapSide::Left } else { WrapSide::Right };
         }
         Band {
             top: self.y0 - y + down,
             bottom: self.wrap_bottom() - y + down,
-            left: if self.full || side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
-            right: if self.full || side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
-            largest_only: side == WrapSide::Largest,
+            left: if self.full || (!legacy || self.poly) && side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
+            right: if self.full || (!legacy || self.poly) && side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
+            side,
             poly: self.poly,
             frame: self.frame,
             column: if self.drawn { left } else { 0.0 },
