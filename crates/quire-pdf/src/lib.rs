@@ -492,14 +492,20 @@ impl Ctx<'_> {
                 }
                 _ => ((w, h), px),
             };
-            Image::from_word_lossless(
-                px.into(),
-                size,
-                krilla::image::ImageColorspace::Rgb,
-                true,
-                0,
-                picture_pixels::rgba_black_matte,
-            )
+            if adjust.cut.is_some() || adjust.layer.is_some() {
+                // Synthetic cut/layer pictures are not measured; leave them
+                // as they were rather than premultiplying them.
+                Image::from_rgba8(px, size.0, size.1)
+            } else {
+                Image::from_word_lossless(
+                    px.into(),
+                    size,
+                    krilla::image::ImageColorspace::Rgb,
+                    true,
+                    0,
+                    picture_pixels::rgba_black_matte,
+                )
+            }
         });
         self.images.insert(key, img.clone());
         img
