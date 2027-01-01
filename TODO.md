@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 822 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 835 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -30,6 +30,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 
 ## Keep for later
 
+- Got worse on the evening of 31 December 2026, none of them exact before: `web/75f7dba55aff.docx` (581 → 636 pt, its empty first line seems 0.3 pt too short, which old rounding partly hid), and by about 20 pt `24f1e0bb1e58`, `49cdde51285d`, `28b7b745a263` and `74bc0f73e457` (in the one looked at, a table column starts a dot too far left).
 - Never right, but not noticed until `tools/exact.py` compared whole pictures (31 December 2026): `msobrightnesscontrast.doc` (0.1% of the pixels off by 1), `n325936.doc` (Word shrinks its picture to 103 × 73 pixels) and `tdf131776_StrikeoutGroupShapeText.docx` (the empty picture behind a grouped text box is 215 pixels wide in Word, 216 in Quire; nobody can see it).
 - Got worse on 31 December 2026, none of them exact before: `lo/ooxmlexport__picture-wrap-polygon.docx` (41 → 55 pt, its tight wrapping edges were already wrong), `web/b1ed4a6b0228.docx` (17 → 24 pt, three centred lines beside an old-format shape a dot too far left) and `web/390fb5b8d631.docx` (102 → 136 pt, right-aligned text in a header's table, whose cell edge isn't measured).
 - Lost when shapes, frames and positioned tables moved to whole twips (31 December 2026): `tdf133070_testRelativeAnchorHeightFromBottomMarginNoFooter` (one pixel row). `tdf133701` and `tdf80635_pageLeft.doc` got worse. Reasons are in `../quire-corpus/sweep/build-objects/HANDOFF.md`.
