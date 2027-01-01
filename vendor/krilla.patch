@@ -750,21 +750,16 @@ index 83d3f55..e585122 100644
  
  /// A glyph type that implements `Glyph`.
 diff --git a/vendor/krilla/src/text/group.rs b/vendor/krilla/src/text/group.rs
-index a61490e..bb5f81c 100644
+index a61490e..11d11b5 100644
 --- a/vendor/krilla/src/text/group.rs
 +++ b/vendor/krilla/src/text/group.rs
-@@ -112,11 +112,16 @@ where
-                 .unwrap();
- 
+@@ -114,9 +114,12 @@ where
              let range = g.text_range().clone();
--            let text = &text[range.clone()];
-+            let whole = text;
-+            let text = &whole[range.clone()];
+             let text = &text[range.clone()];
              let codepoints = pdf_font.get_codepoints(pdf_glyph);
-+            // Spaces of different kinds often share one glyph. Word's PDFs use a simple WinAnsi font for
-+            // Latin-1 text, so there they stay in one text operation; other scripts split at them.
++            // Spaces of different kinds often share one glyph. Word doesn't split text at them for that.
 +            let blank = |a: &str| a.chars().all(char::is_whitespace);
-+            let same_space = codepoints.is_some_and(|c| c != text && blank(c)) && blank(text) && whole.chars().all(|c| c <= '\u{FF}');
++            let same_space = codepoints.is_some_and(|c| c != text && blank(c)) && blank(text);
              // Check if the glyph has already been assigned codepoints that don't match the
              // one we are seeing right now.
 -            let incompatible_codepoint = codepoints.is_some_and(|c| c != text);
@@ -772,7 +767,7 @@ index a61490e..bb5f81c 100644
  
              // Only set the codepoint if there isn't a previous, different mapping.
              //
-@@ -135,6 +140,7 @@ where
+@@ -135,6 +138,7 @@ where
              if !incompatible_codepoint
                  && (previous_range != Some(range.clone()) || forbid_invalid_codepoints)
                  && codepoints != Some(text)
@@ -780,7 +775,7 @@ index a61490e..bb5f81c 100644
              {
                  pdf_font.set_codepoints(pdf_glyph, text.to_string(), g.location());
              }
-@@ -144,7 +150,6 @@ where
+@@ -144,7 +148,6 @@ where
  
          let mut use_span = None;
          let mut count = 1;
