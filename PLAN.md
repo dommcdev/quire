@@ -97,7 +97,7 @@ Work through the [common set](docs/features.md) from the bottom up: characters, 
 
 **Mismatch finder** (tried and dropped by Dominic, 30 December 2026): random documents compared with Word and shrunk without AI. It found 5 of 14 known errors again, and 61% of its differences were known already. Common errors hid the rare ones. Its 14 best new finds are test cases for phase 3, in `quire-corpus/leads/finder/`. The tool and its scorecard stay on the unmerged branch `mismatch-finder`.
 
-**Progress, 1 January 2027:** 957 of 2,235 real documents are exact. What is measured and what is built is listed in [docs/research/README.md](docs/research/README.md).
+**Progress, 1 January 2027:** 972 of 2,235 real documents are exact. What is measured and what is built is listed in [docs/research/README.md](docs/research/README.md).
 
 ### 4. Widen
 
