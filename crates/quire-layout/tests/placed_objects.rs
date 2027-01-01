@@ -142,3 +142,19 @@ fn room_left_in_a_text_box_moves_its_last_baseline() {
     });
     assert!((baseline.expect("text") - 753.24).abs() < 0.001, "{baseline:?}");
 }
+
+#[test]
+fn a_line_below_an_object_starts_on_a_whole_dot() {
+    // Word 16.0.20729: a picture 72 pt tall with 12.65 pt below it ends at dot 1305.4, and the text's
+    // baseline is 86 dots below 1305 (`r5top_m15`, page 3).
+    let anchor = Anchor { dist: [86995, 160655, 0, 0], rel_x: AnchorRel::Column, rel_y: AnchorRel::Paragraph, wrap: Wrap::TopBottom, ..Default::default() };
+    let chars = CharProps { fonts: Fonts::all("Arial"), size: Some(22), ..Default::default() };
+    let mut p = Paragraph::new("alpha", Arc::new(chars));
+    p.props = ParaProps { line: Some(LineSpacing::Multiple(260.0 / 240.0)), space_before: Some(0), space_after: Some(0), ..Default::default() };
+    p.insert_object(0, rectangle([1828800, 914400], anchor, false), &Default::default());
+    let mut doc = Document { body: vec![Block::para(p)], ..Default::default() };
+    Arc::make_mut(&mut doc.final_section).margin_top = 1440;
+    let layout = Engine::new().layout(&doc);
+    let dot = layout.pages[0].items.iter().find_map(|it| if let Item::Para(p) = it { Some((p.baseline(0) / 0.12).round()) } else { None });
+    assert_eq!(dot, Some(1391.0));
+}

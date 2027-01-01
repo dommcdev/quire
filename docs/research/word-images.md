@@ -191,6 +191,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   - The edge text ends at (an object on its right, or the text's right edge) is rounded **from the column**: `dots(column) + dots(end)`. Before Word 2013, right of an object, the end is instead the start's dot plus `dots(end - start)`.
   - Between the two it is placed as a whole line of that width is (word-text.md rules 5 to 7), each part of a line by itself. A first-line indent counts in the first part with text only.
   - Not covered: lines with tabs, fields, labels or hyphens beside objects (only their start is right), justified lines in more than one part, and frames and floating tables, whose edge still rounds from the column (`tdf109316_dropCaps` is exact that way). An object from VML seems to end one twip further right (`b1ed4a6b0228`, `n592908-frame`, `n592908-picture`).
+- **Built: the first line below an object** (31 December). The object's bottom, distance included, becomes the line's top as it is, without cutting to twips, and rounds to a dot like any line's top (word-text.md rule 14). The push is no space before: that would round together with the ascent, and could put the line a dot too low. Exact documents of the 372 printed ones with wrapping: 229 → 249.
 
 ### 3.2 Indents, alignments, and lists beside floats · *confirmed*
 - **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:parse_numbering`, `assign_lists_blocks`, `_label_pieces_for_out`

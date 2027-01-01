@@ -152,9 +152,11 @@ impl ParaPlace {
         let pl = &self.layout;
         let before = if i == pl.lead { self.before } else { 0.0 };
         let after = if i + 1 == pl.lines.len() { self.after } else { 0.0 };
-        let mut parts = pl.lines[i].parts;
-        parts.before += from_points(before);
-        (parts, from_points(self.line_top(i) - before), from_points(after))
+        let line = &pl.lines[i];
+        // A line that starts below an object has its top there, in whole dots: what pushes it down
+        // is no space before (measured in Word).
+        let parts = quire_place::LineBox { before: from_points(before), ..line.parts };
+        (parts, from_points(self.line_top(i) + line.gap - before), from_points(after))
     }
 
     /// Where the caret is for byte `off` on line `li`, from the page's left edge.
