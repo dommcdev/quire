@@ -119,3 +119,25 @@ Eight core families, all styles, 8–16 pt. Exact PDF positions and advances
 on 297/300 Latin lines, 293/295 Cyrillic, 304/304 Greek. All five misses
 were kerned Cambria regular. It decomposed e.g. ë and й into a base and
 mark. Enabling `ccmp` gets the glyph count but misses `TJ` on those lines.
+
+## Chinese marks at the end of a line
+
+Measured on 31 December 2026 in 400 lines of 20 to 22 letters (modes 11, 14 and 15, four fonts, five
+languages), and 80 lines ending in two marks. Every line break is right in Quire; the space taken from a mark
+is up to 5 dots off, since Word shares it out in steps before mode 15. Lines are only squeezed with `compressPunctuation` and a Chinese or Japanese
+default font.
+
+- **The language decides where a mark has its room, not the font** · *confirmed*. Text without one goes by
+  the document's default, in a DOC `lidFE`.
+    - **zh-TW, zh-HK:** 、。，．：； stand in the middle and give a quarter em before and after them.
+    - **zh-CN:** 、。，．：；！ give half an em after them.
+    - **Both:** brackets give half an em on their open side. ？ and ・ give nothing, nor ！ in zh-TW.
+- **A line ending in a mark** · *confirmed*. It goes without the blank part after the mark: half an em, or a
+  quarter for one in the middle. A mark that may hang (`overflowPunct`) is first squeezed in whole if there's
+  room, and last hangs whole while the line is squeezed for the rest. In mode 15 the room before a mark in the
+  middle counts too, in older ones only if the other marks' isn't enough.
+- **Before mode 15** · *confirmed*. The first letter that doesn't fit has to be at least half inside the edge.
+  That goes for opening marks, and for marks in the middle that can't hang. Right after a closing mark,
+  these may be out by a whole em. A line aligned left that a mark hangs from is justified.
+- **Open:** whether a closing mark that may hang is squeezed in whole in mode 15 too, Japanese marks at the
+  end of a line, Korean.

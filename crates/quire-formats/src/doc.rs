@@ -22,6 +22,17 @@ use crate::officeart::{self, Blip};
 fn u8_at(b: &[u8], o: usize) -> u8 {
     b.get(o).copied().unwrap_or(0)
 }
+/// The East Asian language with this Windows ID.
+fn east_asian_lang(id: u16) -> Option<&'static str> {
+    match id {
+        0x0404 | 0x0C04 | 0x1404 => Some("zh-TW"),
+        0x0411 => Some("ja-JP"),
+        0x0412 => Some("ko-KR"),
+        0x0804 | 0x1004 => Some("zh-CN"),
+        _ => None,
+    }
+}
+
 fn u16_at(b: &[u8], o: usize) -> u16 {
     if o + 2 <= b.len() { u16::from_le_bytes([b[o], b[o + 1]]) } else { 0 }
 }
@@ -308,14 +319,7 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             0x4A61 => c.cs_size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
             // sprmCRgLid1_80 and sprmCRgLid1
             0x486E | 0x4874 => {
-                c.east_asian_lang = match u16_at(s.arg, 0) {
-                    0x0404 | 0x0C04 | 0x1404 => Some("zh-TW"),
-                    0x0411 => Some("ja-JP"),
-                    0x0412 => Some("ko-KR"),
-                    0x0804 | 0x1004 => Some("zh-CN"),
-                    _ => Some("en-US"),
-                }
-                .map(Into::into)
+                c.east_asian_lang = Some(east_asian_lang(u16_at(s.arg, 0)).unwrap_or("en-US").into());
             }
             0x485F => c.cs_lang = complex_lang(u16_at(s.arg, 0)).map(Into::into),
             0x2A3E => {
@@ -3288,6 +3292,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
     let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|i| fonts.get(i as usize).map(|f| FontRef::Name(f.as_str().into())));
     default_chars.fonts = Fonts { ascii, east_asia, h_ansi, cs };
+    // FibRgW97.lidFE, which its marks go by if their text has no language of its own.
+    if csw >= 14 {
+        default_chars.east_asian_lang = east_asian_lang(u16_at(&word, 0x3C)).map(Into::into);
+    }
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
     for (i, d) in std_defs.iter().enumerate() {

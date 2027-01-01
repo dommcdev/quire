@@ -206,6 +206,13 @@ pub const HYPH_SOFT: u8 = 1;
 pub const HYPH_AUTO: u8 = 2;
 const SOFT_HYPHEN: char = '\u{00AD}';
 
+/// Which Chinese a mark is in: its room is elsewhere in each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Chinese {
+    Simplified,
+    Traditional,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Cluster {
     pub start: u32,
@@ -234,6 +241,7 @@ pub struct Cluster {
     pub level: u8,
     /// A mark that can hang past the end of its line, as in Chinese, Japanese and Korean text.
     pub hangs: bool,
+    pub chinese: Option<Chinese>,
     pub rtl_run: Option<bool>,
     pub order: Order,
 }
@@ -1719,6 +1727,7 @@ impl Shaper {
                             reach: 0.0,
                             level: 0,
                             hangs: false,
+                            chinese: None,
                             rtl_run: Some(false),
                             order: Order::Level,
                         });
@@ -1959,12 +1968,17 @@ impl Shaper {
             );
         }
         for (range, run) in &looks {
-            if !text.get(range.clone()).is_some_and(|t| t.contains(|c| hanging_mark(c, "zh-CN"))) {
+            if !text.get(range.clone()).is_some_and(|t| t.contains(|c| hanging_mark(c, "zh-CN") || matches!(c, '：' | '；' | '！' | '・'))) {
                 continue;
             }
             let c = doc.styles.resolve_char(style_at(range.start), &run.props);
             let Some(lang) = c.east_asian_lang.as_deref() else { continue };
+            let chinese = match lang {
+                "zh-TW" | "zh-HK" | "zh-MO" => Some(Chinese::Traditional),
+                _ => lang.starts_with("zh").then_some(Chinese::Simplified),
+            };
             for c in clusters.iter_mut().filter(|c| range.contains(&(c.start as usize)) && c.kind == Kind::Text) {
+                c.chinese = chinese;
                 // (Not the full-width ones of a proportional font, narrower than that.)
                 let wide = c.adv >= styles[c.style as usize].size * styles[c.style as usize].scale_x * 0.9;
                 c.hangs = text[c.start as usize..].chars().next().is_some_and(|m| hanging_mark(m, lang) && (m.is_ascii() || wide));
