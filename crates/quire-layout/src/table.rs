@@ -274,7 +274,18 @@ impl RowOut {
     pub fn opening(&self, doc: &Document) -> Option<RowOut> {
         let p = self.parted.as_ref()?;
         let by = p.open_w - p.top_w;
-        let items = self.items[..p.lines_at].iter().chain(&p.others).map(|it| sunk(doc, it, by)).chain(p.open.iter().cloned()).collect();
+        // The side strokes' main pieces start below the opening strip,
+        // whose height is the table's top border, not the row's own top
+        // border (measured in Word on tables going on over a page: the
+        // square stands in the strip, the main piece below it).
+        let others = p.others.iter().map(|it| {
+            let mut it = it.clone();
+            if p.open_w > 0.0 && let Item::Line { style: crate::print::Rule::Down { top, .. }, .. } = &mut it {
+                *top = p.open_w;
+            }
+            it
+        });
+        let items = self.items[..p.lines_at].iter().cloned().chain(others).map(|it| sunk(doc, &it, by)).chain(p.open.iter().cloned()).collect();
         Some(self.sunk(items, by))
     }
 
@@ -1233,6 +1244,7 @@ fn layout_table_inner(
                 },
                 own_top: cell.props.borders.top.is_some(),
                 own_bottom: cell.props.borders.bottom.is_some(),
+                own_left: cell.props.borders.left.is_some(),
                 diag_down: cell.props.diag_down,
                 diag_up: cell.props.diag_up,
                 mt,
@@ -1296,7 +1308,7 @@ fn layout_table_inner(
             // Below the cells `above`, of the row `up`.
             let below = |above: &[CellOut], up: usize| {
                 cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
-                    let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[up]);
+                    let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[up], false);
                     top.max(own + cell.props.margins.top.map_or(margins.0, margin_high)).max(over)
                 }) - mt
             };
@@ -1391,6 +1403,25 @@ fn layout_table_inner(
             rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &tables)).collect()
         })
         .collect();
+    // How high the horizontal strip above each row is: the thickest bar
+    // in it, wherever it stands. A vertical stroke's main piece starts
+    // below the whole strip and its join fills it, even where the bar
+    // beside it is thinner or missing (the `thick` random tables: a
+    // size-18 bar makes a 19-dot strip and every size-4 vertical runs
+    // through it; where a cell's top is `nil` the vertical still splits
+    // off its square in the strip, `jq15nil0`). The closing strip is
+    // the same at the table's foot.
+    let strip_tops: Vec<f32> = rows.iter().enumerate().map(|(ri, (cells, _))| {
+        let above = if ri > 0 { &rows[ri - 1].0[..] } else { &[] };
+        cells.iter().map(|c| {
+            let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[ri.saturating_sub(1)], true);
+            own.max(over)
+        }).fold(0.0, f32::max)
+    }).collect();
+    let bottom_strip = rows.last().map_or(0.0, |(cells, _)| {
+        cells.iter().map(|c| c.borders.bottom.or(tables[nrows - 1].bottom)
+            .filter(|b| b.style != BorderStyle::None).map_or(0.0, row_border_width)).fold(0.0, f32::max)
+    });
     // The vertical border at each grid boundary of each row, where a cell
     // of the row ends or starts there. A boundary a cell spans over has
     // none, however the rows above and below are divided.
@@ -1424,8 +1455,7 @@ fn layout_table_inner(
                 if end <= ncols {
                     verts[end] = right;
                 }
-                let top = tops[ri].iter().filter(|(cols, _, _)| cols.start < end && cols.end > c.col).filter_map(|(_, b, _)| *b).map(horizontal_stroke_width).fold(0.0, f32::max);
-                if top > 0.0 || c.v_merge == VMerge::Continue {
+                if strip_tops[ri] > 0.0 || c.v_merge == VMerge::Continue {
                     if left.is_some_and(|b| b.style == BorderStyle::Single && b.size > 0) {
                         out.push(col_x[c.col.min(ncols)]);
                     }
@@ -1438,6 +1468,44 @@ fn layout_table_inner(
             out
         })
         .collect();
+    // Boundaries where a vertical wider than the bar meets it in an
+    // inside strip, with a bar on both sides: Word paints the junction
+    // region as a square of the bar's thickness and the rest, then the
+    // bar piece's own square (`jq15thick2`, `jq15thick4`, `jq15thick6`).
+    // Boundaries a cell spans over, per row: no vertical stands there,
+    // however the rows above and below are divided.
+    let spanned: Vec<Vec<bool>> = rows.iter().map(|(cells, _)| {
+        (0..=ncols).map(|boundary| cells.iter().any(|c| c.col < boundary && boundary < c.col + c.span)).collect()
+    }).collect();
+    let tiling: Vec<Vec<bool>> = (0..nrows).map(|ri| {
+        (0..=ncols).map(|boundary| {
+            if ri == 0 || boundary == 0 || boundary >= ncols {
+                return false;
+            }
+            let bar = |end: bool| tops[ri].iter()
+                .filter(|(cols, _, _)| if end { cols.end == boundary } else { cols.start == boundary })
+                .filter_map(|(_, b, _)| *b)
+                .find(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
+                .map(horizontal_stroke_width);
+            let vertical = |row: usize| verticals[row].get(boundary).copied().flatten()
+                .filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
+                .map(edge_width);
+            // Only where the wider vertical starts, ends or changes
+            // width at the strip: a vertical of the same width both
+            // sides paints the junction region whole and the bar after
+            // it whole, however wide it is (`tdf66039` sz=12 against
+            // bars sz=4, probes `tj2r` to `tj2u`; one-sided `tj2v`,
+            // `tj2w` tile).
+            match (bar(true), bar(false), vertical(ri - 1), vertical(ri)) {
+                (Some(left), Some(right), above, below) => {
+                    let widest = [above, below].into_iter().flatten().fold(0.0, f32::max);
+                    left <= right + 0.01 && widest > right + 0.01 && strip_tops[ri] <= right + 0.01
+                        && above.is_none_or(|a| below.is_none_or(|b| (a - b).abs() > 0.01))
+                }
+                _ => false,
+            }
+        }).collect()
+    }).collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
     // (Its margin is at least as wide as the inner half of the border.)
@@ -1747,14 +1815,32 @@ fn layout_table_inner(
                 for (from_col, to_col) in [(c.col, end.min(below.start)), (c.col.max(below.end), end)] {
                     if from_col < to_col {
                         let (from, to) = span_x(ri, from_col, to_col);
-                        edges.push((b, true, row_h, from, to, from_col..to_col, false));
+                        edges.push((b, true, row_h, from, to, from_col..to_col, StripPiece::Table));
                     }
                 }
             }
             // Horizontal lines hang from the row's edge, vertical ones are centred on the column's
             // (measured in Word).
-            let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, horizontal_stroke_width) } else { row_h };
-            edges.extend([(bottom, true, bottom_y, x0, x1, c.col..end, false), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0, c.col..end, false), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0, c.col..end, false)]);
+            // A thinner closing bar stands at the top of the closing
+            // strip, whose height the thickest bar sets (`jq15thick2`).
+            let bottom_y = if ri + 1 == nrows {
+                // A thinner closing bar stands at the top of the
+                // closing strip, which is as tall as the thickest
+                // bar's ink, anchored at the table's bottom
+                // (probe `tj-c3`); a bar as thick as the strip
+                // keeps the strip's own top.
+                let own = bottom.filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
+                    .map(horizontal_stroke_width).unwrap_or(0.0);
+                if own > 0.0 && own < bottom_strip - 0.01 {
+                    let ink_dots = (((bottom_strip * 20.0).round() as i32 * 5) / 12).max(1);
+                    row_h - ink_dots as f32 * 0.12
+                } else {
+                    row_h - bottom_strip
+                }
+            } else {
+                row_h
+            };
+            edges.extend([(bottom, true, bottom_y, x0, x1, c.col..end, StripPiece::Table), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0, c.col..end, StripPiece::Table), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0, c.col..end, StripPiece::Table)]);
             let own_tops = edges.len() - 3;
             let before = lines.len();
             let below = down.len();
@@ -1763,6 +1849,7 @@ fn layout_table_inner(
                 offset: if rule_float.is_some() { float_shift + at } else { offset(at) },
                 float: rule_float,
                 absolute: rule_float.is_none() && float.is_some(),
+                nested: nested && !old,
             };
             let top_corner = |at_left: bool, side: Option<Border>| {
                 if ri != 0 || rtl || if at_left { left_cell.is_some() } else { right_cell.is_some() } {
@@ -1777,7 +1864,7 @@ fn layout_table_inner(
             let (left_top, right_top) = (top_corner(true, left), top_corner(false, right));
             // The junction square in the strip below, where the row below
             // paints none of its own at this boundary.
-            let junction = |boundary: usize, at: f32, side: Option<Border>| -> Option<(f32, Rgb)> {
+            let junction = |boundary: usize, at: f32, side: Option<Border>| -> Option<(f32, Rgb, bool)> {
                 if rtl || ri + 1 >= nrows {
                     return None;
                 }
@@ -1809,12 +1896,40 @@ fn layout_table_inner(
                             .flatten()
                             .filter(|b| b.style == BorderStyle::Single && b.size == side.size)
                     });
-                strip.map(|b| (horizontal_stroke_width(b), rgb(b.color)))
+                strip.map(|b| {
+                    // The square again where the bar in the strip ends
+                    // or starts at the boundary, as at the table's top.
+                    let bar = |end: bool| tops[ri + 1].iter()
+                        .filter(|(cols, _, _)| if end { cols.end == boundary } else { cols.start == boundary })
+                        .filter_map(|(_, p, _)| *p)
+                        .find(|p| matches!(p.style, BorderStyle::Single | BorderStyle::Thick) && p.size > 0)
+                        .map(horizontal_stroke_width);
+                    let bars = [bar(true), bar(false)];
+                    let mut duplicate = side.style == BorderStyle::Single && match bars {
+                        [Some(l), Some(r)] => (l - r).abs() > 0.01 && l.min(r) <= edge_width(side) + 0.01,
+                        [Some(_), None] | [None, Some(_)] => true,
+                        [None, None] => false,
+                    };
+                    // At the left edge, where the vertical ends here
+                    // and the bar piece begins with its own square
+                    // after the corner square, the bar paints the
+                    // corner square itself (probes `tj2k`, `tj2m`,
+                    // `tj2o`, `tj-b4`, `tj-b6`).
+                    if boundary == 0 && !rtl {
+                        let own = tops[ri + 1].iter().find(|(cols, _, _)| cols.start == 0).map_or(StripPiece::Table, |(_, _, own)| *own);
+                        let below = verticals[ri + 1].get(0).copied().flatten()
+                            .is_some_and(|b| b.style == BorderStyle::Single);
+                        if own != StripPiece::Table && !below {
+                            duplicate = false;
+                        }
+                    }
+                    (horizontal_stroke_width(b), rgb(b.color), duplicate)
+                })
             };
             let (left_junction, right_junction) = (junction(c.col, x0, left), junction(end, x1, right));
             if paged {
-                edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1, c.col..end, false));
-                edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1, c.col..end, false));
+                edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1, c.col..end, StripPiece::Table));
+                edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1, c.col..end, StripPiece::Table));
             }
             // Dotted and dashed lines are solid where they cross (measured in Word).
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(horizontal_stroke_width).fold(0.0, f32::max);
@@ -1835,6 +1950,58 @@ fn layout_table_inner(
             // down to that bar's level and the first bar gets its corner).
             let closing_bar = |cell: &CellOut| {
                 cell.borders.bottom.or(borders.bottom).is_some_and(|b| b.style != BorderStyle::None && b.size > 0)
+            };
+            // The bars meeting a boundary in the strip above this row, to
+            // its left and right, by thickness. A piece spanning the
+            // boundary is the bar on both sides.
+            let bars_at = |boundary: usize| {
+                let width = |b: Option<Border>| b.filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick)).map(horizontal_stroke_width);
+                let left = tops[ri].iter().filter(|(cols, _, _)| cols.end == boundary || (cols.start < boundary && cols.end > boundary)).filter_map(|(_, b, _)| width(*b)).next();
+                let right = tops[ri].iter().filter(|(cols, _, _)| cols.start == boundary || (cols.start < boundary && cols.end > boundary)).filter_map(|(_, b, _)| width(*b)).next();
+                (left, right)
+            };
+            // Whether Word paints the junction square again, on top of the
+            // vertical's own piece in the strip: where the bar ends or
+            // starts at the boundary (missing or thinner on one side) and
+            // the vertical itself starts there, or the bars differ in
+            // thickness. At an outside corner the bar always ends there.
+            // A bar thicker than the vertical paints no second square
+            // (`jq15thick2` left corner, bar 18 against side 8).
+            let duplicate_top = |boundary: usize, side: Option<Border>| {
+                if !side.is_some_and(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick)) {
+                    return false;
+                }
+                let (left_bar, right_bar) = bars_at(boundary);
+                let junction = [left_bar, right_bar].into_iter().flatten().fold(f32::INFINITY, f32::min);
+                if !junction.is_finite() || junction > edge_width(side.unwrap()) + 0.01 {
+                    return false;
+                }
+                // In a strip taller than the junction bar the stroke
+                // runs through whole, with no second square (probes
+                // `tj-c1`, `tj-c6`).
+                if ri > 0 && strip_tops[ri] > junction + 0.01 {
+                    return false;
+                }
+                let above = ri > 0 && verticals[ri - 1].get(boundary).copied().flatten()
+                    .is_some_and(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick));
+                // At the left edge the bar piece paints the corner
+                // square itself where it begins with a square of its
+                // own (probes `tj-b3`, `tj-b8`), so the vertical does
+                // not paint it again.
+                if boundary == 0 && ri > 0 && !rtl {
+                    let own = tops[ri].iter().find(|(cols, _, _)| cols.start == 0).map_or(StripPiece::Table, |(_, _, own)| *own);
+                    let below = verticals[ri].get(0).copied().flatten()
+                        .is_some_and(|b| b.style == BorderStyle::Single);
+                    if (own != StripPiece::Table && above != below) || (own == StripPiece::Table && !above && below) {
+                        return false;
+                    }
+                }
+                match (left_bar, right_bar) {
+                    _ if boundary == 0 || boundary >= ncols => !above,
+                    (Some(l), Some(r)) => (l - r).abs() > 0.01,
+                    (Some(_), None) | (None, Some(_)) => !above,
+                    (None, None) => false,
+                }
             };
             for (k, (edge, horizontal, pos, from, to, cols, own_top)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else {
@@ -1971,8 +2138,15 @@ fn layout_table_inner(
                             // vertical touching, 2,216 squares are centred
                             // and 23 start at the boundary; with none,
                             // 1,369 start there and 66 are centred.
-                            let mut left_w = if from == x0 { edge_w(l) } else { 0.0 };
-                            let mut right_w = if to == x1 { edge_w(r) } else { 0.0 };
+                            // A zero-size single side is a one-dot
+                            // hairline at the junction, though it
+                            // reserves no room (`tdf104713`).
+                            let solid_w = |b: Option<Border>| match b {
+                                Some(b) if matches!(b.style, BorderStyle::Single | BorderStyle::Thick) => edge_width(b),
+                                b => edge_w(b),
+                            };
+                            let mut left_w = if from == x0 { solid_w(l) } else { 0.0 };
+                            let mut right_w = if to == x1 { solid_w(r) } else { 0.0 };
                             let mut junction_left = Junction::None;
                             let mut open_piece = false;
                             if !rtl {
@@ -1987,7 +2161,7 @@ fn layout_table_inner(
                                     None
                                 };
                                 let present = |b: Option<Border>| b.is_some_and(|b| b.style != BorderStyle::None && b.size > 0);
-                                let solid_v = |v: Option<Border>| v.filter(|v| matches!(v.style, BorderStyle::Single | BorderStyle::Thick) && v.size > 0);
+                                let solid_v = |v: Option<Border>| v.filter(|v| matches!(v.style, BorderStyle::Single | BorderStyle::Thick));
                                 let vertical = |row: Option<usize>, col: usize| {
                                     row.and_then(|r| verticals.get(r)).and_then(|vs| vs.get(col)).copied().flatten()
                                 };
@@ -1995,19 +2169,34 @@ fn layout_table_inner(
                                     let (v_above, v_below) = (vertical(above_row, cols.start), vertical(below_row, cols.start));
                                     if left_w == 0.0 && cols.start > 0 {
                                         if let Some(v) = solid_v(v_above).or_else(|| solid_v(v_below)) {
-                                            left_w = edge_w(Some(v));
+                                            left_w = edge_width(v);
                                         }
                                     }
                                     if right_w == 0.0 && cols.end < ncols {
                                         let (v_above, v_below) = (vertical(above_row, cols.end), vertical(below_row, cols.end));
                                         if let Some(v) = solid_v(v_above).or_else(|| solid_v(v_below)) {
-                                            right_w = edge_w(Some(v));
+                                            right_w = edge_width(v);
                                         }
                                     }
                                     if k == own_tops {
                                         open_piece = open_left;
                                     }
-                                    if from > col_x[0] + 0.01 && (from != x0 || edge_w(l) == 0.0) {
+                                    if k < own_tops && pos == 0.0 && tiling[ri][cols.start] {
+                                        junction_left = Junction::Tiled;
+                                        left_w = [v_above, v_below].into_iter().flatten().map(edge_width).fold(0.0, f32::max);
+                                    } else if cols.start == 0 && k < own_tops && pos == 0.0 && ri > 0
+                                        && ((own_top != StripPiece::Table && solid_v(v_above).is_some() != solid_v(v_below).is_some())
+                                            || (own_top == StripPiece::Table && solid_v(v_above).is_none() && solid_v(v_below).is_some()))
+                                    {
+                                        // At the table's left edge, where
+                                        // the vertical on one side of the
+                                        // strip is missing, a cell's own
+                                        // (or `nil`) border begins with
+                                        // the corner square twice and a
+                                        // square of its own after it
+                                        // (`jq15cellall0`, `jq15nil4`).
+                                        junction_left = Junction::LeftEdgeExtra;
+                                    } else if from > col_x[0] + 0.01 {
                                         let bar_before = if k < own_tops && pos == 0.0 {
                                             tops[ri].iter().any(|(piece_cols, piece, _)| piece_cols.end == cols.start && present(*piece))
                                         } else if k < own_tops {
@@ -2030,23 +2219,71 @@ fn layout_table_inner(
                                             // can lose, leaving a gap between
                                             // the bars); `junction` above
                                             // then leaves it to this piece.
-                                            let below_paints = v_below.is_some_and(|v| v.style == BorderStyle::Single && v.size > 0);
+                                            let below_paints = solid_v(v_below).is_some();
                                             let above_paints = v_above.is_some_and(|v| {
-                                                v.style == BorderStyle::Single && v.size > 0 && (k == own_tops || {
+                                                matches!(v.style, BorderStyle::Single | BorderStyle::Thick) && v.size > 0 && (k == own_tops || {
                                                     let pieces = if pos == 0.0 { tops.get(ri) } else { tops.get(ri + 1) };
                                                     pieces.is_some_and(|pieces| pieces.iter().any(|(piece_cols, piece, _)| {
                                                         piece_cols.start <= cols.start && piece_cols.end >= cols.start
-                                                            && piece.is_some_and(|piece| piece.style == BorderStyle::Single && piece.size == v.size)
-                                                    })) || (pos > 0.0 && b.style == BorderStyle::Single && b.size == v.size)
+                                                            && piece.is_some_and(|piece| matches!(piece.style, BorderStyle::Single | BorderStyle::Thick) && piece.size == v.size)
+                                                    })) || (pos > 0.0 && matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size == v.size)
                                                 })
                                             });
                                             let paint_centred = !below_paints && (!above_paints
                                                 || (bar_before && k < own_tops && pos == 0.0
                                                     && v_above.is_some_and(|v| v.style == BorderStyle::Single && b.style == BorderStyle::Single && b.size == v.size)));
-                                            // A cell's own top border begins
-                                            // with a square of its own after
-                                            // the junction square.
-                                            let extra = own_top && bar_before && k < own_tops && pos == 0.0;
+                                            // A cell's own border begins with
+                                            // a square of its own after the
+                                            // junction square, where a bar
+                                            // meets it from the left and a
+                                            // vertical meets it from below
+                                            // (or from above, where the piece
+                                            // starts at its cell's edge). A
+                                            // `nil` side does the same where
+                                            // the vertical on one side of
+                                            // the strip is missing
+                                            // (`jq15cellall2`, `jq15cellall6`,
+                                            // `jq15merge6`).
+                                            // The square is for a vertical that
+                                            // starts or ends at the strip, in
+                                            // an inside strip: in the top strip
+                                            // and with verticals both sides
+                                            // Word paints the bar whole
+                                            // (`1-table-1-page`, `tdf66039`,
+                                            // ordinary grid `tj-a2`). A piece
+                                            // that does not start at its
+                                            // cell's edge keeps the older rule.
+                                            // A vertical missing only because
+                                            // a cell in that row spans over
+                                            // the boundary does not count:
+                                            // Word paints the bar whole
+                                            // there (`880f880a08e8`,
+                                            // `b37d9a4ee66c`, `jq15cellall0`).
+                                            let spanned_over = ri > 0
+                                                && (spanned[ri - 1][cols.start] || spanned[ri][cols.start]);
+                                            let extra = k < own_tops && pos == 0.0 && ((!spanned_over && match own_top {
+                                                // A table `insideH` bar, or a
+                                                // `nil` side, also begins with
+                                                // its own square where a
+                                                // vertical starts or ends at
+                                                // the strip and a bar meets it
+                                                // from the left (probe `tj-b8`).
+                                                StripPiece::Table | StripPiece::Nil => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                // The cell above's own bottom
+                                                // joins the vertical below it,
+                                                // with or without this cell's
+                                                // own top as well.
+                                                StripPiece::AboveBottom | StripPiece::Both => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                // This cell's own top joins the
+                                                // vertical above, or its own
+                                                // left side below.
+                                                StripPiece::OwnTop => ri > 0 && (solid_v(v_above).is_some() && solid_v(v_below).is_none()
+                                                    || (c.own_left && from == x0 && solid_v(v_below).is_some() && solid_v(v_above).is_none())),
+                                            }) || (matches!(own_top, StripPiece::OwnTop | StripPiece::Both) && from != x0 && bar_before)
+                                                || (ri > 0 && bar_before
+                                                && solid_v(v_above).is_some() && solid_v(v_below).is_some()
+                                                && v_above.map(|v| v.size) != v_below.map(|v| v.size)
+                                                && b.size < v_above.map_or(0, |v| v.size).max(v_below.map_or(0, |v| v.size))));
                                             junction_left = match (paint_centred, extra) {
                                                 (true, true) => Junction::CentredAndExtra,
                                                 (true, false) => Junction::Centred,
@@ -2081,7 +2318,7 @@ fn layout_table_inner(
                                 columns: columns(from),
                                 left: left_w,
                                 right: right_w,
-                                bottom: k == own_tops || k == own_tops + 4,
+                                bottom: (k == own_tops && width >= bottom_strip - 0.01) || k == own_tops + 4,
                                 open_left: open_piece,
                                 junction_left,
                                 top_corners: [left_top == Some(k), right_top == Some(k)],
@@ -2090,9 +2327,51 @@ fn layout_table_inner(
                         } else {
                             Rule::Down {
                                 columns: columns(pos),
-                                top: if pos == x0 { continued_left_top.unwrap_or(row_top) } else { row_top },
-                                bottom: row_w(bottom),
-                                corner: k == own_tops + 2 || left_cell.is_none(),
+                                // The main piece starts below the whole
+                                // strip above the row; with no strip it
+                                // starts below its own first square.
+                                top: {
+                                    let strip = strip_tops[ri];
+                                    if k == own_tops + 1 { continued_left_top.map_or(strip, |t| t.max(strip)) } else { strip }
+                                },
+                                bottom: if ri + 1 == nrows {
+                                    bottom_strip
+                                } else {
+                                    row_w(bottom)
+                                },
+                                // The closing square again where the bar
+                                // ends at the boundary: an outside corner,
+                                // or a bar on the left with none, or a
+                                // thinner one, on the right (`jq15nil1`,
+                                // `jq15nil4`: the square at the left of a
+                                // `nil` bottom is painted twice, at its
+                                // right once).
+                                corner: {
+                                    let bar = |cell: Option<&CellOut>| cell.and_then(|cell| cell.borders.bottom.or(borders.bottom))
+                                        .filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick))
+                                        .map(horizontal_stroke_width);
+                                    let (left_bar, right_bar) = if k == own_tops + 1 {
+                                        (bar(left_cell), bar(Some(c)))
+                                    } else {
+                                        (bar(Some(c)), bar(right_cell))
+                                    };
+                                    let junction = [left_bar, right_bar].into_iter().flatten().fold(f32::INFINITY, f32::min);
+                                    ri + 1 == nrows && matches!(b.style, BorderStyle::Single | BorderStyle::Thick)
+                                        && junction.is_finite() && junction <= width + 0.01
+                                        && ((k == own_tops + 1 && c.col == 0 && right_bar.is_some())
+                                            || (k != own_tops + 1 && end >= ncols && left_bar.is_some())
+                                            || left_bar.is_some_and(|l| right_bar.is_none_or(|r| l > r + 0.01))
+                                            || (left_bar.is_none() && right_bar.is_some()
+                                                && if k == own_tops + 1 { end >= ncols } else { right_cell.is_some_and(|n| n.col + n.span >= ncols) }))
+                                },
+                                junction: {
+                                    let bar = |cell: Option<&CellOut>| cell.and_then(|cell| cell.borders.bottom.or(borders.bottom))
+                                        .filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick))
+                                        .map(horizontal_stroke_width);
+                                    let bars = if k == own_tops + 1 { [bar(left_cell), bar(Some(c))] } else { [bar(Some(c)), bar(right_cell)] };
+                                    let junction = bars.into_iter().flatten().fold(f32::INFINITY, f32::min);
+                                    if ri + 1 == nrows && junction.is_finite() { junction } else { 0.0 }
+                                },
                             }
                         },
                     };
@@ -2121,20 +2400,65 @@ fn layout_table_inner(
                         }
                         _ => {
                             if paged && (k >= own_tops || pos > 0.0) {
-                                others.push(line.clone());
+                                // As the row opens a page there is no
+                                // inside strip above it for the join to
+                                // fill: the side stroke starts below
+                                // this cell's own top border, as before
+                                // (`76963cd67e92` page 2).
+                                let mut opening = line.clone();
+                                if let Item::Line { style: Rule::Down { top, .. }, .. } = &mut opening {
+                                    *top = if k == own_tops + 1 { continued_left_top.unwrap_or(row_top) } else { row_top };
+                                }
+                                others.push(opening);
                             }
                             // Word paints each junction before the bar to its
                             // right. Finish the top before the verticals and
                             // bottom: changing order changes antialiased pixels.
-                            if let Item::Line { x, y, w, style: Rule::Down { columns, top, corner, .. }, .. } = line {
-                                let left = pos == x0;
-                                if top > 0.0 && if left { left_top.is_none() } else { right_top.is_none() } {
-                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join { columns, corner: corner && ri == 0 }, grid: false };
-                                    lines.insert(if left { before } else { lines.len() }, join);
+                            if let Item::Line { x, y, w, style: Rule::Down { columns, top, .. }, .. } = line {
+                                // The cell's left side, which stands at
+                                // the visual right in a right-to-left
+                                // table; painting order stays visual.
+                                let at_left = k == own_tops + 1;
+                                let visual_left = pos == x0;
+                                if top > 0.0 && if at_left { left_top.is_none() } else { right_top.is_none() } {
+                                    let boundary = if at_left { c.col } else { end };
+                                    let (left_bar, right_bar) = bars_at(boundary);
+                                    // No square at the top-left corner
+                                    // where the first cell's top is
+                                    // missing and the strip and side
+                                    // are under a point thick (probe
+                                    // `tj-a9`, sizes 4 and 6; at sizes
+                                    // 8 and 12 Word paints it, as in
+                                    // `jr15nil11` and `jr15nil12`); the
+                                    // vertical starts below the strip.
+                                    // The top-right corner always has
+                                    // its square (`jr15cellall0`).
+                                    if !(ri == 0 && boundary == 0 && right_bar.is_none()
+                                        && strip_tops[ri] < 1.0 && w < 1.0) {
+                                    let junction = [left_bar, right_bar].into_iter().flatten().fold(f32::INFINITY, f32::min);
+                                    let join = Item::Line { x, y, w, h: top, color, style: Rule::Join {
+                                        columns,
+                                        duplicate: duplicate_top(boundary, if at_left { left } else { right }),
+                                        junction: if junction.is_finite() { junction } else { w },
+                                        // The square splits from the rest of the strip
+                                        // where the vertical starts here or is
+                                        // thinner than the junction bar; where
+                                        // it runs through at the bar's width
+                                        // the join is whole (nested tables).
+                                        split: ri == 0 || w > [left_bar, right_bar].into_iter().flatten().fold(0.0, f32::max) + 0.01
+                                            || (junction >= strip_tops[ri] - 0.01 && (junction > w + 0.01
+                                                || ri == 0 || verticals[ri - 1].get(boundary).copied().flatten()
+                                                    .is_none_or(|b| b.style == BorderStyle::None || b.size == 0))),
+                                        tiled: tiling[ri][boundary],
+                                    }, grid: false };
+                                    lines.insert(if visual_left { before } else { lines.len() }, join);
+                                    }
                                 }
-                                down.insert(if left { below } else { down.len() }, line);
-                                if let Some((h, color)) = if left { left_junction } else { right_junction } {
-                                    let join = Item::Line { x, y: row_h, w, h, color, style: Rule::Join { columns, corner: false }, grid: false };
+                                down.insert(if visual_left { below } else { down.len() }, line);
+                                if let Some((h, color, duplicate)) = if at_left { left_junction } else { right_junction } {
+                                    let join = Item::Line { x, y: row_h, w, h: strip_tops[ri + 1].max(h), color, style: Rule::Join { columns, duplicate, junction: h, split: w > h + 0.01 || (h >= strip_tops[ri + 1] - 0.01 && (h > w + 0.01
+                                        || verticals.get(ri + 1).and_then(|vs| vs.get(if at_left { c.col } else { end })).copied().flatten()
+                                            .is_none_or(|b| b.style == BorderStyle::None || b.size == 0))), tiled: tiling[ri + 1][if at_left { c.col } else { end }] }, grid: false };
                                     down.push(join);
                                 }
                             } else if k == own_tops {
@@ -2280,6 +2604,7 @@ struct CellOut {
     /// border, like the table's inside-horizontal, has none.
     own_top: bool,
     own_bottom: bool,
+    own_left: bool,
     diag_down: Option<Border>,
     diag_up: Option<Border>,
     mt: f32,
@@ -2376,8 +2701,11 @@ fn open_side(own: Option<Border>, table: Option<Border>, other: Option<Border>) 
 }
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
-fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders) -> (f32, f32) {
-    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, row_border_width);
+fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders, hairline: bool) -> (f32, f32) {
+    // A zero-size single border reserves no room in the row, but its
+    // hairline still paints a one-dot strip with joins in it
+    // (`tdf57589`, `tdf104713`): `hairline` counts it for painting.
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && (hairline || b.size > 0)).map_or(0.0, row_border_width);
     let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
     let part = ups().all(|u| u.borders.between.is_some());
     let table = if ri == 0 { table.top } else { table.between };
@@ -2386,25 +2714,51 @@ fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_
     (width(own), over.fold(0.0, f32::max))
 }
 
+/// Whose border a piece of the strip above a row is, which decides
+/// whether it begins with a square of its own after the junction square.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StripPiece {
+    /// The table's top or inside-horizontal border, or a style part's.
+    Table,
+    /// The cell above's own bottom border.
+    AboveBottom,
+    /// A side given as `nil` on one side of the strip.
+    Nil,
+    /// This cell's own top border.
+    OwnTop,
+    /// Both cells' own borders.
+    Both,
+}
+
 /// The borders along a cell's top, by grid columns: shared with each cell above it.
-fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> Vec<(std::ops::Range<usize>, Option<Border>, bool)> {
+fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> Vec<(std::ops::Range<usize>, Option<Border>, StripPiece)> {
     let end = c.col + c.span;
     let table = &tables[ri];
-    let mut out: Vec<(std::ops::Range<usize>, Option<Border>, bool)> = Vec::new();
+    let mut out: Vec<(std::ops::Range<usize>, Option<Border>, StripPiece)> = Vec::new();
     let mut at = c.col;
     for up in above.iter().filter(|u| u.col < end && u.col + u.span > c.col) {
         if up.col > at {
             let b = c.borders.top.or(table.between);
-            out.push((at..up.col, b, c.own_top && c.borders.top == b));
+            out.push((at..up.col, b, if c.own_top && c.borders.top == b { StripPiece::OwnTop } else if c.borders.top == Some(Border::NIL) { StripPiece::Nil } else { StripPiece::Table }));
         }
         let to = end.min(up.col + up.span);
         let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), (tables[ri - 1].between, table.between));
         // A piece of a cell's own top border, or of the bottom border of
         // the cell above starting here, begins with its own square after
-        // the junction square where a vertical meets it. A merged cell
-        // above's bottom border, split by the cells below, does not.
-        let own = (c.own_top && c.borders.top == b)
-            || (up.own_bottom && up.borders.bottom == b && at.max(up.col) == up.col && up.col > c.col);
+        // the junction square where a vertical meets it. A piece where a
+        // cell gives its side as `nil` does the same where the vertical
+        // on one side of the strip is missing. A merged cell above's
+        // bottom border, split by the cells below, does not.
+        let own = match (
+            up.own_bottom && up.borders.bottom == b && at.max(up.col) == up.col,
+            c.own_top && c.borders.top == b,
+        ) {
+            (true, true) => StripPiece::Both,
+            (true, false) => StripPiece::AboveBottom,
+            (false, true) => StripPiece::OwnTop,
+            (false, false) if c.borders.top == Some(Border::NIL) || up.borders.bottom == Some(Border::NIL) => StripPiece::Nil,
+            (false, false) => StripPiece::Table,
+        };
         // Word paints a solid shared edge in one piece per cell above, with
         // a junction square between pieces; one merged bar changes the
         // antialiased pixels at each junction (fdo78883, 9666434a99be).
@@ -2418,7 +2772,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> V
     }
     if at < end {
         let b = c.borders.top.or(if ri == 0 { table.top } else { table.between });
-        out.push((at..end, b, c.own_top && c.borders.top == b));
+        out.push((at..end, b, if c.own_top && c.borders.top == b { StripPiece::OwnTop } else if c.borders.top == Some(Border::NIL) { StripPiece::Nil } else { StripPiece::Table }));
     }
     out
 }

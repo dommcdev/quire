@@ -381,6 +381,10 @@ pub struct RuleGrid {
     /// anchor like ordinary tables (measured in Word, stepping the outer
     /// column and tblpX by one twip).
     pub absolute: bool,
+    /// A table inside a cell: its anchor (the cell's content edge)
+    /// rounds to the nearest dot, to the even dot from halfway
+    /// (`lrnested15n11`, `1d566de30c17`).
+    pub nested: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -405,6 +409,7 @@ impl RuleGrid {
                 let fine = |pt| snap(twips(pt) / quire_place::TWIPS);
                 (dots(fine(origin - relative) + fine(relative)), inset)
             }
+            None if self.nested => ((twips(origin) * 5.0 / 12.0).round_ties_even() as i32, 0.0),
             None => (dot(origin), 0.0),
         };
         anchor + grid(self.offset + delta + inset)
@@ -443,13 +448,28 @@ pub enum Junction {
     /// own top border begins with a square of its own where a vertical
     /// meets it, after the junction square.
     CentredAndExtra,
+    /// At the table's left edge: the corner square (the vertical's join
+    /// paints it too), then the piece's own square, then the bar.
+    LeftEdgeExtra,
+    /// A vertical wider than the bar: the junction region is painted as
+    /// a square of the bar's thickness and the rest, then the piece's
+    /// own square, then the bar.
+    Tiled,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
     Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, junction_left: Junction, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
-    Join { columns: RuleGrid, corner: bool },
+    /// A vertical stroke's piece in the horizontal strip above its row.
+    /// `h` is the strip's height (the thickest bar in it, or the stroke's
+    /// own width where there is no bar); `junction` is the height of the
+    /// bar meeting it, whose square is painted again where that bar ends
+    /// or starts at the boundary (`duplicate`), or split from the rest of
+    /// the strip at the table's top and where the stroke is wider than
+    /// the bar (`split`). Elsewhere the stroke runs through the strip as
+    /// one piece.
+    Join { columns: RuleGrid, duplicate: bool, junction: f32, split: bool, tiled: bool },
     /// The end of a side stroke where it meets the bar closing a page: the
     /// bar's top is `dot(y + h) - ink(h)`, a dot below where the side stroke
     /// itself ends whenever the row's bottom falls in the third of a dot
@@ -457,7 +477,7 @@ pub enum Rule {
     /// closing junctions of `Cool16066`, `tdf58944`, `815fbb9a3680`,
     /// `4bd3aed0e4a7` and `8a928112d82e`, 16 side strokes, all single).
     Meet { columns: RuleGrid },
-    Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
+    Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool, junction: f32 },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
 }
 
@@ -493,7 +513,17 @@ impl Rule {
                 // At an outside top corner of unequal single strokes, Word
                 // uses the horizontal ink. When a layout dot remains unpainted,
                 // it emits the left piece separately (ordinary-joins-024).
-                let start = if junction_left == Junction::AtBoundary {
+                let start = if junction_left == Junction::Tiled {
+                    bar(outer_left, outer_left + ink(h), t, b, color);
+                    bar(outer_left + ink(h), inner_left, t, b, color);
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if junction_left == Junction::LeftEdgeExtra {
+                    // The vertical's join paints this square too.
+                    bar(l - ink(h) / 2, l + (ink(h) + 1) / 2, t, b, color);
+                    bar(l + (ink(h) + 1) / 2, l + (ink(h) + 1) / 2 + ink(h), t, b, color);
+                    l + (ink(h) + 1) / 2 + ink(h)
+                } else if junction_left == Junction::AtBoundary {
                     bar(inner_left, inner_left + ink(h), t, b, color);
                     inner_left + ink(h)
                 } else if junction_left == Junction::Centred {
@@ -521,25 +551,54 @@ impl Rule {
                     bar(inner_right, inner_right + right, t, b, c);
                 }
             }
-            Self::Join { columns, corner } => {
+            Self::Join { columns, duplicate, junction, split, tiled } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let t = dot(y);
-                bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h), color);
-                bar(l, l + ink(w), t, t + ink(h), color);
+                let square = if junction > 0.0 { ink(junction) } else { ink(h) };
+                if tiled {
+                    // The bar piece paints the junction region itself.
+                    bar(l, l + ink(w), t + square, t + dot(h), color);
+                } else if duplicate {
+                    bar(l, l + ink(w), t, t + dot(h), color);
+                    bar(l, l + ink(w), t, t + square, color);
+                } else if split {
+                    bar(l, l + ink(w), t, t + square, color);
+                    bar(l, l + ink(w), t + square, t + dot(h), color);
+                } else {
+                    bar(l, l + ink(w), t, t + dot(h), color);
+                }
             }
             Self::Meet { columns } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 bar(l, l + ink(w), dot(y), dot(y + h) - ink(h), color);
             }
-            Self::Down { columns, top, bottom, corner } => {
+            Self::Down { columns, top, bottom, corner, junction } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let r = l + ink(w);
                 let (t, b) = (dot(y), dot(y + h));
                 let start = t + dot(top);
-                bar(l, r, start, b - ink(bottom), color);
-                bar(l, r, b - ink(bottom), b, color);
-                if corner {
-                    bar(l, r, b - ink(bottom), b, color);
+                // `bottom` is the closing strip's height, `junction` the
+                // bar meeting the stroke there: the stroke's last piece
+                // fills the strip, with the bar's square painted again
+                // where the bar ends at the boundary (`corner`).
+                let square = if junction > 0.0 { ink(junction) } else { ink(bottom) };
+                if bottom > 0.0 && junction > 0.0 && junction < bottom - 0.01 {
+                    // A thinner bar than the closing strip stands at
+                    // the strip's top, as tall as the thickest bar's
+                    // ink: the stroke ends with the bar's square there
+                    // and does not run below it (probe `tj-c3`).
+                    let strip_top = b - ink(bottom);
+                    bar(l, r, start, strip_top, color);
+                    bar(l, r, strip_top, strip_top + square, color);
+                    if corner {
+                        bar(l, r, strip_top, strip_top + square, color);
+                    }
+                } else {
+                    bar(l, r, start, b - square, color);
+                    bar(l, r, b - square, b, color);
+                    if corner {
+                        bar(l, r, b - square, b, color);
+                    }
                 }
             }
             Self::Bands { offset, stroke, count, horizontal } => {

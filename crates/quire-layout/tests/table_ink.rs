@@ -22,8 +22,12 @@ fn single_borders_on_letter() {
                 offset: 0.25,
                 float: None,
                 absolute: false,
+                nested: false,
             },
-            corner: true,
+            duplicate: true,
+            junction: 0.5,
+            split: false,
+            tiled: false,
         },
         72.0,
         0.5,
@@ -35,6 +39,7 @@ fn single_borders_on_letter() {
                 offset: 0.25,
                 float: None,
                 absolute: false,
+                nested: false,
             },
             left: 0.5,
             right: 0.5,
@@ -54,8 +59,12 @@ fn single_borders_on_letter() {
                 offset: 120.25,
                 float: None,
                 absolute: false,
+                nested: false,
             },
-            corner: false,
+            duplicate: false,
+            junction: 0.5,
+            split: true,
+            tiled: false,
         },
         192.0,
         0.5,
@@ -67,10 +76,12 @@ fn single_borders_on_letter() {
                 offset: 0.25,
                 float: None,
                 absolute: false,
+                nested: false,
             },
             top: 0.5,
             bottom: 0.0,
             corner: true,
+            junction: 0.0,
         },
         72.0,
         0.5,
@@ -379,6 +390,7 @@ fn side_stroke_meets_the_closing_bar() {
             offset: 0.25,
             float: None,
             absolute: false,
+            nested: false,
         },
     }
     .bars(72.0, 343.008, 0.5, 0.5, Rgb::BLACK, |bar| rects.push(bar.edges));
@@ -683,4 +695,69 @@ fn junction_squares_centred_at_boundary_and_bottom_offset() {
     let mut t = table(Borders::default());
     t.rows[1].cells[1].props.borders.bottom = Some(b);
     assert_eq!(strip(t, 1100), [[1594, 2600]]);
+}
+
+#[test]
+fn vertical_starts_in_the_whole_strip_and_its_square_is_painted_again_where_the_bar_ends() {
+    // Word random tables `jq15nil2` and `jq15thick6` (mode 15): where a
+    // cell's top is `nil`, the verticals beside it still split off their
+    // square in the top strip and that square is painted twice; a
+    // size-18 bar makes the strip between rows 19 dots high and every
+    // vertical's main piece starts below the whole strip.
+    let b = Border::single(4, Rgb::BLACK);
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    Arc::make_mut(&mut doc.final_section).margin_top = 1440;
+    Arc::make_mut(&mut doc.final_section).margin_left = 1440;
+    let mut table = Table::new(2, 3, 7200, Arc::default());
+    table.grid = vec![2400, 2400, 2400];
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth { w: 7200, kind: WidthType::Dxa };
+    table.props.borders = Some(Borders {
+        top: Some(b), left: Some(b), bottom: Some(b), right: Some(b),
+        between: Some(b), inside_v: Some(b), ..Default::default()
+    });
+    table.rows[0].cells[1].props.borders.top = Some(Border::NIL);
+    table.rows[0].cells[1].props.borders.bottom = Some(Border::single(18, Rgb::BLACK));
+    for row in &mut table.rows {
+        row.props.height = Some((600, HeightRule::Exact));
+    }
+    doc.body = vec![Block::Table(Arc::new(table))];
+    let layout = Engine::new().layout(&doc);
+    let mut bars = Vec::new();
+    for it in &layout.pages[0].items {
+        if let Item::Line { x, y, w, h, style: rule, color, .. } = it {
+            rule.bars(*x, *y, *w, *h, *color, |bar| bars.push(bar.edges));
+        }
+    }
+    // Top strip squares at the middle cell's boundaries, twice each.
+    for x in [1600, 2600] {
+        assert_eq!(bars.iter().filter(|e| **e == [x, x + 4, 600, 604]).count(), 2, "{bars:?}");
+    }
+    // The strip between the rows is 19 dots: no vertical main piece
+    // starts inside it (the first row's bottom is at dot 850, so the
+    // second row's mains start at 869).
+    assert!(bars.iter().any(|e| e[0] == 600 && e[2] == 869), "{bars:?}");
+    assert!(!bars.iter().any(|e| e[0] == 600 && e[2] > 850 && e[2] < 869 && e[3] - e[2] > 19), "{bars:?}");
+}
+
+#[test]
+fn nested_anchor_rounds_to_the_even_dot_from_halfway() {
+    // A nested table's anchor at 1530 twips is 637.5 dots and Word
+    // rounds it up to the even dot (`1d566de30c17`); at 1542 twips it
+    // is 642.5 dots and rounds down to the even dot
+    // (`lrnested15n11`).
+    let mut rects = Vec::new();
+    for x in [76.5, 77.1] {
+        Rule::Down {
+            columns: RuleGrid { offset: 0.25, float: None, absolute: false, nested: true },
+            top: 0.5,
+            bottom: 0.0,
+            corner: false,
+            junction: 0.0,
+        }
+        .bars(x, 72.0, 0.5, 15.5, Rgb::BLACK, |bar| rects.push(bar.edges));
+    }
+    assert_eq!(rects[0][0], 638);
+    assert_eq!(rects[1][0], 642);
 }
