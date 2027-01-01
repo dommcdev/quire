@@ -3,6 +3,7 @@
 
 mod chinese_marks;
 mod east_asian_dots;
+mod endless_pages;
 mod field_advance;
 mod html_autospacing;
 mod inline_pictures;
