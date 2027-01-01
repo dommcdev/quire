@@ -420,8 +420,7 @@ pub(super) fn target_size(src: (u32, u32), w_pt: f32, h_pt: f32) -> (u32, u32) {
     (target_axis(src.0, tw_x), target_axis(src.1, tw_y))
 }
 
-/// Fast header-only dimensions for PNG and JPEG rasters that can enter Word's
-/// large-regime downsampling path.
+/// Fast header-only dimensions for PNG, JPEG, GIF and BMP rasters.
 pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG") {
         if bytes.len() >= 24 && &bytes[12..16] == b"IHDR" {
@@ -437,6 +436,22 @@ pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
         let info = probe(bytes).ok()?;
         if info.width > 0 && info.height > 0 {
             return Some((info.width as u32, info.height as u32));
+        }
+        return None;
+    }
+    if bytes.starts_with(b"GIF8") && bytes.len() >= 10 {
+        let w = u32::from(u16::from_le_bytes(bytes[6..8].try_into().ok()?));
+        let h = u32::from(u16::from_le_bytes(bytes[8..10].try_into().ok()?));
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+        return None;
+    }
+    if bytes.starts_with(b"BM") && bytes.len() >= 26 {
+        let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?).unsigned_abs();
+        let h = i32::from_le_bytes(bytes[22..26].try_into().ok()?).unsigned_abs();
+        if w > 0 && h > 0 {
+            return Some((w, h));
         }
     }
     None
@@ -682,6 +697,32 @@ fn word_resize<const C: usize>(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, d
     } else {
         fant_box_resize::<C>(src, src_w, src_h, dst_w, dst_h)
     }
+}
+
+/// Downsample decoded RGBA pixels with Word's kernel for their size, in the
+/// premultiplied space Word resamples in (`r2x_fl` chain): half-up
+/// premultiply, resample colour and alpha apart, unpremultiply in 16.16.
+pub(super) fn resize_rgba(px: &[u8], src: (u32, u32), dst: (u32, u32)) -> Vec<u8> {
+    let mut pm = Vec::with_capacity(px.len() / 4 * 3);
+    let mut alpha = Vec::with_capacity(px.len() / 4);
+    for p in px.chunks_exact(4) {
+        let a = u16::from(p[3]);
+        pm.extend([p[0], p[1], p[2]].map(|v| ((u16::from(v) * a + 127) / 255) as u8));
+        alpha.push(p[3]);
+    }
+    let rgb = word_resize::<3>(&pm, src.0, src.1, dst.0, dst.1);
+    let alpha = word_resize::<1>(&alpha, src.0, src.1, dst.0, dst.1);
+    let mut out = Vec::with_capacity(alpha.len() * 4);
+    for (rgb, &a) in rgb.chunks_exact(3).zip(&alpha) {
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let inv_a = (255u32 << 16) / u32::from(a);
+            out.extend(rgb.iter().map(|&c| ((u32::from(c) * inv_a) >> 16).min(255) as u8));
+            out.push(a);
+        }
+    }
+    out
 }
 
 /// Decode a JPEG, downsample with Word's kernel for its size, and

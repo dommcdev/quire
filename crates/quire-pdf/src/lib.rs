@@ -438,19 +438,33 @@ impl Ctx<'_> {
         img
     }
 
-    /// A picture with colour adjustments: decoded, adjusted and kept under its own key.
-    fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust) -> Option<Image> {
+    /// A picture with colour adjustments, drawn at `(drawn_w, drawn_h)` points:
+    /// decoded, adjusted, shrunk as Word shrinks a plain picture (a 512x512
+    /// JPEG filling a 122.9 pt shape with transparency is 341x341 in Word's
+    /// PDF), and kept under its own key.
+    fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, drawn_w: f32, drawn_h: f32) -> Option<Image> {
         if adjust.is_identity() {
             return self.image(media);
         }
-        let key: Arc<str> = format!("{media}#{}", adjust.key()).into();
+        let raster = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
+        let target = if raster && adjust.cut.is_none() && adjust.layer.is_none() {
+            self.doc.media(media).and_then(|m| picture_pixels::probe_raster_size(&m.data)).map(|src| picture_pixels::target_size(src, drawn_w, drawn_h))
+        } else {
+            None
+        };
+        let key: Arc<str> = format!("{media}#{}|{:?}", adjust.key(), target).into();
         if let Some(i) = self.images.get(&key) {
             return i.clone();
         }
         let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
             let (w, h, px) = quire_layout::geom::picture_pixels(adjust, w, h, px);
-            Image::from_rgba8(px, w, h)
+            match target {
+                Some(dst) if dst != (w, h) && px.len() == (w * h * 4) as usize => {
+                    Image::from_rgba8(picture_pixels::resize_rgba(&px, (w, h), dst), dst.0, dst.1)
+                }
+                _ => Image::from_rgba8(px, w, h),
+            }
         });
         self.images.insert(key, img.clone());
         img
@@ -1193,7 +1207,7 @@ impl Ctx<'_> {
 
     /// One layer of the effects of a picture at `(x, y)`.
     fn draw_layer(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, (adjust, [dx, dy, w, h]): &(quire_model::ImageAdjust, [f32; 4])) {
-        let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(*w, *h)) else { return };
+        let (Some(img), Some(size)) = (self.adjusted(media, adjust, *w, *h), Size::from_wh(*w, *h)) else { return };
         s.push_transform(&Transform::from_translate(x + dx, y + dy));
         s.draw_image(img, size);
         s.pop();
@@ -1386,7 +1400,9 @@ impl Ctx<'_> {
             let Some(img) = (if !cropped && adjust.is_identity() {
                 self.image_for_size(media, w, h)
             } else {
-                self.adjusted(media, adjust)
+                // A cropped picture is drawn whole in its uncropped frame.
+                let (fw, fh) = if sx > 1e-4 && sy > 1e-4 { (w / sx, h / sy) } else { (w, h) };
+                self.adjusted(media, adjust, fw, fh)
             }) else { return };
             let pixels = raster;
             let crop = if cropped && pixels { quire_layout::picture::whole_pixels(crop, img.size()) } else { crop };
