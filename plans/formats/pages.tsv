@@ -1,0 +1,594 @@
+# Tables, pages, fields, review, document settings and the data parts around a document (areas 28-47, 58-61, 70).
+# Shared types (borders, widths, switches) list every area that uses them.
+
+# --- Tables
+w:CT_Tbl/w:tbl	28,36
+w:CT_TblPr/w:tblPr	28,34
+w:CT_TblPrBase/w:tblPr	28,34
+w:CT_TblPrStyle/w:tblPr	34
+w:CT_TblPrStyleOverride/w:tblPr	34
+w:CT_TblPrEx/w:tblPrEx	28,30,32,33
+w:CT_TblPrExBase/w:tblPrEx	28,30,32,33
+w:CT_TblGrid/w:tblGrid	28
+w:CT_TblGridBase/w:tblGrid	28,61
+w:CT_TblGridCol/w:gridCol*	28
+w:CT_TblWidth/w:tblW	28
+w:CT_TblWidth/w:tcW	28
+w:CT_TblWidth/@w:*	28,30,31
+w:CT_TblWidth/	28,30,31
+w:CT_TblWidth/w:wBefore	31
+w:CT_TblWidth/w:wAfter	31
+w:CT_TblWidth/w:tblCellSpacing	30,32
+w:CT_TblWidth/w:top	30
+w:CT_TblWidth/w:bottom	30
+w:CT_TblWidth/w:left	30
+w:CT_TblWidth/w:right	30
+w:CT_TblWidth/w:start	30
+w:CT_TblWidth/w:end	30
+w:CT_TblWidthDxaNil/*	30,34
+w:CT_TblWidthShort/w:tblInd*	28
+w:CT_TblJc/w:jc*	28
+w:CT_TblLayoutType/w:tblLayout*	28
+w:ST_TblJc=*	28
+w:ST_TblWidth=*	28,30,31
+w:ST_TblWidthDxaNil=*	30
+w:ST_TblLayoutType=*	28
+w:CT_OnOffOnly/	28,30,34,35
+w:CT_OnOffOnly/@w:val	28,30,34,35
+w:CT_OnOffOnly/w:noWrap	28
+w:CT_OnOffOnly/w:tcFitText	30
+w:CT_OnOffOnly/w:hideMark	29
+w:CT_OnOffOnly/w:cantSplit	35
+w:CT_OnOffOnly/w:tblHeader	35
+w:CT_OnOffOnly/w:bidiVisual	28,64
+w:ST_OnOffOnly=*	28,30,34,35
+w:CT_Row/w:tr	29
+w:CT_Row/w:tr@w:rsid*	none: marks the editing session a row was typed in, only used to compare documents
+w:CT_Row/w:tr@w14:paraId	none: an identity number of the row that nothing in the file points to
+w:CT_Row/w:tr@w14:textId	none: an identity number for the row's text, only used to compare documents
+w:CT_TrPr/w:trPr	29,35
+w:CT_TrPrBase/w:trPr	29,35
+w:CT_TrPrBaseStyleable/w:trPr	34
+w:CT_Height/w:trHeight*	29
+w:CT_OnOff/w:hidden	29
+w:CT_Tc/w:tc	28,30,36
+w:CT_TcPr/w:tcPr	28,30
+w:CT_TcPrInner/w:tcPr	28,30
+w:CT_TcPrStyle/w:tcPr	34
+w:CT_TcPrStyleOverride/w:tcPr	34
+w:CT_TcMar/w:tcMar	30
+w:CT_TblCellMar/w:tblCellMar	30,34
+w:CT_VerticalTblJc/w:vAlign*	30
+w:ST_VerticalTblJc=*	30
+w:CT_DecimalNumber/w:gridSpan	31
+w:CT_DecimalNumber/w:gridBefore	31
+w:CT_DecimalNumber/w:gridAfter	31
+w:CT_HMerge/w:hMerge*	31
+w:CT_VMerge/w:vMerge*	31
+w:ST_Merge=*	31
+w:CT_TblBorders/w:tblBorders	32,34
+w:CT_TcBorders/w:tcBorders	32,34
+w:CT_Border/	12,22,32,43
+w:CT_Border/@w:*	12,22,32,43
+w:CT_Border/w:bdr	12
+w:CT_Border/w:between	22
+w:CT_Border/w:bar	22
+w:CT_Border/w:top	22,32,43,70
+w:CT_Border/w:bottom	22,32,43,70
+w:CT_Border/w:left	22,32,43,70
+w:CT_Border/w:right	22,32,43,70
+w:CT_Border/w:start	32
+w:CT_Border/w:end	32
+w:CT_Border/w:insideH	32
+w:CT_Border/w:insideV	32
+w:CT_Border/w:tl2br	32
+w:CT_Border/w:tr2bl	32
+w:CT_Shd/w:shd*	12,22,33
+w:ST_Shd=*	12,22,33
+w:CT_Cnf/w:cnfStyle*	34
+w:CT_TblLook/w:tblLook*	34
+w:CT_TblStylePr/w:tblStylePr*	34
+w:ST_TblStyleOverrideType=*	34
+w:CT_String253/w:tblStyle	34
+w:CT_String253/w:defaultTableStyle	34
+w:CT_UnsignedDecimalNumberMax3/*	34
+w:CT_TblPPr/w:tblpPr*	37
+w:CT_TblOverlap/w:tblOverlap*	37
+w:ST_TblOverlap=*	37
+w:ST_XAlign=*	24,37
+w:ST_YAlign=*	24,37
+w:ST_VAnchor=*	24,37
+w:ST_HAnchor=*	24,37
+w:ST_HeightRule=*	24,29
+w:CT_TextDirection/w:textDirection*	38,39,63
+w:ST_TextDirection=*	38,39,63
+w:CT_String/w:tblCaption	none: alternative text of a table for screen readers, never drawn
+w:CT_String/w:tblDescription	none: alternative text of a table for screen readers, never drawn
+
+# --- Pages and sections
+w:CT_Document/w:document	40
+w:CT_Document/w:document@w:conformance	1,2
+w:ST_DocumentConformance=*	1,2
+w:CT_Body/	40
+w:CT_Body/w:body	40
+w:CT_Body/w:docPartBody	58,60
+w:CT_SectPr/w:sectPr	39,40
+w:CT_SectPrBase/w:sectPr	39,40,61
+w:CT_SectPr/w:sectPr@w:rsid*	none: marks the editing session of a section break, only used to compare documents
+w:CT_SectPrBase/w:sectPr@w:rsid*	none: marks the editing session of a section break, only used to compare documents
+w:CT_PageSz/w:pgSz*	39
+w:ST_PageOrientation=*	39
+w:CT_PageMar/w:pgMar*	39
+w:CT_PageMar/w:pgMar@w:header	41
+w:CT_PageMar/w:pgMar@w:footer	41
+w:CT_PaperSource/w:paperSrc*	39
+w:CT_Rel/	39,70
+w:CT_Rel/@r:id	39,70
+w:CT_Rel/w:printerSettings	none: Word throws this part away when it opens the file (MS-OI29500, 17.6.14); the printer is part of the environment in area 39
+w:CT_OnOff/w:rtlGutter	39
+w:CT_OnOff/w:mirrorMargins	39
+w:CT_OnOff/w:gutterAtTop	39
+w:CT_OnOff/w:bookFoldRevPrinting	39
+w:CT_OnOff/w:bookFoldPrinting	39
+w:CT_NonNegativeShort/	19,39
+w:CT_NonNegativeShort/@w:val	19,39
+w:CT_NonNegativeShort/w:bookFoldPrintingSheets	39
+w:CT_NonNegativeShort/w:defaultTabStop	19
+w:CT_OnOff/w:printTwoOnOne	39
+w:CT_View/w:view*	39
+w:ST_View=*	39
+w:CT_SectType/w:type*	40
+w:ST_SectionMark=*	40
+w:CT_Br/w:br	15,40,42,50
+w:CT_Br/w:br@w:type	15,40,42,50
+w:CT_Br/w:br@w:clear	50
+w:ST_BrType=page	40
+w:ST_BrType=column	42
+w:ST_BrType=textWrapping	15,50
+w:ST_BrClear=*	50
+w:CT_Empty/w:lastRenderedPageBreak	40
+w:CT_OnOff/w15:collapsed	40
+w:CT_HdrFtrRef/*	41
+w:CT_HdrFtr/*	41
+w:ST_HdrFtr=*	41
+w:CT_OnOff/w:titlePg	41,43
+w:CT_OnOff/w:evenAndOddHeaders	39,41
+w:CT_Columns/w:cols*	42
+w:CT_Column/w:col*	42
+w:CT_OnOff/w:bidi	18,39,42,64
+w:CT_PageBorders/w:pgBorders*	43
+w:ST_PageBorder*	43
+w:ST_Border=*	43
+w:ST_Border=nil	12,22,32,43
+w:ST_Border=none	12,22,32,43
+w:ST_Border=single	12,22,32,43
+w:ST_Border=thick	12,22,32,43
+w:ST_Border=double	12,22,32,43
+w:ST_Border=dotted	12,22,32,43
+w:ST_Border=dashed	12,22,32,43
+w:ST_Border=dotDash	12,22,32,43
+w:ST_Border=dotDotDash	12,22,32,43
+w:ST_Border=triple	12,22,32,43
+w:ST_Border=thinThickSmallGap	12,22,32,43
+w:ST_Border=thickThinSmallGap	12,22,32,43
+w:ST_Border=thinThickThinSmallGap	12,22,32,43
+w:ST_Border=thinThickMediumGap	12,22,32,43
+w:ST_Border=thickThinMediumGap	12,22,32,43
+w:ST_Border=thinThickThinMediumGap	12,22,32,43
+w:ST_Border=thinThickLargeGap	12,22,32,43
+w:ST_Border=thickThinLargeGap	12,22,32,43
+w:ST_Border=thinThickThinLargeGap	12,22,32,43
+w:ST_Border=wave	12,22,32,43
+w:ST_Border=doubleWave	12,22,32,43
+w:ST_Border=dashSmallGap	12,22,32,43
+w:ST_Border=dashDotStroked	12,22,32,43
+w:ST_Border=threeDEmboss	12,22,32,43
+w:ST_Border=threeDEngrave	12,22,32,43
+w:ST_Border=outset	12,22,32,43
+w:ST_Border=inset	12,22,32,43
+w:CT_Background/w:background*	43
+w:CT_OnOff/w:displayBackgroundShape	43
+w:CT_OnOff/w:alignBordersAndEdges	43
+w:CT_OnOff/w:bordersDoNotSurroundHeader	43
+w:CT_OnOff/w:bordersDoNotSurroundFooter	43
+w:CT_LineNumber/w:lnNumType*	44
+w:ST_LineNumberRestart=*	44
+w:CT_OnOff/w:suppressLineNumbers	44
+w:CT_DocGrid/w:docGrid*	45
+w:ST_DocGrid=*	45
+w:CT_OnOff/w:snapToGrid	45
+w:CT_OnOff/w:adjustRightInd	45
+w:CT_TwipsMeasure/w:drawingGrid*	45
+w:CT_UnsignedInt7/*	45
+w:CT_OnOff/w:doNotUseMarginsForDrawingGridOrigin	45
+w:CT_VerticalJc/w:vAlign*	46
+w:ST_VerticalJc=*	46
+w:CT_Footnotes/w:footnotes	47
+w:CT_Endnotes/w:endnotes	47
+w:CT_FtnEdn*	47
+w:CT_FtnProps/w:footnotePr	47
+w:CT_EdnProps/w:endnotePr	47
+w:CT_FtnDocProps/w:footnotePr	47
+w:CT_EdnDocProps/w:endnotePr	47
+w:CT_FtnPos/w:pos*	47
+w:CT_EdnPos/w:pos*	47
+w:ST_FtnPos=*	47
+w:ST_EdnPos=*	47
+w:ST_FtnEdn=*	47
+w:ST_RestartNumber=*	47
+w:CT_NumRestart/w:numRestart*	47
+w:CT_NumFmt/w:numFmt*	27,47
+w:CT_OnOff/w:noEndnote	47
+w:CT_Empty/w:footnoteRef	47
+w:CT_Empty/w:endnoteRef	47
+w:CT_Empty/w:separator	47
+w:CT_Empty/w:continuationSeparator	47
+w:CT_DecimalNumber/w15:footnoteColumns*	47
+
+# --- Fields
+w:CT_FldChar/w:fldChar*	58
+w:ST_FldCharType=*	58
+w:CT_SimpleField*	58
+w:CT_Base64BinaryText/w:fldData	58,60
+w:CT_Text/w:instrText	58
+w:CT_Text/w:delInstrText	58,61
+w:CT_Text/w:delText	61
+w:CT_PageNumber/w:pgNumType*	58
+w:ST_ChapterSep=*	58
+w:ST_NumberFormat=*	27,47,58
+w:CT_Empty/w:pgNum	58
+w:CT_Empty/w:dayShort	58
+w:CT_Empty/w:monthShort	58
+w:CT_Empty/w:yearShort	58
+w:CT_Empty/w:dayLong	58
+w:CT_Empty/w:monthLong	58
+w:CT_Empty/w:yearLong	58
+w:CT_Hyperlink*	58
+w:CT_Hyperlink/w:hyperlink@*	none: where a link leads, its tooltip or its window; the words on the page are the same without it
+w:CT_HyperlinkRuby/w:hyperlink@*	none: where a link leads, its tooltip or its window; the words on the page are the same without it
+w:CT_OnOff/w:updateFields	58
+w:CT_OnOff/w:printPostScriptOverText	none: Word ignores it (MS-OI29500, 17.15.1.63)
+w:CT_OnOff/w:doNotIncludeSubdocsInStats	58
+w:CT_String/w:decimalSymbol	19,58
+w:CT_String/w:listSeparator	none: Word ignores it and asks the system instead (MS-OI29500, 17.15.1.56)
+w:CT_DocVar*	58
+w:CT_Rel/w:attachedTemplate	25,58
+w:CT_OnOff/w:linkStyles	25
+xml:ST_Space=*	15,58
+
+# --- Mail merge
+w:CT_MailMerge/w:mailMerge	58
+w:CT_MailMerge*	58
+w:CT_Odso*	58
+w:CT_Recipient*	58
+w:CT_Base64Binary/w:uniqueTag*	58
+w:CT_UnsignedDecimalNumber/	58
+w:CT_UnsignedDecimalNumber/@w:val	58
+w:CT_UnsignedDecimalNumber/w:column	58
+w:CT_UnsignedDecimalNumber/w:colDelim	58
+w:CT_Lang/w:lid*	58,63
+w:CT_DecimalNumber/w:activeRecord	58
+w:CT_DecimalNumber/w:checkErrors	none: how a merge reports errors, chosen before it runs
+w:CT_String/w:name	58
+w:CT_String/w:mappedName	58
+w:CT_String/w:udl	58
+w:CT_String/w:table	58
+w:CT_String/w:connectString	58
+w:CT_String/w:query	58
+w:CT_String/w:addressFieldName	none: which column holds the e-mail address a finished merge is sent to
+w:CT_String/w:mailSubject	none: subject line of the e-mails a merge sends
+w:CT_OnOff/w:mailAsAttachment	none: whether a merge e-mails each letter as an attachment
+w:CT_OnOff/w:active	58
+w:CT_OnOff/w:dynamicAddress	58
+w:CT_OnOff/w:fHdr	58
+w:CT_OnOff/w:linkToQuery	58
+w:CT_OnOff/w:doNotSuppressBlankLines	58
+w:CT_OnOff/w:viewMergedData	58
+w:CT_Rel/w:recipientData	58
+w:CT_Rel/w:dataSource	58
+w:CT_Rel/w:headerSource	58
+w:CT_Rel/w:src	58,70
+w:ST_MailMerge*	58
+w:CT_MailMergeDest/*	none: whether a finished merge goes to a printer, a new document, e-mail or fax
+w:ST_MailMergeDest=*	none: whether a finished merge goes to a printer, a new document, e-mail or fax
+wne:CT_HashedRecipient*	58
+wne:CT_OnOff/wne:active*	58
+wne:CT_DecimalNumber/wne:hash*	58
+
+# --- Contents, references, captions, sources
+w:CT_Bookmark/*	59
+w:CT_MarkupRange/	59,61
+w:CT_MarkupRange/@w:*	59,61
+w:CT_MarkupRange/w:bookmarkEnd	59
+w:CT_MarkupRange/w:comment*	61
+w:CT_MarkupRange/w:move*	61
+w:CT_Caption/w:caption*	none: defaults for inserting new captions, read only from Word's own template (MS-OI29500, 17.15.1.17)
+w:CT_Captions/w:captions	none: defaults for inserting new captions, read only from Word's own template (MS-OI29500, 17.15.1.17)
+w:CT_AutoCaption*	none: defaults for inserting new captions, read only from Word's own template (MS-OI29500, 17.15.1.17)
+w:ST_CaptionPos=*	none: defaults for inserting new captions, read only from Word's own template (MS-OI29500, 17.15.1.17)
+b:*	59
+
+# --- Forms and content controls
+w:CT_FF*	60
+w:ST_FF*	60
+w:ST_InfoTextType=*	none: where a form field's help text comes from; shown in the status bar or on F1 only
+w:CT_FFHelpText/*	none: help shown on F1 in a form field
+w:CT_FFStatusText/*	none: hint shown in the status bar in a form field
+w:CT_MacroName/*	none: macro run on entering or leaving a form field; printing runs none
+w:CT_String255/	60
+w:CT_String255/@w:val	60
+w:CT_String255/w:listEntry	60
+w:CT_String255/w:default	60
+w:CT_String255/w:name	60
+w:CT_String64/w:format*	60
+w:CT_PositiveShort/w:maxLength*	60
+w:CT_UnsignedDecimalNumberMax24/w:default*	60
+w:CT_DecimalNumber/w:result	60
+w:CT_OnOff/w:enabled	60
+w:CT_OnOff/w:calcOnExit	60
+w:CT_OnOff/w:sizeAuto	60
+w:CT_OnOff/w:default	60
+w:CT_OnOff/w:checked	60
+w:CT_OnOff/w:formProt	60
+w:CT_OnOff/w:printFormsData	60
+w:CT_OnOff/w:doNotShadeFormData	60
+w:CT_OnOff/w:formsDesign	60
+w:CT_OnOff/w:saveFormsData	none: makes Save write only the form's answers to a text file
+w:CT_DocProtect/w:documentProtection@*	none: password data of the protection; the kind and whether it is on are in area 60
+w:CT_DocProtect/w:documentProtection	60,61
+w:CT_DocProtect/w:documentProtection@w:edit	60,61
+w:CT_DocProtect/w:documentProtection@w:enforcement	60,61
+w:CT_DocProtect/w:documentProtection@w:formatting	none: stops the user from applying styles that aren't allowed
+w:ST_DocProtect=*	60,61
+w:CT_Sdt*	60
+w:ST_Sdt*	60
+w:ST_Lock=*	60
+w:CT_Lock/w:lock*	60
+w:CT_Placeholder/w:placeholder	60
+w:CT_DataBinding/*	60
+w:CT_CalendarType/w:calendar*	60
+w:ST_CalendarType=*	58,60
+w:CT_CustomXml*	60
+w:CT_XmlAttr/w:attr*	60
+w:CT_String/w:placeholder	60
+w:CT_String/w:docPart	60
+w:CT_String/w:docPartGallery	60
+w:CT_String/w:docPartCategory	60
+w:CT_String/w:dateFormat	60
+w:CT_String/w:alias	60
+w:CT_String/w:tag	60
+w:CT_String/w15:sectionTitle*	60
+w:CT_OnOff/w:docPartUnique	60
+w:CT_OnOff/w:showingPlcHdr	60
+w:CT_OnOff/w:temporary	60
+w:CT_OnOff/w:dirty	58
+w:CT_OnOff/w:alwaysShowPlaceholderText	60
+w:CT_OnOff/w:showXMLTags	60
+w:CT_OnOff/w:doNotDemarcateInvalidXml	60
+w:CT_Empty/w:equation	60
+w:CT_Empty/w:picture	60
+w:CT_Empty/w:richText	60
+w:CT_Empty/w:citation	59,60
+w:CT_Empty/w:group	60
+w:CT_Empty/w:bibliography	59,60
+w:CT_Empty/w14:entityPicker	60
+w:CT_Empty/w15:repeatingSectionItem	60
+w:CT_Color/w15:color*	60
+w15:CT_Sdt*	60
+w15:ST_Sdt*	60
+w:CT_OnOff/w15:doNotAllowInsertDeleteSection	none: hides the button that adds or removes items of a repeating section
+w:CT_OnOff/w15:webExtension*	none: says an add-in made or watches a content control; the control's own settings decide how it looks
+w14:CT_Sdt*	60
+w14:CT_OnOff/w14:checked	60
+w14:CT_OnOff/	60,61
+w14:CT_OnOff/@w14:val	60,61
+w14:ST_OnOff=*	60,61
+w:ST_DisplacedByCustomXml=*	59,60
+w:CT_String/	58,60
+w:CT_String/@w:val	58,60
+w:CT_DecimalNumber/	31,58,60
+w:CT_DecimalNumber/@w:val	31,58,60
+w:CT_Control/w:control*	60,69
+ax:*	60,69
+ds:CT_DatastoreItem/*	60
+ds:CT_DatastoreSchemaRef*	none: names the schemas a data part follows; bindings find a part by its itemID
+cppr:*	60
+xsd:string/cppr:*	60
+
+# --- Building blocks (the glossary part)
+w:CT_GlossaryDocument/w:glossaryDocument	58,60
+w:CT_DocParts/w:docParts	58,60
+w:CT_DocPart/w:docPart	58,60
+w:CT_DocPartPr/w:docPartPr	58,60
+w:CT_DocPartName/w:name*	58,60
+w:CT_DocPartCategory/w:category	58
+w:CT_DocPartGallery/w:gallery*	58,60
+w:ST_DocPartGallery=*	58,60
+w:CT_DocPartType*	58
+w:ST_DocPartType=*	58
+w:CT_DocPartBehavior*	58
+w:ST_DocPartBehavior=*	58
+w:CT_Guid/w:guid*	none: identity number of a building block; placeholders and fields find it by name
+w:CT_String/w:style	58
+w:CT_String/w:description	none: description of a building block in the gallery
+
+# --- Tracked changes, comments, ranges
+w:CT_TrackChange/*	61
+w:CT_TrackChangeNumbering/*	61
+w:CT_TrackChangesView/w:revisionView*	61
+w:CT_RunTrackChange/*	61
+w:CT_CellMergeTrackChange/*	61
+w:ST_AnnotationVMerge=*	61
+w:CT_MoveBookmark/*	61
+w:CT_Markup/*	61
+w:CT_MathCtrl*	61,66
+w:CT_*Change/w:*Change	61
+w:CT_*Change/w:*Change@*	61
+w:CT_Comment*	61
+w:CT_Empty/w:annotationRef	61
+w15:CT_Comment*	61
+w15:CT_P*	61
+w16c*	61
+w16cur:*	none: wrapper for future extensions, empty of settings itself
+w14:CT_OnOff/w14:conflictMode	61
+w:CT_OnOff/w:trackRevisions	61
+w:CT_OnOff/w:doNotTrackMoves	61
+w:CT_OnOff/w:doNotTrackFormatting	61
+w:CT_OnOff/w:removePersonalInformation	61
+w:CT_OnOff/w:removeDateAndTime	61
+w:CT_ReadingModeInkLockDown/*	61
+w:CT_ProofErr/w:proofErr*	6,61
+w:ST_ProofErr=*	6,61
+w:CT_Perm*	61
+w:ST_EdGrp=*	61
+w:CT_P/w:p@w14:paraId	61
+
+# --- Document properties, seen through fields
+op:*	58
+vt:*	58
+xsd:*/vt:*	58
+xsd:int/ap:*	58
+xsd:int/ap:Slides	58
+xsd:int/ap:Notes	58
+xsd:int/ap:HiddenSlides	58
+xsd:int/ap:MMClips	58
+xsd:string/ap:*	58
+xsd:string/ap:PresentationFormat	58
+xsd:string/ap:AppVersion	58
+xsd:boolean/ap:*	none: how the thumbnail is made and whether links are current; Word lays out nothing by it
+ap:CT_Properties/ap:Properties	58
+ap:CT_V*	none: an index of titles and link targets for other programs, rewritten on every save
+ap:CT_DigSigBlob/ap:DigSig	none: a signature over the file
+lp:*	58
+
+# --- Imported parts and web-page remains (see area 70)
+w:CT_AltChunk*	70
+w:CT_OnOff/w:matchSrc	70
+w:CT_Rel/w:subDoc	70
+w:CT_Rel/w:sourceFileName	70
+w:CT_Rel/w:movie	69
+w:CT_Div*	18,21,22,70
+w:CT_NonZeroDecimalNumber/w:divId*	18,21,22,70
+w:CT_SignedTwipsMeasure/*	18,21,70
+w:CT_OnOff/w:blockQuote	70
+w:CT_OnOff/w:bodyDiv	70
+w:CT_Frameset*	70
+w:CT_Frame/w:frame	70
+w:CT_FrameLayout/*	70
+w:CT_FrameScrollbar/*	70
+w:ST_Frame*	70
+w:CT_PixelsMeasure/*	70
+w:CT_TwipsMeasure/	16,45,70
+w:CT_TwipsMeasure/@w:val	16,45,70
+w:CT_TwipsMeasure/w:w	70
+w:CT_TwipsMeasure/w:hyphenationZone	16
+w:CT_String/w:sz	70
+w:CT_OnOffOnly/w:noResizeAllowed	70
+w:CT_OnOffOnly/w:linkedToFile	70
+w:CT_OnOffOnly/w:noBorder	70
+w:CT_OnOffOnly/w:flatBorders	70
+w:CT_WebSettings/w:webSettings	70
+
+# --- Other document settings
+w:CT_Settings/w:settings	2
+w:CT_Empty/w:forceUpgrade	2
+w:CT_OnOff/w:uiCompat97To2003	2
+w:CT_OnOff/w:printFractionalCharacterWidth	none: Word ignores it (MS-OI29500, 17.15.1.62)
+w:CT_OnOff/w:embedTrueTypeFonts	5
+w:CT_OnOff/w:embedSystemFonts	5
+w:CT_OnOff/w:saveSubsetFonts	5
+w:CT_OnOff/w:autoHyphenation	16
+w:CT_OnOff/w:doNotHyphenateCaps	16
+w:CT_UnsignedShortNumber/w:consecutiveHyphenLimit*	16
+w:CT_OnOff/w:noPunctuationKerning	6,63
+w:CT_CharacterSpacing/w:characterSpacingControl*	6,63
+w:ST_CharacterSpacing=*	6,63
+w:CT_OnOff/w:strictFirstAndLastChars	63
+w:CT_Kinsoku*	63
+w:CT_ColorSchemeMapping/w:clrSchemeMapping*	25
+w:ST_ColorSchemeIndex=*	25
+w:CT_ShapeDefaults/*	53,57
+w:CT_OnOff/w:doNotAutoCompressPictures	52
+w14:CT_OnOff/w14:discardImageEditingData	52
+w14:CT_DefaultImageDpi/*	52
+w:CT_OnOff/w15:chartTrackingRefBased	67
+w:CT_Zoom/w:zoom*	none: size of the page on the screen when the document opens
+w:ST_Zoom=*	none: size of the page on the screen when the document opens
+w:CT_OnOff/w:doNotDisplayPageBoundaries	none: hides the white space between pages on the screen only
+w:CT_WriteProtection/*	none: asks for a password or read-only opening
+w:ST_AlgType=*	none: how a password is scrambled
+w:ST_AlgClass=*	none: how a password is scrambled
+w:ST_CryptProv=*	none: how a password is scrambled
+w:CT_WritingStyle/*	none: which grammar checker looked at the text
+w:CT_Proof/*	none: whether spelling and grammar were checked to the end
+w:ST_Proof=*	none: whether spelling and grammar were checked to the end
+w:CT_OnOff/w:hideSpellingErrors	none: wavy lines under spelling mistakes are never printed
+w:CT_OnOff/w:hideGrammaticalErrors	none: wavy lines under grammar mistakes are never printed
+w:CT_DocType/*	none: hint for AutoFormat while typing
+w:ST_DocType=*	none: hint for AutoFormat while typing
+w:CT_StylePane*	none: which styles the Styles pane lists, and in what order
+w:ST_StylePane*	none: which styles the Styles pane lists, and in what order
+w:CT_OnOff/w:autoFormatOverride	none: Word ignores it (MS-OI29500, 17.15.1.9)
+w:CT_OnOff/w:styleLock*	none: stops the user from changing the theme or style set
+w:CT_OnOff/w:showEnvelope	none: shows the e-mail header above the document window
+w:CT_UnsignedInt100/w:summaryLength*	none: length of an automatic summary, a command Word 2010 removed
+w:CT_String253/w:clickAndTypeStyle	none: style given to paragraphs made by double-clicking empty space
+w:CT_OnOff/w:savePreviewPicture	none: stores a thumbnail for the file manager
+w:CT_OnOff/w:doNotValidateAgainstSchema	none: checking of custom XML while editing
+w:CT_OnOff/w:saveInvalidXml	none: whether invalid custom XML may be saved
+w:CT_OnOff/w:ignoreMixedContent	none: checking of custom XML while editing
+w:CT_OnOff/w:saveXmlDataOnly	none: what Save As XML writes
+w:CT_OnOff/w:useXSLTWhenSaving	none: what Save As XML writes
+w:CT_SaveThroughXslt/*	none: what Save As XML writes
+w:CT_OnOff/w:alwaysMergeEmptyNamespace	none: checking of custom XML while editing
+w:CT_String/w:attachedSchema	none: which schema custom XML is checked against
+w:CT_TargetScreenSz/*	none: screen size that Save As Web Page aims at
+w:ST_TargetScreenSz=*	none: screen size that Save As Web Page aims at
+w:CT_DecimalNumber/w:pixelsPerInch	70
+w:CT_OnOff/w:optimizeForBrowser	none: what Save As Web Page writes
+w:CT_OnOff/w:relyOnVML	none: what Save As Web Page writes
+w:CT_OnOff/w:allowPNG	none: what Save As Web Page writes
+w:CT_OnOff/w:doNotRelyOnCSS	none: what Save As Web Page writes
+w:CT_OnOff/w:doNotSaveAsSingleFile	none: what Save As Web Page writes
+w:CT_OnOff/w:doNotOrganizeInFolder	none: what Save As Web Page writes
+w:CT_OnOff/w:doNotUseLongFileNames	none: what Save As Web Page writes
+w:CT_String/w:encoding	none: character set that Save As Web Page writes
+w:CT_DocRsids/w:rsids	none: list of editing sessions, only used to compare documents
+w:CT_LongHexNumber/w:rsid	none: an editing session, only used to compare documents
+w:CT_LongHexNumber/w:rsidRoot	none: an editing session, only used to compare documents
+w14:CT_LongHexNumber/w14:docId*	none: identity number of the document
+w15:CT_Guid/w15:docId*	none: identity number of the document
+
+# --- Parts that only other programs or Word's windows read
+ac:*	none: free notes about the program that wrote the file
+sl:*	none: where schemas for custom XML are stored
+ct:*	none: column definitions of a SharePoint library; the values are in custom XML parts (area 60)
+ma:*	none: column definitions of a SharePoint library; the values are in custom XML parts (area 60)
+cdip:*	none: the document information panel above the window, removed in Word 2013
+xsd:*/cdip:*	none: the document information panel above the window, removed in Word 2013
+ntns:*	none: the form of the document information panel, removed in Word 2013
+xsd:string/ntns:*	none: the form of the document information panel, removed in Word 2013
+clbl:*	none: names the sensitivity label; its header, footer or watermark is ordinary content in the file
+oel:*	none: wrapper for future extensions, empty of settings itself
+t:*	none: to-do items attached to comments, shown in the Comments pane
+oel:CT_ExtensionList/t:extLst	none: wrapper for future extensions, empty of settings itself
+thm15:*	none: name of the theme family for the Design tab; the theme's own parts hold the colours and fonts
+a:CT_OfficeArtExtensionList/thm15:extLst	none: wrapper for future extensions, empty of settings itself
+wetp:*	none: add-in windows beside the document
+we:CT_WebExtensionPartRef/wetp:*	none: add-in windows beside the document
+a:CT_OfficeArtExtensionList/wetp:extLst	none: wrapper for future extensions, empty of settings itself
+we:*	69
+a:CT_Blip/we:snapshot*	69
+a:CT_OfficeArtExtensionList/we:extLst	none: wrapper for future extensions, empty of settings itself
+wne:CT_Tcg/*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Fci/*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Acd*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Keymap*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Toolbars/*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Rel/*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_LongHexNumber/*	none: toolbars and keyboard shortcuts stored with the document
+wne:CT_Mcd*	none: names of macros for menus; printing runs none
+wne:CT_MacroWll/*	none: names of macros for menus; printing runs none
+wne:CT_VbaSuppData/*	none: names of macros for menus; printing runs none
+wne:CT_DocEvents/*	none: which events start a macro; the measurements run none
+xsd:string/wne:eventDoc*	none: which events start a macro; the measurements run none
