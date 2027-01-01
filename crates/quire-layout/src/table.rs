@@ -1605,8 +1605,8 @@ fn layout_table_inner(
                         // the winning shared one: a neighbour's wider left border
                         // does not pull this cell's right edge in (probe cf-a8).
                         let (own_l, own_r) = sides(&c.borders);
-                        let own_l = own_l.or(if rtl { if end >= ncols { borders.right } else { borders.inside_v } } else if c.col == 0 { borders.left } else { borders.inside_v });
-                        let own_r = own_r.or(if rtl { if c.col == 0 { borders.left } else { borders.inside_v } } else if end >= ncols { borders.right } else { borders.inside_v });
+                        let own_l = own_l.or(if rtl { if right_cell.is_none() { borders.right } else { borders.inside_v } } else if left_cell.is_none() { borders.left } else { borders.inside_v });
+                        let own_r = own_r.or(if rtl { if left_cell.is_none() { borders.left } else { borders.inside_v } } else if right_cell.is_none() { borders.right } else { borders.inside_v });
                         let separated = cell_sp.is_some();
                         let (sx, sy) = if let Some(sp) = cell_sp {
                             let (gl, _) = gaps(sp, c.col, c.col + c.span);
