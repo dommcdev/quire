@@ -3494,7 +3494,7 @@ impl Reader<'_> {
         // Word strokes floating type-75 pictures outside their box, but ignores the
         // same stroke on inline pictures (measured in modes 12 and 15).
         let outline = anchor.as_ref().filter(|_| self.vml_spt(shape) == Some(75)).and_then(|_| self.vml_outline(shape));
-        let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
+        let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").map_or(Some(0xFF_FFFF), vml_color)).flatten().map(Rgb);
         let adjust = ImageAdjust { transparency: 0.0, vml: true, back, outline, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, xfrm: [0, 0], effect: [0, 0, 0, 0], alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
