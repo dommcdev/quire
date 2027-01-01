@@ -85,7 +85,7 @@ impl DrawStyle {
             let normal = hinted::starting_advance(face, c, own, 2048, em);
             match self.printed_width() {
                 // Its starting width is the normal one's share, rounded, in the dots of the average widths
-                // (157,000 letters in 8 documents: 231 off, 942 by the percentage itself).
+                // (157,000 letters in 8 documents: 231 off, 2,617 by the percentage itself).
                 Some([scaled, width]) => {
                     let across = f64::from(scaled) / f64::from(width);
                     let kern = if self.kern { quire_place::old_kern(design - (f64::from(own) * f64::from(self.scale_x)).round(), size) } else { 0 };
@@ -593,7 +593,7 @@ impl ParaPlace {
     }
 
     /// The text's left edge, in dots. Right-to-left paragraphs are counted from the right one. Word mirrors
-    /// the page for them, and a dot with it: they all start one dot right of the edge (measured in 9 documents).
+    /// the page for them, and a dot with it: they all start one dot right of the edge (measured in 10 documents).
     pub fn edge(&self) -> i32 {
         let pl = &self.layout;
         if pl.geom.bidi { dots(from_points(self.x) + from_points(pl.width)) - dots(from_points(pl.width)) + 1 } else { dots(from_points(self.x)) }

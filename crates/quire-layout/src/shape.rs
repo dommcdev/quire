@@ -800,8 +800,8 @@ impl DrawStyle {
     }
 
     /// How wide text whose width is set is printed: the face's average width in whole dots, and the
-    /// percentage of it, cut to whole dots. (100 of 101 pairs of font and size in 12 of Word's PDFs, also
-    /// Calibri, Courier New and Palatino.)
+    /// percentage of it, cut to whole dots. (98 of 101 widths of Arial, Times New Roman and Courier New in
+    /// Word's PDFs, and all tried of Calibri and Palatino.)
     pub fn printed_width(&self) -> Option<[i32; 2]> {
         let width = (i64::from(self.em()) * i64::from(self.scaled_face_average()?) * 2 + 2048).div_euclid(4096) as i32;
         let scaled = width * i32::from(self.width_percent) / 100;
