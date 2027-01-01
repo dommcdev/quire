@@ -6756,8 +6756,19 @@ impl<'a> Paginator<'a> {
                 let mut decor = Vec::new();
                 if start < lead || (start == 0 && bare) {
                     if let Some(color) = g.shading {
+                        // The bare lines a paragraph opens with are shaded on the printer
+                        // grid with the usual 12 dots of side room, like any other paragraph
+                        // shading (Word 70.584/72.02 in tdf153964_numberingAfterBreak14,
+                        // where a plain 1.5 pt room gave 70.5/72.0); their borders and the
+                        // room for them still go with the text after the breaks.
                         let left = g.left + g.first.min(0.0);
-                        decor.push(Item::shading(self.col_x + left - SIDE_ROOM, self.y - bare_up, (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, bottom_y - self.y, color, g.shade_pattern));
+                        let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
+                        let to_pt = crate::print::dots_to_points;
+                        let (l, r) = (dot(self.col_x + left) - SIDE_ROOM_DOTS, dot(self.col_x + pl.width - g.right) + SIDE_ROOM_DOTS);
+                        let (t, b) = (dot(self.y - bare_up), dot(bottom_y - bare_up));
+                        if r > l && b > t {
+                            decor.push(Item::grid_shading(to_pt(l), to_pt(t), to_pt(r - l), to_pt(b - t), color, g.shade_pattern));
+                        }
                     }
                 } else {
                     para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, 0.0, &join, &mut decor);

@@ -110,10 +110,19 @@ fn tables_of_contents(chars: &[(u16, u32)]) -> Vec<Range<usize>> {
     found
 }
 
-/// A shading from its foreground and background (0xRRGGBB) and pattern: the pattern's share of the
-/// foreground over the background, which is how Word's halftone patterns look. `None` where that
-/// is white (unshaded).
+/// A shading from its foreground and background COLORREFs and pattern: the pattern's share of the
+/// foreground over the background, which is how Word's halftone patterns look. An explicit white
+/// background is still a shading Word fills (11 of the missing-fill .doc files in issue #4 carry
+/// sprmPShd/sprmCShd with an automatic foreground, a white background and pattern 0, and Word
+/// fills each line white); only ShdNil and a clear pattern over two automatic colours are none.
 fn shade(fore: u32, back: u32, ipat: u16) -> Option<Rgb> {
+    if ipat == 0xFFFF || (ipat == 0 && fore & 0xFF00_0000 != 0 && back & 0xFF00_0000 != 0) {
+        return None;
+    }
+    Some(blend_shade(colorref_rgb(fore, 0), colorref_rgb(back, 0xFFFFFF), ipat))
+}
+
+fn blend_shade(fore: u32, back: u32, ipat: u16) -> Rgb {
     let share = match ipat {
         0 => 0,
         1 => 1000,
@@ -137,8 +146,7 @@ fn shade(fore: u32, back: u32, ipat: u16) -> Option<Rgb> {
         62 => 970,
         _ => 500,
     };
-    let c = crate::halftone(Rgb(fore), Rgb(back), share).0;
-    (c != 0xFFFFFF).then_some(Rgb(c))
+    crate::halftone(Rgb(fore), Rgb(back), share)
 }
 
 /// A COLORREF (0x00BBGGRR) as 0xRRGGBB, or `auto` when it is the auto colour.
@@ -146,14 +154,18 @@ fn colorref_rgb(c: u32, auto: u32) -> u32 {
     if c & 0xFF00_0000 != 0 { auto } else { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) }
 }
 
-/// A palette shading (Shd80: fore 5 bits, back 5 bits, pattern 6 bits).
+/// A palette shading (Shd80: fore 5 bits, back 5 bits, pattern 6 bits). Zero is no shading; a
+/// white background (ico 8) with pattern 0 is the white shading above.
 fn shade80(v: u16) -> Option<Rgb> {
+    if v == 0 {
+        return None;
+    }
     let fore = ICO[((v & 0x1F) as usize).min(16)];
     let back = match ((v >> 5) & 0x1F) as usize {
         0 => 0xFFFFFF,
         i => ICO[i.min(16)],
     };
-    shade(fore, back, v >> 10)
+    Some(blend_shade(fore, back, v >> 10))
 }
 
 fn decode_brc_type(ty: u8) -> BorderStyle {
@@ -339,7 +351,7 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             // sprmCShd80 and sprmCShd: the shading behind the text.
             0x4866 => c.shading = shade80(u16_at(s.arg, 0)),
             0xCA71 if s.arg.len() >= 10 => {
-                c.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
+                c.shading = shade(u32_at(s.arg, 0), u32_at(s.arg, 4), u16_at(s.arg, 8));
             }
             0x4A43 => c.size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
             0x4845 => c.position = Some(i16_at(s.arg, 0)), // sprmCHpsPos: signed half-points
@@ -709,7 +721,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
                 p.props.shading = shade80(u16_at(s.arg, 0)).map(Some);
             }
             0xC64D if s.arg.len() >= 8 => {
-                p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8)).map(Some);
+                p.props.shading = shade(u32_at(s.arg, 0), u32_at(s.arg, 4), u16_at(s.arg, 8)).map(Some);
             }
             // sprmPChgTabsPapx and sprmPChgTabs: the inherited stops taken away, the latter's with
             // the distance each reaches, then the ones added.
@@ -950,7 +962,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
                     _ => 44,
                 };
                 for (k, e) in s.arg.chunks_exact(10).enumerate() {
-                    let c = shade(colorref_rgb(u32_at(e, 0), 0), colorref_rgb(u32_at(e, 4), 0xFFFFFF), u16_at(e, 8));
+                    let c = shade(u32_at(e, 0), u32_at(e, 4), u16_at(e, 8));
                     let i = first + k;
                     if p.shd.len() <= i {
                         p.shd.resize(i + 1, None);
@@ -3820,10 +3832,15 @@ mod tests {
     #[test]
     fn shading_patterns_blend_fore_and_back() {
         // A 10% pattern of black on white is light grey; solid takes the foreground, clear the back.
+        // COLORREFs are 0x00BBGGRR, with 0xFF000000 automatic.
         assert_eq!(shade(0, 0xFFFFFF, 3), Some(Rgb(0xE5E5E5)));
-        assert_eq!(shade(0xFF0000, 0x0000FF, 1), Some(Rgb(0xFF0000)));
-        assert_eq!(shade(0xFF0000, 0x0000FF, 0), Some(Rgb(0x0000FF)));
-        assert_eq!(shade(0, 0xFFFFFF, 0), None);
+        assert_eq!(shade(0x0000FF, 0xFF0000, 1), Some(Rgb(0xFF0000)));
+        assert_eq!(shade(0x0000FF, 0xFF0000, 0), Some(Rgb(0x0000FF)));
+        // Word fills an explicit white background (issue #4), but not two automatic colours.
+        assert_eq!(shade(0xFF000000, 0xFFFFFF, 0), Some(Rgb(0xFFFFFF)));
+        assert_eq!(shade80(0x0100), Some(Rgb(0xFFFFFF)));
+        assert_eq!(shade(0xFF000000, 0xFF000000, 0), None);
+        assert_eq!(shade80(0), None);
     }
 
     #[test]

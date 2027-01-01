@@ -1600,6 +1600,7 @@ fn layout_table_inner(
                                 let t = p.oy + line.top + dy;
                                 (t, t + line.height)
                             })).collect(),
+                            old,
                         }));
                     }
                     let cut = exact && c.mt + c.content_h > bottom
