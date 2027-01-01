@@ -1978,14 +1978,6 @@ fn floating_images(
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
         placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2] - less, y1: y + h + pad[3] - less, allow_overlap: a.allow_overlap, wrapped });
-        // Down the page, square wrapping uses the raw offset still, while the object is drawn at whole
-        // twips.
-        let raw_off_y = if a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
-            units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
-        } else {
-            0.0
-        };
-        let wy = y + raw_off_y;
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
@@ -2036,9 +2028,17 @@ fn floating_images(
                     e.out = (y + h + pad[3] - e.y1).max(0.0);
                 }
             } else {
-                // Sideways it goes by whole twips (measured in Word).
-                let wide = units::twips_to_pt((w * 20.0 + 0.01).floor() as i32);
-                excl.push(Excl { x0: x - d[2], y0: wy - d[0], x1: x + wide + d[3], y1: wy + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true });
+                // It goes by whole twips, and text beside it goes on half a twip above its bottom
+                // (measured in Word). Not above that of a VML or DOC text box: one on a line's top still
+                // has the line beside it (`tdf173671`).
+                let [wide, high] = [w, h].map(|v| units::twips_to_pt((v * 20.0 + 0.01).floor() as i32));
+                let vml = match obj {
+                    Inline::Image(i) => i.adjust.vml,
+                    Inline::Shape(d) => d.is_vml() || d.parts.iter().any(|p| !p.text.is_empty() && p.effects.text_box.is_none()),
+                    _ => false,
+                };
+                let high = if vml { h } else if a.wrap == Wrap::TopBottom { high } else { high - 0.025 };
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + wide + d[3], y1: y + high + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true });
             }
         }
         if outside && let Some(list) = &mut eng.outside {
