@@ -1590,12 +1590,14 @@ fn layout_table_inner(
                     };
                     // Every collapsed cell's shading is painted the same way
                     // (cell-shading synthetics, modes 12/14/15): merged, nested,
-                    // floating, RTL and compound borders included. Cell spacing
-                    // and a floating table inside another table still take the
-                    // plain box; their fill geometry differs.
+                    // floating, RTL and compound borders included. With cell
+                    // spacing the box is already inside its own borders, so the
+                    // same painting runs with no border insets (probe cf-a18).
+                    // A floating table inside another table still takes the
+                    // plain box; its fill geometry differs.
                     if let Some(at) = fill_at
                         && let Item::Rect { cell, .. } = &mut items[at]
-                        && cell_sp.is_none() && (float.is_none() || !nested)
+                        && (float.is_none() || !nested)
                     {
                         let m = t.rows[ri].cells[ci].props.margins;
                         let top_width = cell_tops().map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max);
@@ -1631,8 +1633,8 @@ fn layout_table_inner(
                                 // Word's fill behind a paragraph's first line takes in
                                 // its space before, and behind its last line its space
                                 // after (probes cf-a12/cf-a13, modes 14 and 15).
-                                let t = p.oy + line.top + dy - if i == p.lines.start { p.before } else { 0.0 };
-                                let b = p.oy + line.top + line.height + dy + if i + 1 == p.lines.end { p.after } else { 0.0 };
+                                let t = p.oy + line.top + dy - sy - if i == p.lines.start { p.before } else { 0.0 };
+                                let b = p.oy + line.top + line.height + dy - sy + if i + 1 == p.lines.end { p.after } else { 0.0 };
                                 (t, b)
                             })).collect() } else { Vec::new() },
                             old,
