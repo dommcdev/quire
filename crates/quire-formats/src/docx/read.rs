@@ -5108,6 +5108,7 @@ impl Reader<'_> {
                     part.effects.warp_adj = adjust_values(warp);
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
+                part.effects.auto_fit_height = b.child("a:spAutoFit").is_some();
                 part.effects.text_rect = sp_pr.and_then(|p| custom_text_rect(p, p.child("a:custGeom")?));
                 part.text_rot = match b.attr("vert") {
                     Some("vert" | "eaVert" | "mongolianVert") => 90.0,

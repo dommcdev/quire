@@ -86,7 +86,8 @@ Synthetic documents printed in Word (`probe-*` in the lab folder), mode 15:
   wide and so on), sharing the dominant pixel size of the largest use.
 - **`a:spAutoFit` in a group refits the box to its text.** `probe-group-autofit`:
   a 15 pt tall box with three lines grows to 58.9 pt; a 150 pt box with one line
-  shrinks to 24.95 pt; a `noAutofit` neighbour stays 15 pt. Not yet built.
+  shrinks to 24.95 pt; a `noAutofit` neighbour stays 15 pt. Built for boxes in a group; whether the
+group's own extent or wrapping changes is not yet checked.
 - **The empty picture's pixel count is still not a rule.** `probe-empty-sizes`:
   widths 720/1000/1440/1619/1620/1621/2000/2880 twips print
   99/138/200/224/225/225/277/400 pixels; heights 360/395/396/397/720 print

@@ -2770,6 +2770,29 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         return canvas_item(eng, doc, d, size, (x, y), src, layer);
     }
     let (w, h) = d.size();
+    // A box in a group fitted to its text (`a:spAutoFit`) grows or shrinks to its
+    // laid-out text inside the group, as Word does (`probe-group-autofit`: 15 pt
+    // with three lines becomes 58.9 pt, 150 pt with one line 24.95 pt). A lone
+    // box is fitted where it is placed, since the drawing itself changes size.
+    let refitted;
+    let d = if d.parts.len() > 1 && d.parts.iter().any(|p| p.effects.auto_fit_height && p.rot == 0.0 && p.text_rot == 0.0 && !eng.chains.linked(p)) {
+        let mut g = (**d).clone();
+        for part in &mut g.parts {
+            if !part.effects.auto_fit_height || part.rot != 0.0 || part.text_rot != 0.0 || eng.chains.linked(part) || part.text.is_empty() {
+                continue;
+            }
+            let ins = part.text_room();
+            let iw = (w * part.rect[2] - ins[0] - ins[2]).max(4.0);
+            let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
+            if h > 0.0 {
+                part.rect[3] = (th + ins[1] + ins[3]) / h;
+            }
+        }
+        refitted = Arc::new(g);
+        &refitted
+    } else {
+        d
+    };
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;
     let mut bent = Vec::new();
