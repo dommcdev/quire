@@ -702,6 +702,8 @@ impl ParaPlace {
 pub struct Printer<'a> {
     layout: &'a ParaLayout,
     printable: Vec<bool>,
+    /// Whether it's in a symbol font, whose signs are printed as letters are.
+    symbols: Vec<bool>,
     /// The widths by themselves of letters met before, in each style.
     own: FxHashMap<(u16, char), Option<i32>>,
 }
@@ -718,7 +720,7 @@ struct Piece {
 
 impl<'a> Printer<'a> {
     pub fn new(layout: &'a ParaLayout) -> Self {
-        Printer { layout, printable: layout.shaped.styles.iter().map(DrawStyle::printable).collect(), own: FxHashMap::default() }
+        Printer { layout, printable: layout.shaped.styles.iter().map(DrawStyle::printable).collect(), symbols: layout.shaped.styles.iter().map(|st| st.in_symbol_font() && st.plain()).collect(), own: FxHashMap::default() }
     }
 
     /// The glyph for `c` in one of the paragraph's fonts.
@@ -821,8 +823,7 @@ impl<'a> Printer<'a> {
             }
             let glyphs = &sh.glyphs[from..found];
             let own = matches!(c.kind, Kind::Text | Kind::Space)
-                && self.printable[c.style as usize]
-                && measured(ch)
+                && (self.printable[c.style as usize] && measured(ch) || self.symbols[c.style as usize])
                 && c.adv > 0.0
                 && match glyphs {
                     [g, rest @ ..] => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),

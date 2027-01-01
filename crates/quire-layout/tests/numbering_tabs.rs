@@ -93,3 +93,17 @@ fn a_symbol_keeps_its_own_code() {
     assert!((width(0xF0A7) - 9.37 / 2.048).abs() < 0.01, "{}", width(0xF0A7));
     assert!((width(0xF0A0) - 6.41 / 2.048).abs() < 0.01, "{}", width(0xF0A0));
 }
+
+/// A `w:sym` is on the printer's dots like the letters around it (`fdo78384`: an arrow at 72.024 pt).
+/// Without its font a stand-in is drawn, which isn't.
+#[test]
+fn a_symbol_in_text_is_printed_like_a_letter() {
+    let symbol = Some(Arc::new(Symbol { font: "Wingdings".into(), code: 0xF0E7, text: false }));
+    let arrow = symbols::symbol_to_unicode("Wingdings", '\u{F0E7}').unwrap().to_string();
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new(&arrow, Arc::new(CharProps { fonts: Fonts::all("Wingdings"), size: Some(144), symbol, ..Default::default() })))];
+    let mut engine = Engine::new();
+    let layout = engine.layout(&doc);
+    let Some(Item::Para(p)) = layout.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))) else { panic!() };
+    assert_eq!(p.layout.printed(0).is_placed(0..1), engine.shaper.fonts.is_installed("Wingdings"));
+}
