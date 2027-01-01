@@ -7393,7 +7393,12 @@ impl<'a> Paginator<'a> {
                         edge(self, &p.close);
                         below = p.close_w;
                     }
-                    self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), self.y, below);
+                    let held_bottom = if ri > 0 && matches!(t.rows[ri - 1].props.specified_height(), Some((_, HeightRule::AtLeast))) {
+                        self.y.min(self.bottom)
+                    } else {
+                        self.y
+                    };
+                    self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), held_bottom, below);
                     go_on(self, eng, seg_top);
                     // Its next pages have it where its first row is, beside an object too (measured in Word).
                     tx.set(if floats.is_some() { own_x(self) } else { first_x.get() });
@@ -7742,7 +7747,15 @@ impl<'a> Paginator<'a> {
                             if let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.close);
                             }
-                            self.fit_held(eng, &mut held, ri, ri, self.y, close_w);
+                            // The part of a merged cell on this page ends at the page's
+                            // bottom when an at-least height would carry it further
+                            // (measured in Word; research word-row-splits rule 8).
+                            let held_bottom = if matches!(props.specified_height(), Some((_, HeightRule::AtLeast))) {
+                                self.y.min(self.bottom)
+                            } else {
+                                self.y
+                            };
+                            self.fit_held(eng, &mut held, ri, ri, held_bottom, close_w);
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
