@@ -1414,8 +1414,10 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
             let fcc = u32_at(plc, pcd + 2);
             let compressed = fcc & 0x4000_0000 != 0;
             let fc = fcc & 0x3FFF_FFFF;
-            read(chars.len(), cp1.saturating_sub(cp0) as usize);
-            for j in 0..cp1.saturating_sub(cp0) {
+            // (A damaged file can claim any length, but has no more characters than bytes.)
+            let len = cp1.saturating_sub(cp0).min(word.len().saturating_sub(chars.len()) as u32);
+            read(chars.len(), len as usize);
+            for j in 0..len {
                 if compressed {
                     let off = fc / 2 + j;
                     let byte = u8_at(word, off as usize);
@@ -1429,11 +1431,12 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
         }
     } else {
         // Non-complex file: one 8-bit piece at fcMin.
-        for j in 0..fallback_len {
+        let len = fallback_len.min(word.len());
+        for j in 0..len {
             let off = fc_min + j as u32;
             chars.push((u8_at(word, off as usize) as u16, off));
         }
-        read(0, fallback_len);
+        read(0, len);
     }
     let tocs = tables_of_contents(&chars);
     Text { chars, reads, tocs }
