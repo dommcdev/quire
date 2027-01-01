@@ -4953,7 +4953,7 @@ impl<'a> Paginator<'a> {
             self.note_reserve = reserve.clone();
             self.note_areas = Vec::new();
             self.note_trial = true;
-            self.note_reject = rejecting;
+            self.note_reject = false;
             if let Some(&kept) = reserve.get(first_page) {
                 self.footnote_h = self.footnote_h.max(kept);
             }
@@ -5002,7 +5002,7 @@ impl<'a> Paginator<'a> {
                 let mut kept = reserve.clone();
                 kept.resize(areas.len(), 0.0);
                 for (k, area) in areas.iter().enumerate() {
-                    kept[k] = if k < reserve.len() { kept[k].min(*area) } else { *area };
+                    kept[k] = if k < reserve.len() { kept[k].max(*area) } else { *area };
                 }
                 reserve = kept;
                 rejecting = true;
@@ -9129,7 +9129,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         if p.cols.len() > 1 && (next_continuous || endnotes_follow) {
             p.place_balanced(eng, range.clone(), &mut counter);
         } else if p.note_columns().is_some() && (noted(&doc.body[range.clone()]) || !p.footnote_cont.is_empty() || !p.footnote_defer.is_empty()) {
-            p.place_range(eng, range.clone(), &mut counter);
+            p.place_note_columns(eng, range.clone(), &mut counter);
         } else {
             p.place_range(eng, range.clone(), &mut counter);
         }
