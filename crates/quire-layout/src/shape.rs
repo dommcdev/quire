@@ -1784,19 +1784,11 @@ impl Shaper {
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
             let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
-            let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
-            // (The middle of the box's line.)
-            let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
-            let Some(ink) = boxed.or_else(|| st.metrics.filter(|_| !st.in_symbol_font()).and_then(|f| quire_model::symbols::symbol_ink(f, st.symbol_code(f, ch).unwrap_or(ch)))) else { continue };
             let mut st = st.clone();
+            let boxed = st.outline_box(ch);
+            let letter = if boxed.is_some() { "■" } else { letter };
+            let Some(ink) = boxed.or_else(|| st.metrics.filter(|_| !st.in_symbol_font()).and_then(|f| quire_model::symbols::symbol_ink(f, st.symbol_code(f, ch).unwrap_or(ch)))) else { continue };
             let (size, scale) = (st.size, st.scale_x);
-            let letter = if let Some(m) = missing {
-                st.fx.fill = Some(quire_model::TextFill { color: st.color, alpha: 0.0, gradient: None });
-                st.fx.stroke = Some(OutlineStroke { width: m.line * size, color: None, alpha: 1.0, gradient: None, pen: TextPen { join: quire_model::PenEnd::Sharp, ..Default::default() } });
-                "■"
-            } else {
-                letter
-            };
             let [l, r, t, b] = ink.map(|v| v * size);
             st.fitted = Some(self.fit_ink(letter, &mut st, [l * scale, r * scale, t, b]));
             styles.push(st);
@@ -3092,6 +3084,17 @@ impl DrawStyle {
     /// Whether it's drawn in a symbol font itself, not a stand-in with the characters its signs are like.
     pub(crate) fn in_symbol_font(&self) -> bool {
         self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))
+    }
+
+    /// Makes this the style of the outlined box Word draws for `c`, if its font lacks it, and returns
+    /// where the middle of the box's line is (left, right, top and bottom above the baseline, em).
+    /// The letter to draw in it is ■.
+    pub(crate) fn outline_box(&mut self, c: char) -> Option<[f32; 4]> {
+        let m = private_box(self.metrics, self.family, c).filter(|m| m.line > 0.0)?;
+        self.fx.fill = Some(quire_model::TextFill { color: self.color, alpha: 0.0, gradient: None });
+        self.fx.stroke = Some(OutlineStroke { width: m.line * self.size, color: None, alpha: 1.0, gradient: None, pen: TextPen { join: quire_model::PenEnd::Sharp, ..Default::default() } });
+        let half = m.line / 2.0;
+        Some([m.ink[0] + half, m.ink[1] - half, m.ink[2] - half, m.ink[3] + half])
     }
 
     /// The code `c` has in symbol font `font`: the file's own if it gave one for this character.

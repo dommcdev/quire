@@ -524,9 +524,13 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
     let ink = drawn.zip(symbol).filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, (_, raw))| symbols::symbol_ink(f, raw.chars().next()?));
-    let dx = ink.map_or(0.0, |ink| {
+    // (So is the box Word draws for a code another font lacks.)
+    let code = symbol.filter(|_| drawn.is_none() && picture.is_none()).and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
+    let boxed = code.and_then(|c| style.outline_box(c));
+    let letter = if boxed.is_some() { "■" } else { &text };
+    let dx = ink.or(boxed).map_or(0.0, |ink| {
         let size = style.size;
-        eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
+        eng.shaper.fit_ink(letter, &mut style, ink.map(|v| v * size))
     });
     let doc_tabs = if doc.preserved.format == SourceFormat::Doc { para.props.tabs.clone() } else { None };
     Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, doc_tabs, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
