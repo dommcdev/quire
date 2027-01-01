@@ -459,12 +459,24 @@ impl Ctx<'_> {
         let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
             let (w, h, px) = quire_layout::geom::picture_pixels(adjust, w, h, px);
-            match target {
+            // Word premultiplies adjusted pictures with a black matte, as it
+            // does plain ones (flat patches at alpha 64/128/192 with
+            // greyscale, brightness and contrast in Word's PDF; its main
+            // bytes are sometimes 1-2 levels below floor(adjusted*alpha/255)).
+            let (size, px) = match target {
                 Some(dst) if dst != (w, h) && px.len() == (w * h * 4) as usize => {
-                    Image::from_rgba8(picture_pixels::resize_rgba(&px, (w, h), dst), dst.0, dst.1)
+                    (dst, picture_pixels::resize_rgba(&px, (w, h), dst))
                 }
-                _ => Image::from_rgba8(px, w, h),
-            }
+                _ => ((w, h), px),
+            };
+            Image::from_word_lossless(
+                px.into(),
+                size,
+                krilla::image::ImageColorspace::Rgb,
+                true,
+                0,
+                picture_pixels::rgba_black_matte,
+            )
         });
         self.images.insert(key, img.clone());
         img
