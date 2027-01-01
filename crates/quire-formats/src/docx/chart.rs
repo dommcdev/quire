@@ -134,6 +134,35 @@ fn rich_text(e: &El) -> String {
     ts.iter().map(|t| t.text()).collect()
 }
 
+/// A custom data label's text: its paragraphs are lines, and its fields are the point's
+/// value and percentage of the series total; a field Word doesn't know shows as `[]`
+/// (measured in Word, `chartlabel1`–`chartlabel5.docx`).
+fn label_text(e: &El, value: f64, total: f64, num_fmt: Option<&str>) -> String {
+    fn walk(e: &El, value: f64, total: f64, num_fmt: Option<&str>, out: &mut String) {
+        for c in e.elements() {
+            match c.name.as_str() {
+                "a:fld" => out.push_str(&match c.attr("type") {
+                    Some("VALUE") => fmt_num_fmt(value, 0.01, num_fmt),
+                    Some("PERCENTAGE") if total > 0.0 => format!("{:.0}%", value / total * 100.0),
+                    _ => "[]".into(),
+                }),
+                "a:t" => out.push_str(&c.text()),
+                "a:br" => out.push('\n'),
+                _ => walk(c, value, total, num_fmt, out),
+            }
+        }
+    }
+    let Some(rich) = e.child("c:rich") else { return rich_text(e) };
+    rich.children_named("a:p")
+        .map(|p| {
+            let mut line = String::new();
+            walk(p, value, total, num_fmt, &mut line);
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether a title or legend takes no room; `auto` if it doesn't say.
 fn overlays(title: &El, auto: bool) -> bool {
     val(title, "c:overlay").map_or(auto, |v| v != "0")
@@ -1705,7 +1734,9 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             for l in dl.children_named("c:dLbl") {
                 let idx = l.child("c:idx").and_then(|i| i.int("val")).unwrap_or(0).max(0) as usize;
                 if let Some(t) = l.child("c:tx").filter(|t| t.child("c:rich").is_some()) {
-                    ser.labels.push((idx, rich_text(t)));
+                    let value = ser.vals.get(idx).copied().flatten().unwrap_or(0.0);
+                    let total: f64 = ser.vals.iter().flatten().filter(|v| **v > 0.0).sum();
+                    ser.labels.push((idx, label_text(t, value, total, ser.num_fmt.as_deref())));
                 }
             }
         }
@@ -2229,7 +2260,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 a0 = a1;
             }
             for (mid, sweep, t, [cx, cy]) in slice_labels {
-                let single_w = t.chars().count() as f32 * dsize * 0.52 + dsize * 0.8;
+                // A custom label's paragraphs are lines of their own.
+                let longest = t.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+                let own_lines = t.split('\n').count() as f32;
+                let single_w = longest as f32 * dsize * 0.52 + dsize * 0.8;
                 let outside = if hole > 0.0 {
                     false
                 } else {
@@ -2266,11 +2300,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         (x, lw, Align::Center)
                     };
                     let wrapped = single_w > lw + 0.5;
-                    let lines = if wrapped {
-                        (single_w / (lw * 0.8).max(1.0)).ceil().max(1.0)
-                    } else {
-                        1.0
-                    };
+                    let lines = own_lines
+                        * if wrapped {
+                            (single_w / (lw * 0.8).max(1.0)).ceil().max(1.0)
+                        } else {
+                            1.0
+                        };
                     let lh = lines * dsize * 1.35 + 2.0;
                     let cy_lbl = cy + (r + gap) * uy + uy * (lh * 0.45);
                     let ly = (cy_lbl - lh / 2.0).clamp(2.0, (h - 2.0 - lh).max(2.0));
@@ -2298,9 +2333,9 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         }
                     };
                     let (lx, ly) = disc.as_ref().map_or((cx + lr * mid.cos(), cy + lr * mid.sin()), |d| d.at(mid, lr / r, true).into());
-                    let lw = t.chars().count() as f32 * dsize * 0.6 + dsize;
+                    let lw = longest as f32 * dsize * 0.6 + dsize;
                     let ink = dcolor.unwrap_or(if hole > 0.0 { 0x404040FF } else { 0xFFFFFFFF });
-                    cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75, lw, dsize * 1.5, dface, ink, false, Align::Center);
+                    cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75 * own_lines, lw, dsize * 1.5 * own_lines, dface, ink, false, Align::Center);
                 }
             }
         }

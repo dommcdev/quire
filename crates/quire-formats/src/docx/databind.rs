@@ -106,7 +106,14 @@ fn shown(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<El>> {
         .cloned()
         .unwrap_or_else(|| El::new("w:rPr"));
     if value.is_empty() {
-        if pr.child("w:showingPlcHdr").is_some() && content.find("w:r").is_some() {
+        // `w:showingPlcHdr` is a boolean: a bare element, `1`, `true` and `on` show the stored
+        // placeholder; `0`, `false`, `off` and no element show the empty value's placeholder
+        // (measured in Word over all eight forms, for a present, an empty and an absent
+        // property, and for a node that isn't a property at all).
+        let showing = pr
+            .child("w:showingPlcHdr")
+            .is_some_and(|e| e.val().is_none_or(|v| matches!(v, "1" | "true" | "on")));
+        if showing && content.find("w:r").is_some() {
             return None;
         }
         return Some(
@@ -249,7 +256,12 @@ fn bound_text(pkg: &Package, binding: &El) -> Selected {
     let value = store_root(pkg, &store).map(|root| select(&root, &steps));
     match value {
         Some(Some(v)) => Selected::Value(v),
-        _ if store == CORE_STORE || store == APP_STORE => Selected::Value(String::new()),
+        // A document property that isn't set is an empty value, but a node that isn't a
+        // property of that store at all selects nothing, so the stored content stands
+        // (measured in Word: an absent `keywords` is empty, an absent `nodata` is not).
+        _ if (store == CORE_STORE || store == APP_STORE) && is_property(&store, &steps) => {
+            Selected::Value(String::new())
+        }
         Some(None) => Selected::NoNode,
         None => Selected::NoStore,
     }
@@ -330,6 +342,57 @@ fn format_date(value: &str, pic: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Whether `steps` selects a known property of the core or extended properties store: the
+/// last element step names one of that store's properties.
+fn is_property(store: &str, steps: &[Step]) -> bool {
+    const CORE: &[&str] = &[
+        "category",
+        "contentStatus",
+        "contentType",
+        "created",
+        "creator",
+        "description",
+        "identifier",
+        "keywords",
+        "language",
+        "lastModifiedBy",
+        "lastPrinted",
+        "modified",
+        "revision",
+        "subject",
+        "title",
+        "version",
+    ];
+    const APP: &[&str] = &[
+        "Application",
+        "AppVersion",
+        "Characters",
+        "CharactersWithSpaces",
+        "Company",
+        "DigSig",
+        "DocSecurity",
+        "HeadingPairs",
+        "HLinksChanged",
+        "HyperlinkBase",
+        "Lines",
+        "LinksUpToDate",
+        "Manager",
+        "Pages",
+        "Paragraphs",
+        "ScaleCrop",
+        "SharedDoc",
+        "Template",
+        "TitlesOfParts",
+        "TotalTime",
+        "Words",
+    ];
+    let known = if store == CORE_STORE { CORE } else { APP };
+    steps.iter().rev().find_map(|s| match s {
+        Step::Elem { test, .. } => Some(local(test)),
+        _ => None,
+    }).is_some_and(|name| known.contains(&name))
 }
 
 /// The root element of the data store with `store` as its `ds:itemID`.

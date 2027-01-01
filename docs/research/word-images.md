@@ -183,7 +183,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   3. **Square:** subtract blocked interval from column, discard lanes `< 360 twips` (`18 pt`) symmetrically. Side choice: `bothSides` fills left then right on the same line; `left`/`right`; `largest` picks wider remaining side (ties go left in mode 15, right earlier); in modes 14/12/11 `left` falls back to right if left `< 360` and right `>= 360`. No usable lane pushes `cur_top` (pre-`spaceBefore`) to the expanded bottom.
   4. **TopAndBottom:** positive overlap pushes `cur_top` (pre-`spaceBefore`) to expanded bottom, restoring any page-top dropped `spaceBefore`.
   5. **Per-segment baselines on multi-segment (`bothSides`) lines:** `spaceBefore` (including page-top dropped `spaceBefore`) belongs only to the **first** segment (`before = 0` on later segments, using physical top `cur_top + before`); `spaceAfter` belongs only to the **final** visible segment of the last line (`after = 0` on earlier segments). Left and right segments can therefore legitimately differ by 1 dot.
-  6. **Narrow lane first-word skip (`r5lane_m15/14/12/11` 36/36 each, `r5lane2_m15/14` 36/36 each):** if a lane is narrower than the full column and the first word does not fit, skip that lane (trying the next lane or pushing below — mode 15 `Square` jumps to lowest overlapping bottom; `Tight`/`Through` and old-mode `Square bothSides` step by one line height). Exception: modes 14/12/11 single-sided `Square` (`side != bothSides`) still character-splits inside the lane.
+  6. **Narrow lane first-word skip (`r5lane_m15/14/12/11` 36/36 each, `r5lane2_m15/14` 36/36 each):** if a lane is narrower than the full column and the first word does not fit, skip that lane (trying the next lane or pushing below — mode 15 `Square` jumps to lowest overlapping bottom; `Tight`/`Through` and old-mode `Square bothSides` step by one line height). Exception: modes 14/12/11 single-sided `Square` (`side != bothSides`) still character-splits inside the lane. Each lane is checked against the word that reaches it, not the line's first word (1 January 2027, random text beside frames in mode 15 and two columns: a 23.6 pt gap right of a frame takes `over` on lines starting with a wider word, in one document on one line and not the next, where the line's first word is the only difference; Quire had checked every lane against the first word and dropped such lanes).
   - *Unknown:* mixed font sizes/families on a line wrapped around a `Square` float (`q5mix` 7/56 lines off by 0.12–1.32 pt).
 
 - **Built: where text beside a picture or shape starts and ends in dots** (31 December, corrects point 1 for the horizontal). Of 576 lines and paragraphs beside objects, in modes 11 to 15 and columns that start between two dots, 521 are now right in all letters, 223 before.
@@ -200,7 +200,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
 - **Lab checks:** `r3_q12m15/14/12/11` (95/95 each), `r3q12b` (31/31), `r3_hang14` (21/21), `r3_hang15` (22/22), `r4_fix2*` (69/69 & 80/80), `r7listwrap_m15/14/12/11` (17/17 each)
 - **Rule:**
   - Base interval is `[left_ind, col_w - right_ind]` (negative `left` allowed; drop lane only if right edge `<= 0`). `firstLine > 0` adds its delta to the first usable lane start; `hanging > 0` sets first-line base to `left - hang` and continuation to `left`.
-  - Alignment inside each lane uses dot-rounded lane edges (`center`/`right` from lane start/end dots; `both` justifies and mode-15 squeezes inside each lane).
+  - Alignment inside each lane uses dot-rounded lane edges (`center`/`right` from lane start/end dots; `both` justifies and mode-15 squeezes inside each lane). From Word 2013, a justified lane with a single word and no space to stretch stands at its left edge in the first lane, at its right edge in the last lane, and centred in a lane between two objects (1 January 2027, random justified text beside one and two frames in mode 15 and in two columns, in all three places; the paragraph's last line wasn't checked). Before Word 2013 it stands at the left edge in every lane (`n592908-picture`, no compatibility mode: a single word right of the picture).
   - **Blocked hanging list/paragraph first line:** in mode 15, label/first-line starts at `free_lane_start` and tab lands on the absolute `720 twip` grid (or `left` if larger). In **modes 14/12/11**, label starts at `free_lane_start + (left - hang)` (first used lane only; lanes `< 360 twips` after shift are skipped) and tab targets `left` if `left > shifted_label_end`, else `base_gap + 720 * ceil(unshifted_label_end / 720)`.
 
 ### 3.3 Multiple simultaneous wrapping floats · *confirmed*
@@ -297,6 +297,47 @@ Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes
 - **Aligned VML pictures too** (1 January 2027, synthetic prints `csz*`/`cs*`/`cwrap`/`cright`/`cleft`/`wm*`): the far sides take the nearest whole pixels of room, the near sides none, and centring halves as above. A 101pt picture centred in A4 margins (72pt) starts at 247.0pt, not the exact centre 247.15pt; right/bottom-aligned it ends 0.25pt short of the margin; left/top-aligned it starts at the margin. Sizes 90–111pt and 100.0–102.0pt in 0.1pt steps all fit; square wrapping agrees. The 450.8×338.1pt watermark in `pictureWatermark` starts at 251.8pt down the page, as this predicts. Turned VML pictures and relative sizes were not checked. Wrapped VML pictures take the same far-side room on the right for wrapping (`offwrap`: text beside a square-wrapped 101pt picture at the margin starts at 182.3pt, the 9pt distance past 173.25pt, not 182.06pt). Below, only alignment takes it: a top-and-bottom wrapped 79.2pt picture in `01c5b563472f.doc` pushes no line down, and adding the room there moved 12 lines.
 - **Wrapped ones follow the far-side rule too** (31 December): `tdf173671_textlineTop.doc` has 0.45 pt below its box of 119.4 pixels, not 0.75. So do `e69af22b760a` (18 shapes), `n757890` and the row of `ole-in-text-box-in-table.doc`. DOC shapes take as much room on the right as on the left (5 of 6 within 0.05 pt, the line 0.1).
 - **Not right yet:** turned shapes with an outline (up to 2 pt too little room) and some on their side. Word's distances are whole pixels from the corner of the box *before* it's put on its side. Beyond the turned corners, an outline of 4 pixels always adds 4 to 5 and then rounds up, one of 1 or 2 pixels adds a pixel less on some sides. No rule for which yet.
+
+### 3.13 Text beside a text frame (`w:framePr`) · *built*
+
+Measured 1 January 2027 with synthetic documents printed in Word (lab `old-frames`,
+batches 1–9, about 390 documents): one frame and ordinary text, varying the gaps at
+its sides in twips, `hSpace`, `wrap`, frame width, column width, indents, font size
+and modes 11, 12, 14 and 15, then two frames and a frame with a picture. A stored
+frame offset is a twip more than the place it gives (`placed_to_pt`), so the widths
+below are the gaps as placed: a frame stored at `w:x="1441"` leaves a 1440-twip gap.
+
+- Frames partition the column. A gap between two frames, or between a frame and
+  either edge of the column, holds text only when it is **at least 1440 twips**
+  (1 inch) in modes 11, 12 and 14 and with no compatibility mode, and **at least
+  360 twips** in mode 15. A twip less on either side and the line goes on the
+  frame's other side; if no gap holds text, it goes below the frame. Gaps are
+  measured to the frame's wrap edge, so `hSpace` counts in them (a frame stored
+  at 1800 twips with `hSpace` 360 leaves a 1439-twip left gap and holds no text
+  there in old modes; `hSpace` 359 leaves 1440 and does), and paragraph indents
+  don't: they only decide whether the first word fits in the lane that is left.
+  Frame width, column width and font size don't change the widths. `wrap` `auto`
+  and a missing `wrap` behave as `around`; `notBeside` puts the text below and
+  `none` lets it run through.
+- Other objects split a gap that holds text into lanes as in §3.1 (at least
+  360 twips), on either side of the frame. So text between a picture and a frame
+  follows the 360-twip lane rule, not the 1440-twip one, provided the whole gap
+  beside the frame holds text; a picture in a 1439-twip left gap in an old mode
+  still leaves no text there. Two overlapping frames act as their union, and a
+  picture inside the gap between two frames splits it the same way.
+- The same rule does **not** hold for the other floating things. A picture with
+  square wrapping holds text in a 360-twip gap on either side in every mode
+  (359 holds none). A floating table holds text in a 720-twip left gap in old
+  modes and in mode 15 alike (its exact least gap wasn't measured: the table's own
+  edges move with the mode, so a stored 480 twips holding none and 540 holding
+  text in an old mode isn't a clean width).
+- Not checked: a frame inside a table cell (the probe's table width wasn't what it
+  was meant to be), a floating table or a tight/through picture splitting a frame
+  gap, and drop caps. A negative `hSpace` or `vSpace` is no space.
+  Right-to-left paragraphs follow the rule on the physical sides. In several
+  columns the rule applies within each column, but Quire's text already goes into
+  the next column beside a frame where Word fills the first column below it;
+  that is older than this rule and unchanged by it.
 
 ## Rules discovered that are NOT about pictures (for other builders)
 

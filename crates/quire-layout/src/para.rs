@@ -341,6 +341,8 @@ pub struct TabLeaderPlace {
     pub line: u32,
     /// Where it stands in the text. The hyphen ending a line is after it.
     pub at: u32,
+    /// Its cluster: the tab's, for a leader.
+    pub cluster: u32,
     pub x: f32,
     pub w: f32,
     pub style: u16,
@@ -348,7 +350,7 @@ pub struct TabLeaderPlace {
     pub text: Arc<str>,
     /// The tab's gap (start, end), its character's advance and its printed pitch in dots.
     /// A hyphen ending a line has none.
-    gap: Option<([f32; 2], f32, i32)>,
+    pub(crate) gap: Option<([f32; 2], f32, i32)>,
 }
 
 impl TabLeaderPlace {
@@ -546,14 +548,29 @@ pub struct Band {
     pub largest_only: bool,
     /// Part of a wrap polygon (tight/through).
     pub poly: bool,
+    /// A text frame (`w:framePr`), not a picture, shape or floating table.
+    pub frame: bool,
     /// Where the column's left edge is on the page, for a drawing.
     pub column: f32,
 }
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
-/// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits after indenting and the column gap is at least 18 pt. Legacy Word
-/// can split the word on a single open side. Move past polygons by `step`.
+/// horizontal spans `(left, right)` in left-to-right order. The first span that could take text
+/// is usable when the line's first word (`need` wide) fits after indenting; a later span is
+/// checked against the word that reaches it, when it does, so it is kept here however wide that
+/// first word is (measured in Word: a 23.6 pt gap right of a frame takes `over` on a line
+/// starting with a wider word, and the same gap is skipped when the word reaching it is wider
+/// than the gap). The column gap is at least 18 pt. Legacy Word can split the word on a single
+/// open side. Move past polygons by `step`.
+///
+/// Text frames partition the column first: a gap between frames, or between a frame and
+/// either edge of the column, holds text only when it is at least 72 pt wide before
+/// Word 2013 and at least 18 pt from then on. Other objects then split a gap that holds
+/// text into lanes of at least 18 pt as usual (all measured in Word, modes 11, 12, 14
+/// and 15, at the exact widths: a stored frame offset is a twip more than the place it
+/// gives, so a frame stored at 1441 twips leaves a 1440-twip gap and holds text there
+/// in an old mode, while one stored at 1440 leaves 1439 and doesn't; pictures and
+/// floating tables have no 72 pt rule).
 #[allow(clippy::too_many_arguments)]
 fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, width: f32, need: f32, legacy: bool) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
@@ -596,17 +613,56 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
                 .filter(|(a, c)| c > a)
                 .collect();
         }
+        // The gaps frames leave in the column that hold text (see above), as intervals.
+        // Without a frame on the line the whole column is one.
+        let frames: Vec<&Band> = over.iter().filter(|b| b.frame && !b.poly).copied().collect();
+        let mut frame_gaps: Vec<(f32, f32)> = Vec::new();
+        if !frames.is_empty() {
+            let least = if legacy { 72.0 } else { 18.0 };
+            let mut iv: Vec<(f32, f32)> = frames.iter().map(|b| (b.left, b.right)).collect();
+            iv.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut union: Vec<(f32, f32)> = Vec::new();
+            for (a, c) in iv {
+                match union.last_mut() {
+                    Some(last) if a <= last.1 + EPS => last.1 = last.1.max(c),
+                    _ => union.push((a, c)),
+                }
+            }
+            let mut gaps: Vec<(f32, f32)> = Vec::new();
+            gaps.push((0.0, union[0].0));
+            for w in union.windows(2) {
+                gaps.push((w[0].1, w[1].0));
+            }
+            gaps.push((union[union.len() - 1].1, width));
+            frame_gaps.extend(gaps.into_iter().filter(|(a, c)| c - a >= least - EPS));
+        }
         // Before Word 2013 an indent can consume the entire open side.
         // The first character still goes there, even if it overflows.
         let split = legacy && column.is_some() && segs.len() == 1;
+        // Only the first span that could take text is checked against the line's first word
+        // (see above), unless only the widest span is used, when that word must fit it.
+        let mut first = true;
+        let largest = over.iter().any(|b| b.largest_only);
         segs.retain_mut(|(a, c)| {
+            let (seg_a, seg_c) = (*a, *c);
             let gap = c.min(column.unwrap_or(f32::INFINITY)) - a.max(0.0);
             *a = a.max(lo);
             *c = c.min(hi);
             if split {
                 *c = c.max(*a);
             }
-            gap >= 18.0_f32.min(hi - lo) && (split || *c > *a && *c - *a >= min_w)
+            // The span must lie in a frame gap that holds text.
+            let in_frame_gap = frames.is_empty() || frame_gaps.iter().any(|&(ga, gc)| seg_a.max(0.0) >= ga - EPS && seg_c.min(width) <= gc + EPS);
+            if !(in_frame_gap && gap >= 18.0_f32.min(hi - lo) && (split || *c > *a)) {
+                return false;
+            }
+            if largest || first {
+                if !(split || *c - *a >= min_w) {
+                    return false;
+                }
+                first = false;
+            }
+            true
         });
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
@@ -1300,10 +1356,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         break;
                     }
                     // Word 2013+ justification space compression keeps an overflowing word on the
-                    // line when shrinking the spaces after the last tab absorbs the overflow.
+                    // line when shrinking the spaces after the last tab absorbs the overflow. Each
+                    // part of a line beside an object squeezes by itself, not only the last part
+                    // (measured in Word: justified text beside frames, where the part left of a
+                    // frame takes one word more than it holds).
                     if geom.align == Align::Justify
                         && geom.compress_justify
-                        && !has_more_segs
                         && j > seg_start
                         && last_break.is_some_and(|b| b > seg_start)
                     {
@@ -1467,7 +1525,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 && range.end > range.start
                 && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
             // A paragraph's last line is packed as the others are (measured in Word).
-            let packed = free < -FIT && geom.compress_justify && seg_ranges.len() == 1 && hung.is_none();
+            let packed = free < -FIT && geom.compress_justify && hung.is_none();
             // Where the drawn advances exceed the fitted ones, Word takes the
             // excess out of spaces even on a left-aligned line.
             let tighten = free < -FIT && align == Align::Left && !shaped.wrap_kerns.is_empty()
@@ -1549,6 +1607,20 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         add += wider;
                     }
                     seg_right += whole_units(add);
+                } else if spaces + gaps == 0 && idx > 0 && free > 0 && !geom.legacy && content_end > s_start && !(geom.east_asian && (after_tab..content_end).any(wide)) {
+                    // From Word 2013, a justified part of a line after an object, with no
+                    // space to stretch, stands at its right edge, or centred between two
+                    // objects; the first part stands at its left edge, and before Word 2013
+                    // every part does (measured in Word: single words right of a frame end
+                    // on the column's edge, and single words between two frames are centred
+                    // in the gap, in justified text in mode 15 and in columns; a single word
+                    // right of a picture in a document with no compatibility mode stays at
+                    // the left edge).
+                    let shift = if idx + 1 == seg_ranges.len() { free } else { free / 2 };
+                    for k in s_start..s_end {
+                        xs[k] += shift;
+                    }
+                    seg_right += shift;
                 } else if spaces + gaps > 0 {
                     // In Word 2013+ unequal spaces shrink in proportion to their
                     // widths. They grow the same way up to half their width,
@@ -2111,7 +2183,7 @@ mod tests {
         p.props.line = Some(LineSpacing::Exact(1200));
         let mut eng = crate::Engine::new();
         let doc = Document::default();
-        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false, column: 0.0 };
+        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false, frame: false, column: 0.0 };
         let direct = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(0.0)]);
         let retried = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(50.0)]);
         assert_eq!(retried.advs, direct.advs);
@@ -2121,9 +2193,50 @@ mod tests {
     /// A line goes on right below an object across the whole width, also with a polygon beside it.
     #[test]
     fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
-        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false, column: 0.0 };
-        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true, column: 0.0 };
+        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false, frame: false, column: 0.0 };
+        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true, frame: false, column: 0.0 };
         assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, 480.0, 0.0, false), (53.7, vec![(0.0, 480.0)]));
+    }
+
+    /// Word's frame gaps, at the widths where it changes its mind (see `line_spans`):
+    /// in a 468 pt column a frame 144 pt wide, in modes before and from Word 2013.
+    #[test]
+    fn text_beside_a_frame_needs_a_wide_enough_gap() {
+        let band = |left: f32, frame: bool| Band { top: 0.0, bottom: 72.0, left, right: left + 144.0, largest_only: false, poly: false, frame, column: 0.0 };
+        let spans = |bands: &[Band], legacy: bool| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 10.0, legacy).1;
+        // A 72 pt gap (1440 twips) holds text before Word 2013; 71.95 pt (1439) doesn't,
+        // on either side.
+        assert_eq!(spans(&[band(72.0, true)], true), vec![(0.0, 72.0), (216.0, 468.0)]);
+        assert_eq!(spans(&[band(71.95, true)], true), vec![(215.95, 468.0)]);
+        assert_eq!(spans(&[band(252.0, true)], true), vec![(0.0, 252.0), (396.0, 468.0)]);
+        assert_eq!(spans(&[band(252.05, true)], true), vec![(0.0, 252.05)]);
+        // From Word 2013 a gap of 18 pt (360 twips) holds text; 17.95 pt (359) doesn't.
+        assert_eq!(spans(&[band(18.0, true)], false), vec![(0.0, 18.0), (162.0, 468.0)]);
+        assert_eq!(spans(&[band(17.95, true)], false), vec![(161.95, 468.0)]);
+        assert_eq!(spans(&[band(306.0, true)], false), vec![(0.0, 306.0), (450.0, 468.0)]);
+        // A picture has no such rule: an 18 pt gap holds text in every mode.
+        assert_eq!(spans(&[band(18.0, false)], true), vec![(0.0, 18.0), (162.0, 468.0)]);
+        // Another object in a gap that holds text splits it into 18 pt lanes as usual,
+        // on either side of the frame.
+        let pic = Band { right: 90.0, ..band(0.0, false) };
+        let frame = Band { right: 198.0, ..band(108.0, true) };
+        assert_eq!(spans(&[pic, frame], true), vec![(90.0, 108.0), (198.0, 468.0)]);
+        let frame = Band { right: 90.0, ..band(0.0, true) };
+        let pic = Band { right: 198.0, ..band(108.0, false) };
+        assert_eq!(spans(&[frame, pic], true), vec![(90.0, 108.0), (198.0, 468.0)]);
+    }
+
+    /// A later span is checked against the word that reaches it, not the line's first
+    /// word (see `line_spans`): with a first word 30 pt wide, an 18 pt span after a wide
+    /// one is kept, but an 18 pt first span is not, and the word is checked against the
+    /// next span instead.
+    #[test]
+    fn a_later_span_is_not_checked_against_the_lines_first_word() {
+        let band = |left: f32, right: f32| Band { top: 0.0, bottom: 72.0, left, right, largest_only: false, poly: false, frame: false, column: 0.0 };
+        let spans = |bands: &[Band]| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 30.0, false).1;
+        assert_eq!(spans(&[band(200.0, 450.0)]), vec![(0.0, 200.0), (450.0, 468.0)]);
+        assert_eq!(spans(&[band(18.0, 200.0)]), vec![(200.0, 468.0)]);
+        assert_eq!(spans(&[band(18.0, 40.0), band(70.0, 450.0)]), vec![(40.0, 70.0), (450.0, 468.0)]);
     }
 
     #[test]
@@ -2135,6 +2248,7 @@ mod tests {
             right: 110.0,
             largest_only: false,
             poly: true,
+            frame: false,
             column: 0.0,
         }];
         // Word places a line beside a tight contour according to its vertical center, rather than
@@ -2510,6 +2624,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             leaders.extend((w > 0.0).then(|| TabLeaderPlace {
                 line: li as u32,
                 at: cl[k].end,
+                cluster: k as u32,
                 x: if rtl { xs[k] - w } else { xs[k] + advs[k] },
                 w,
                 style,
@@ -2535,7 +2650,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 frags.extend(cur.take());
                 let w = advs[k] - c.adv;
                 for x in crate::kashida::tatweels(&shaped.styles[c.style as usize], w) {
-                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
+                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, cluster: k as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
                 }
             }
             // Keep the next glyph at the clamped origin instead of letting
@@ -2573,7 +2688,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     },
                 ).max(1);
                 let gap = Some(([xs[k], xs[k] + advs[k]], adv, pitch));
-                let mut place = TabLeaderPlace { line: li as u32, at: c.start, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
+                let mut place = TabLeaderPlace { line: li as u32, at: c.start, cluster: k as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
                 let (x, text, extra) = place.on_page(0.0);
                 if !text.is_empty() {
                     place.x = x;
@@ -2616,10 +2731,13 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }
-                // Word underlines the entire tab advance, even at line end or under a leader.
+                // Word underlines, shades, highlights and strikes through the entire tab
+                // advance, even at line end or under a leader (printed tab-shade: a shaded,
+                // highlighted, underlined and struck tab each fill to the tab stop).
                 // An empty text range paints the decoration without shaping a tab glyph.
+                let st = &shaped.styles[c.style as usize];
                 if c.kind == Kind::Tab && !style_hidden && advs[k] > 0.0
-                    && !matches!(shaped.styles[c.style as usize].underline, Underline::None | Underline::Words)
+                    && (!matches!(st.underline, Underline::None | Underline::Words) || st.highlight.is_some() || st.strike || st.dstrike)
                 {
                     frags.push(Frag { line: li as u32, bytes: c.start..c.start, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
                 }
