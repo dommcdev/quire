@@ -189,6 +189,13 @@ pub fn measure_twips(v: &str) -> Option<i32> {
     v.parse::<f32>().ok().map(|n| n as i32)
 }
 
+/// A measure with a unit in EMUs, not rounded to twips first: Word cuts 5cm, 2834.6 twips, to 2834
+/// (`tdf166201_simplePosCM`).
+pub fn measure_emu(v: &str) -> Option<i64> {
+    let (v, k) = [("pt", 12_700.0), ("in", 914_400.0), ("cm", 360_000.0), ("mm", 36_000.0), ("pc", 152_400.0), ("pi", 152_400.0)].into_iter().find_map(|(u, k)| Some((v.trim().strip_suffix(u)?, k)))?;
+    v.trim().parse::<f64>().ok().map(|n| (n * k).round() as i64)
+}
+
 impl El {
     pub fn new(name: &str) -> El {
         El {

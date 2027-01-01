@@ -4337,7 +4337,7 @@ impl Reader<'_> {
             // ("10cm"), instead of the offsets; an alignment still wins (measured in Word).
             let simple = container.child("wp:simplePos").filter(|_| container.attr("simplePos").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
             if let Some(p) = simple {
-                let at = |n: &str| p.int(n).or_else(|| Some(crate::xml::measure_twips(p.attr(n)?)? as i64 * 635)).unwrap_or(0);
+                let at = |n: &str| p.int(n).or_else(|| crate::xml::measure_emu(p.attr(n)?)).unwrap_or(0);
                 if align_x.is_none() && pct_x.is_none() {
                     (rel_x, x) = (AnchorRel::Page, at("x"));
                 }

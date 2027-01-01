@@ -35,7 +35,7 @@ fn a_simple_position_counts_from_the_page() {
         for on in ["1", "true"] {
             let a = anchor(on, at, off);
             assert_eq!((a.rel_x, a.rel_y), (AnchorRel::Page, AnchorRel::Page));
-            assert!((a.x - 3_600_000).abs() < 700 && (a.y - 1_800_000).abs() < 700, "{}, {}", a.x, a.y);
+            assert_eq!((a.x, a.y), (3_600_000, 1_800_000));
             assert!(!a.layout_in_cell);
         }
         let a = anchor("0", at, off);
