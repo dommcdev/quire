@@ -662,11 +662,11 @@ impl Ctx<'_> {
         }
         // Like text with placed letters, it stands on whole dots, scaled by the page's size: a Symbol
         // bullet and the Calibri text beside it have one baseline in Word's PDFs (288 lines of 8 probes).
-        let baseline = if self.turned {
-            baseline
+        let (x, baseline) = if self.turned {
+            (x, baseline)
         } else {
-            let dot = to_dots(baseline) - st.rise();
-            self.page.1 - self.page.0.y(dot).parse::<f32>().unwrap_or_default() + st.shift
+            let (left, dot) = (self.page.0.x(to_dots(x)), to_dots(baseline) - st.rise());
+            (left.parse().unwrap_or(x), self.page.1 - self.page.0.y(dot).parse::<f32>().unwrap_or_default() + st.shift)
         };
         let runs = self.engine.shaper.glyph_runs(text, st);
         if st.fx.shadow.is_none_or(|s| !s.legacy) {
@@ -919,7 +919,7 @@ impl Ctx<'_> {
                 // An inkless space after the label keeps it a word of its own in the text layer
                 // ("1. Text", not "1.Text"), as in Word's PDFs.
                 if label.suffix != quire_model::numbering::Suffix::Nothing && !label.text.ends_with(char::is_whitespace) {
-                    self.text(s, " ", &label.style, pp.x + lx + label.width, baseline);
+                    self.text(s, " ", &label.style, pp.printed_x(lx + label.width, self.turned), baseline);
                 }
             }
             for (x, y, w, h, c, style) in quire_layout::char_border_edges(&pl, li) {
@@ -938,12 +938,12 @@ impl Ctx<'_> {
                     // Word prints leaders 32 characters at a time, even if their grid pitch
                     // equals the font advance (`docs/research/word-text.md`).
                     let starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
-                    if self.placed_text(s, &t, &st, pp.x + x, baseline, Advances::Step(pitch), &starts) {
+                    if self.placed_text(s, &t, &st, pp.printed_x(x, false), baseline, Advances::Step(pitch), &starts) {
                         continue;
                     }
                 }
                 st.letter_spacing += extra / st.scale_x;
-                self.text(s, &t, &st, pp.x + x, baseline);
+                self.text(s, &t, &st, pp.printed_x(x, self.turned), baseline);
             }
             let printed = printer.as_mut().map(|(p, _)| p.line(li));
             let marked = printed.as_ref().map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
@@ -960,7 +960,7 @@ impl Ctx<'_> {
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
-                let x = pp.x + f.x;
+                let x = pp.printed_x(f.x, self.turned);
                 let own = pl.clusters_of(f);
                 let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
                 if let Some(c) = st.highlight

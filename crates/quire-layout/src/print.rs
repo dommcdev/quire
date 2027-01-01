@@ -561,6 +561,12 @@ impl ParaPlace {
         dots_to_points(self.edge() + if beside { pl.dots_on_page(start) } else { dots(start) })
     }
 
+    /// Where text at `x` is printed that has no places of its own. Word rounds the column's edge and
+    /// the way from there one by one: 1417 and 3 twips are 591 dots, 1420 would be 592.
+    pub fn printed_x(&self, x: f32, turned: bool) -> f32 {
+        if turned { self.x + x } else { dots_to_points(self.edge() + dots(from_points(x))) }
+    }
+
     /// The text's left edge, in dots.
     pub fn edge(&self) -> i32 {
         dots(from_points(self.x))
@@ -575,7 +581,8 @@ impl ParaPlace {
 
     /// A text object's printed origin, or its layout origin if it was not placed.
     pub fn text_object_x(&self, line: Option<&PrintedLine>, object: u16, x: f32) -> f32 {
-        line.and_then(|p| p.fields.iter().find(|f| f.object == object)).map_or(self.x + x, |f| dots_to_points(self.edge() + f.x))
+        let Some(line) = line else { return self.x + x };
+        line.fields.iter().find(|f| f.object == object).map_or_else(|| self.printed_x(x, false), |f| dots_to_points(self.edge() + f.x))
     }
 
     /// Where cluster `k` of line `li` starts and ends on the page, in points: where it's printed, or was
