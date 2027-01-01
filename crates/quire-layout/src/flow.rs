@@ -4393,6 +4393,20 @@ struct Checkpoint {
     /// The page's floating tables, and what floats in its header and footer.
     placed_others: Vec<PlacedFloat>,
     line_num: u32,
+    blanks: Vec<usize>,
+    top: f32,
+    column_sep: bool,
+    overflowed: bool,
+    balancing: bool,
+    balance: Option<f32>,
+    own_excl: Vec<Excl>,
+    rooms: Vec<Excl>,
+    line_frame: Option<(usize, [f32; 2], f32)>,
+    table_tail_done: bool,
+    notice_h: f32,
+    footnotes_beneath_text: bool,
+    next_continuous: bool,
+    stopped_early: bool,
 }
 
 impl<'a> Paginator<'a> {
@@ -4597,6 +4611,20 @@ impl<'a> Paginator<'a> {
             placed_floats: self.placed_floats.clone(),
             placed_others: self.placed_others.clone(),
             line_num: self.line_num,
+            blanks: self.blanks.clone(),
+            top: self.top,
+            column_sep: self.column_sep,
+            overflowed: self.overflowed,
+            balancing: self.balancing,
+            balance: self.balance,
+            own_excl: self.own_excl.clone(),
+            rooms: self.rooms.clone(),
+            line_frame: self.line_frame,
+            table_tail_done: self.table_tail_done,
+            notice_h: self.notice_h,
+            footnotes_beneath_text: self.footnotes_beneath_text,
+            next_continuous: self.next_continuous,
+            stopped_early: self.stopped_early,
         }
     }
 
@@ -4638,6 +4666,20 @@ impl<'a> Paginator<'a> {
         self.placed_floats = c.placed_floats.clone();
         self.placed_others = c.placed_others.clone();
         self.line_num = c.line_num;
+        self.blanks = c.blanks.clone();
+        self.top = c.top;
+        self.column_sep = c.column_sep;
+        self.overflowed = c.overflowed;
+        self.balancing = c.balancing;
+        self.balance = c.balance;
+        self.own_excl = c.own_excl.clone();
+        self.rooms = c.rooms.clone();
+        self.line_frame = c.line_frame;
+        self.table_tail_done = c.table_tail_done;
+        self.notice_h = c.notice_h;
+        self.footnotes_beneath_text = c.footnotes_beneath_text;
+        self.next_continuous = c.next_continuous;
+        self.stopped_early = c.stopped_early;
         self.set_columns();
         *counter = c.counter.clone();
     }
@@ -5001,24 +5043,6 @@ impl<'a> Paginator<'a> {
     /// refers to the notes, so a reference in a later column moves text in the first.
     fn place_note_columns(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
-        let saved = (
-            self.next_number,
-            self.page_in_section,
-            self.blanks.len(),
-            self.top,
-            self.column_sep,
-            self.overflowed,
-            self.balancing,
-            self.balance,
-            self.own_excl.clone(),
-            self.rooms.clone(),
-            self.line_frame,
-            self.table_tail_done,
-            self.notice_h,
-            self.footnotes_beneath_text,
-            self.next_continuous,
-            self.stopped_early,
-        );
         let first_page = self.out.pages.len().saturating_sub(1);
         let mut reserve: Vec<f32> = Vec::new();
         let mut seen: Vec<Vec<f32>> = Vec::new();
@@ -5027,40 +5051,6 @@ impl<'a> Paginator<'a> {
             self.raised.retain(|r| r.0.block < range.start || r.0.page <= first_page);
             self.pushed.retain(|p| p.0 < range.start || p.0 >= range.end || p.1 <= first_page);
             self.start_from(&start, counter);
-            (
-                self.next_number,
-                self.page_in_section,
-                self.top,
-                self.column_sep,
-                self.overflowed,
-                self.balancing,
-                self.balance,
-                self.own_excl,
-                self.rooms,
-                self.line_frame,
-                self.table_tail_done,
-                self.notice_h,
-                self.footnotes_beneath_text,
-                self.next_continuous,
-                self.stopped_early,
-            ) = (
-                saved.0,
-                saved.1,
-                saved.3,
-                saved.4,
-                saved.5,
-                saved.6,
-                saved.7,
-                saved.8.clone(),
-                saved.9.clone(),
-                saved.10,
-                saved.11,
-                saved.12,
-                saved.13,
-                saved.14,
-                saved.15,
-            );
-            self.blanks.truncate(saved.2);
             self.note_reserve = reserve.clone();
             self.note_areas = Vec::new();
             self.note_trial = true;
