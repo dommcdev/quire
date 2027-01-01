@@ -2,6 +2,7 @@
 //! Add a `mod` line for a new file. Run one file with `cargo test -p quire-layout NAME::`.
 
 mod chinese_marks;
+mod column_rule;
 mod east_asian_dots;
 mod field_advance;
 mod html_autospacing;

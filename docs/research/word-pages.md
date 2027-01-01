@@ -253,6 +253,7 @@ Independent hidden exams (predictions saved before Word printed them; never seen
 
 - **Column edges:** Rule 18 of [plain text](word-text.md) (`dots(snap(margin) + Σ snap(width + space))`, confirmed across 156 `phase3-pages/col.json` cases).
 - **Unbalanced column flow:** Confirmed in mode 15 without keep/widow intervention (`wordtext.paginate` per column, dropping `before` at top of every column after column 1; 30/30 blind seed 9001).
+- **Separator line (`w:cols/@w:sep`):** 0.75 pt wide, centred in the gap between columns, each edge rounded to a 600 dpi dot by itself (six or seven dots wide), top and content bottom snapped to dots; drawn only up to the last column with text. All 16 drawn rules in the lab's `column-rule` prints (modes 11 and 15, gaps of 120 and 721 twips) fit, and the 16 single-column-used controls draw none. The same rule is used between footnote columns, unchecked there.
 - **Balanced columns before a continuous break:** Kept for a stronger model; exact 1-twip jump measurements are in `quire-corpus/sweep/own-pages/JUMP.md`.
 
 ---

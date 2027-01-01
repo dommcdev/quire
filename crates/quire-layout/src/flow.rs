@@ -5476,7 +5476,7 @@ impl<'a> Paginator<'a> {
         if section.column_sep {
             for pair in cols.windows(2) {
                 let x = left + units::twips_to_pt(pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
-                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
+                self.push(Self::column_rule(x, top, top + high));
             }
         }
         let (mut col, mut used) = (0, 0.0);
@@ -5693,6 +5693,19 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// The line between text columns: 0.75 pt wide, centred in the gap, with
+    /// each edge rounded to a printer dot by itself (six or seven dots), and
+    /// its top and bottom snapped to dots. All 16 drawn rules in the lab's
+    /// `column-rule` prints fit; the footnote-column line uses the same
+    /// rule, unchecked there.
+    fn column_rule(centre: f32, top: f32, bottom: f32) -> Item {
+        let dot = |pt: f32| quire_place::dots(quire_place::from_points(pt));
+        let to_pt = crate::print::dots_to_points;
+        let (l, r) = (dot(centre - 0.375), dot(centre + 0.375));
+        let (t, b) = (dot(top), dot(bottom));
+        Item::Line { x: to_pt(l), y: to_pt(t), w: to_pt(r - l), h: to_pt(b - t), color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: true }
+    }
+
     /// Draws vertical separator lines between columns when `w:cols/@w:sep` is enabled.
     fn finish_column_seps(&mut self) {
         // (Only up to the last column with text: measured in Word.)
@@ -5703,14 +5716,12 @@ impl<'a> Paginator<'a> {
         if end_y <= self.region_top {
             return;
         }
-        let y0 = self.region_top;
-        let h = end_y - y0;
         let xs: Vec<f32> = self.cols.windows(2).take(self.col).map(|w| {
             let (left, right) = if w[0].0 < w[1].0 { (w[0], w[1]) } else { (w[1], w[0]) };
             (left.0 + left.1 + right.0) / 2.0
         }).collect();
         for x in xs {
-            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: crate::print::Rule::Plain(BorderStyle::Single), grid: false });
+            self.push(Self::column_rule(x, self.region_top, end_y));
         }
     }
 
