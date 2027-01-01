@@ -897,6 +897,36 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
     let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
     let (ix0, ix1) = (x0 + inner(l, true), x1 - inner(r, false));
     let (iy0, iy1) = (y0 + inner(t, true), y1 - inner(b, false));
+    // Around a paragraph with all four sides, Word paints each corner as a
+    // square of its own, twice, and the bars and sides start after it
+    // (measured in Word: a box with sz=4 sides has squares at the corners
+    // twice each, then the top bar between them). Only simple sides are
+    // measured; compound, relief and dotted or dashed boxes keep the
+    // general path below.
+    if grid && between.is_none() {
+        if let [Some(l), Some(t), Some(r), Some(b)] = [l, t, r, b] {
+            let simple = |b: Border| compound(b).is_none() && relief(b).is_none()
+                && matches!(b.style.drawn(), BorderStyle::Single | BorderStyle::Thick);
+            if [l, t, r, b].into_iter().all(simple) {
+                let (lw, tw, rw, bw) = (width(l), width(t), width(r), width(b));
+                let mut rect = |x: f32, y: f32, w: f32, h: f32, b: Border| {
+                    if w > 0.0 && h > 0.0 {
+                        out.push(Item::Line { x, y, w, h, color: b.color.rgb().unwrap_or(Rgb::BLACK), style: crate::print::Rule::Plain(BorderStyle::Single), grid });
+                    }
+                };
+                for (y, h, bar) in [(y0, tw, t), (y1 - bw, bw, b)] {
+                    rect(x0, y, lw, h, bar);
+                    rect(x0, y, lw, h, bar);
+                    rect(x0 + lw, y, x1 - rw - (x0 + lw), h, bar);
+                    rect(x1 - rw, y, rw, h, bar);
+                    rect(x1 - rw, y, rw, h, bar);
+                }
+                rect(x0, y0 + tw, lw, y1 - bw - (y0 + tw), l);
+                rect(x1 - rw, y0 + tw, rw, y1 - bw - (y0 + tw), r);
+                return;
+            }
+        }
+    }
     let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, stroke: usize, corners: (f32, f32)| {
         let color = match (relief(b), b.color) {
             (Some(c), _) => c[stroke],
