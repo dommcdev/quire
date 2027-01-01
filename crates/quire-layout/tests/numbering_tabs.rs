@@ -47,3 +47,30 @@ fn direct_doc_tab_can_bypass_the_hanging_indent() {
         label.span
     );
 }
+
+fn label_style(format: NumFormat, level: impl FnOnce(&mut numbering::Level)) -> quire_layout::DrawStyle {
+    let mut doc = Document::default();
+    let mut lv = numbering::Level::new(0, format, "o", 720, 360);
+    level(&mut lv);
+    let num_id = Arc::make_mut(&mut doc.numbering).add_levels(vec![lv]);
+    let mut paragraph = Paragraph::new("Item", Arc::new(CharProps::default()));
+    paragraph.mark = Arc::new(CharProps { bold: Some(true), italic: Some(true), ..Default::default() });
+    paragraph.props.numbering = Some(Some(NumRef { num_id, level: 0 }));
+    doc.body.push(Block::para(paragraph));
+    let layout = Engine::new().layout(&doc);
+    let label = |item: &Item| match item {
+        Item::Para(p) => p.layout.label.as_ref().map(|(label, _)| label.style.clone()),
+        _ => None,
+    };
+    layout.pages[0].items.iter().find_map(label).unwrap()
+}
+
+/// Word prints a bullet upright and light under a bold italic mark (`b1b9c39ee234`, `af5275318898`),
+/// unless its level says otherwise (`74bc0f73e457`). A number takes both from the mark.
+#[test]
+fn a_bullet_is_bold_only_by_its_level() {
+    let look = |st: quire_layout::DrawStyle| (st.bold, st.italic);
+    assert_eq!(look(label_style(NumFormat::Bullet, |_| ())), (false, false));
+    assert_eq!(look(label_style(NumFormat::Bullet, |l| l.chars.bold = Some(true))), (true, false));
+    assert_eq!(look(label_style(NumFormat::Decimal, |_| ())), (true, true));
+}
