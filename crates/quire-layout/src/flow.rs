@@ -3658,7 +3658,7 @@ fn layout_unpaged_pass(
                     Some(_) => hi - size,
                     None => lo + off,
                 };
-                let x = float_table_x(f, fr.even, tw, tl.float_shift, fr.w, fr.ml, fr.mr, fr.ox, width);
+                let x = float_table_x(f, fr.even, tw, tl.float_shift, fr.w, fr.ml, fr.mr, fr.ox, width, legacy(doc));
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
@@ -8388,7 +8388,7 @@ impl<'a> Paginator<'a> {
         let floats = tl.float.clone();
         let width = tl.edges.last().copied().unwrap_or(0.0);
         let own_x = |s: &Self| match (&floats, s.out.pages.last()) {
-            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, s.side_margins().0, s.side_margins().1, s.col_x, s.col_w) - s.col_x,
+            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, s.side_margins().0, s.side_margins().1, s.col_x, s.col_w, legacy(s.doc)) - s.col_x,
             _ => tl.x,
         };
         // The text after a floating table goes on where this is: at the top of its last page.
@@ -9786,7 +9786,7 @@ impl<'a> Paginator<'a> {
             _ => s.y,
         };
         let lowest = |s: &Self, ph: f32| if f.v_anchor == AnchorRel::Paragraph { s.bottom } else { ph };
-        let mut x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
+        let mut x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w, legacy);
         let moves = no_overlap
             && self.clear_table([x, x + width], &heights, chunk_rows, y0, [highest(self, mt), lowest(self, ph)]).is_some_and(|c| c.0 != y0);
         // In Word 2013+ (compatMode >= 15), a page/margin-anchored floating table whose first row
@@ -9798,7 +9798,7 @@ impl<'a> Paginator<'a> {
             (pw, ph, mt, mb) = (page.w, page.h, page.margin_top, page.margin_bottom);
             (ml, mr) = self.side_margins();
             (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
-            x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
+            x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w, legacy);
         }
         let d = f.dist.map(pt);
         // How many rows go on this page, once the table has moved clear of another object.
@@ -10238,7 +10238,7 @@ fn starts_with_text(block: &Block) -> bool {
 /// alignment, Word places narrow tables in the corresponding page margin beside the text area
 /// (`ml - leftFromText - w` or `pw - mr + rightFromText`), falling back to the page edge when
 /// the table doesn't fit in the margin (measured in Word).
-fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32, ml: f32, mr: f32, col_x: f32, col_w: f32) -> f32 {
+fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32, ml: f32, mr: f32, col_x: f32, col_w: f32, legacy: bool) -> f32 {
     let pt = units::twips_to_pt;
     let (h0, h1) = match f.h_anchor {
         AnchorRel::Page => (0.0, pw),
@@ -10256,9 +10256,10 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
         match x_align {
             Some(PosAlign::Start) => (ml - pt(f.dist[0]) - tw).max(base),
             Some(PosAlign::End) => (pw - mr + pt(f.dist[1])).min(base),
-            // Placed by an offset from the page, it doesn't start off the page's left edge
-            // (measured in Word; random lab seed 1).
-            None => base.max(0.0),
+            // Placed by an offset from the page, from Word 2013 on it doesn't start off the
+            // page's left edge; before then it may (measured in Word; random lab seed 1 and
+            // `tdf80635_pageLeft`).
+            None if !legacy => base.max(0.0),
             _ => base,
         }
     } else {

@@ -22,10 +22,11 @@ doesn't, 5 documents with a different page count.
    are settled on the page its first part is on; the parts on later pages are not settled
    again for those pages' parity. The text beside each part wraps around that same edge
    (random lab seed 1, two documents splitting across pages).
-3. **Placed by an offset from the page, it doesn't start off the page's left edge.** A
-   negative `w:tblpX` with `w:horzAnchor="page"` starts at the page edge instead
-   (random lab seed 1). Not checked: an offset past the right edge, or a centred table
-   wider than the page.
+3. **Placed by an offset from the page, from Word 2013 on it doesn't start off the page's
+   left edge.** A negative `w:tblpX` with `w:horzAnchor="page"` starts at the page edge
+   instead in mode 15 (random lab seed 1); before Word 2013 it may start off the edge
+   (`tdf80635_pageLeft`, which the clamp at first broke). Not checked: an offset past the
+   right edge, or a centred table wider than the page.
 
 After these three (seed 1): 1,910 of 2,953 tokens right (64.7%), 50 of 91 tables wholly
 right, 26 of 72 documents exact, 9 missing tokens, 5 page-count mismatches. The remaining
