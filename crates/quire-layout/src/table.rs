@@ -1607,7 +1607,8 @@ fn layout_table_inner(
                         let own_r = own_r.or(if rtl { if c.col == 0 { borders.left } else { borders.inside_v } } else if end >= ncols { borders.right } else { borders.inside_v });
                         *cell = Some(Arc::new(CellShade {
                             offset: x + x0,
-                            borders: [edge_w(own_l), top_width, edge_w(own_r), bot_pad],
+                            borders: [edge_w(left), top_width, edge_w(right), bot_pad],
+                            own: [edge_w(own_l), edge_w(own_r)],
                             margins: [c.ml, m.top.map_or(margins.0, margin_high), c.mr, m.bottom.map_or(margins.2, margin_high)],
                             row_top: c.mt,
                             row_bottom: mb,

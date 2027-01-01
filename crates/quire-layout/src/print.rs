@@ -310,7 +310,9 @@ pub struct Bar {
 #[derive(Clone, Debug)]
 pub struct CellShade {
     pub(crate) offset: f32,
+    /// The winning shared borders; the box itself is inset by the cell's own.
     pub(crate) borders: [f32; 4],
+    pub(crate) own: [f32; 2],
     pub(crate) margins: [f32; 4],
     pub(crate) row_top: f32,
     pub(crate) row_bottom: f32,
@@ -344,8 +346,8 @@ impl CellShade {
         // prints at 548 (65.784 pt in tdf123757, 137.78 for tdf138093's second
         // cell), where rounding the f32 points gave 547. Mode 15 rounds that
         // half dot down (tdf109184).
-        let l = if self.old { grid(x + half(left)) } else { dot(x + half(left)) };
-        let r = dot(x + (w - half(right)));
+        let l = if self.old { grid(x + half(self.own[0])) } else { dot(x + half(self.own[0])) };
+        let r = dot(x + (w - half(self.own[1])));
         let content_top = dot(y + self.row_top);
         let content_bottom = dot(y + h - self.row_bottom - bottom);
         let mut bar = |l, r, t, b| {
@@ -360,12 +362,16 @@ impl CellShade {
         for &(t, b) in &self.lines {
             bar(text_l, text_r, dot(y + t), dot(y + b).min(content_bottom));
         }
+        // The thin strip above the box: from under the cell's own top border
+        // to where its text starts, however much of that room is margin and
+        // however much is a neighbour's taller border (probes cf-a8/cf-a11).
+        // The band below the text is the row's bottom margin, full cell width.
         let gap_start = dot(y) + ink(layout(top));
-        let top_end = if mt > 0.0 { content_top } else { dot(y) + dot(layout(top)) };
-        bar(origin + grid(self.offset) + ink(layout(left)) / 2,
-            origin + grid(self.offset + w) - (ink(layout(right)) + 1) / 2, gap_start, top_end);
-        let band_end = dot(y + h) - (dot(self.row_bottom + bottom + self.next_top) - dot(self.row_bottom));
-        bar(dot(x), dot(x + w), band_end - dot(self.row_bottom), band_end);
+        if mt > 0.0 || content_top - gap_start > 1 {
+            bar(origin + grid(self.offset) + ink(layout(left)) / 2,
+                origin + grid(self.offset + w) - (ink(layout(right)) + 1) / 2, gap_start, content_top);
+        }
+        bar(dot(x), dot(x + w), content_bottom, content_bottom + dot(self.row_bottom));
     }
 }
 
