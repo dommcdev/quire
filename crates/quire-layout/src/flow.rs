@@ -671,8 +671,12 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     } else {
         // The shading top is the line's highlight top (measured in Word: exact line spacing
         // 400/280 twips tops at dot 600/1151, where baseline minus ascent gave 601/1152).
-        let base = parts.baseline(quire_place::from_points(top), 0.0);
-        parts.highlight(quire_place::from_points(top), base, 0.0).0
+        // The space before the paragraph rounds with it, a border's room doesn't.
+        let before = (before_after[0] - join.top_pad).max(0.0);
+        let after = quire_place::from_points(if last && lines.len() == 1 { (before_after[1] - join.bottom_pad).max(0.0) } else { 0.0 });
+        let parts = quire_place::LineBox { before: quire_place::from_points(before), ..parts };
+        let top = quire_place::from_points(top - before);
+        parts.highlight(top, parts.baseline(top, after), after).0
     };
     // The border box's top rounds with the line's baseline parts, border room
     // included; shading's top does not (measured in Word).
@@ -680,7 +684,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         text_top
     } else {
         let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
-        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last { before_after[1] } else { 0.0 }));
+        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last && lines.len() == 1 { before_after[1] } else { 0.0 }));
         base - quire_place::dots(parts.ascent - parts.lead)
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));

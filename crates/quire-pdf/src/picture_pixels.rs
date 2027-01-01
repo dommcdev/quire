@@ -509,7 +509,7 @@ pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
         return jpeg_resample_info(source).map(|(size, _)| size);
     }
     if source.starts_with(b"\x89PNG") {
-        let mut decoder = png::Decoder::new(Cursor::new(source));
+        let decoder = png::Decoder::new(Cursor::new(source));
         let reader = decoder.read_info().ok()?;
         if reader.info().color_type == ColorType::Indexed {
             return None;
