@@ -1883,9 +1883,13 @@ fn floating_images(
         {
             let more = |size: f32| ((size / 0.75).round() * 0.75 - size).max(0.0);
             pad[2] = pad[2].max(more(w));
-            pad[3] = pad[3].max(more(h));
             effects[2] = effects[2].max(pad[2]);
-            effects[3] = effects[3].max(pad[3]);
+            // Below, only alignment takes it: a wrapped picture's bottom is its own height
+            // (a top-and-bottom wrapped 79.2pt picture in a .doc pushes no line down).
+            if a.align_y.is_some() {
+                pad[3] = pad[3].max(more(h));
+                effects[3] = effects[3].max(pad[3]);
+            }
         }
         // (One on its side is aligned by the box it takes then.)
         if on_side && a.align_x.is_some() {
