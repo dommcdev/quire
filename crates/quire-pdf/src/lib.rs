@@ -19,7 +19,7 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use placed::PlacedGlyph;
 use quire_layout::math::Piece;
-use quire_layout::print::{Advances, Bar, PrintedLine, Printer};
+use quire_layout::print::{Advances, Bar, PrintedLine, Printer, dots_to_points};
 use quire_layout::{DocLayout, DrawStyle, Engine, Frag, Item, ObjBox, ObjPlace, ParaPlace, Relief, TabLeaderPlace};
 use quire_layout::geom::{Contour, Curve};
 use quire_model::{Document as Doc, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
@@ -1019,6 +1019,13 @@ impl Ctx<'_> {
     /// A tab's leader, or the hyphen ending a line.
     fn leader(&mut self, s: &mut Surface, pp: &ParaPlace, l: &TabLeaderPlace, baseline: f32) {
         let mut st = pp.layout.shaped.styles[l.style as usize].clone();
+        // (The printed-cursor rule is measured left-to-right; right-to-left leaders keep
+        // the layout grid, which loses no dots there.)
+        if !self.turned && !pp.layout.geom.bidi && let Some((cursor, t, advances, starts)) = l.printed(pp.edge(), pp.layout.printed(l.line as usize)) {
+            if self.placed_text(s, &t, &st, dots_to_points(cursor), baseline, Advances::Each(&advances), &starts) {
+                return;
+            }
+        }
         let (x, t, extra) = l.on_page(pp.x);
         if !self.turned && let Some(pitch) = l.pitch() {
             // Word prints leaders 32 characters at a time, even if their grid pitch
