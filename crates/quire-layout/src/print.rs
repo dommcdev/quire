@@ -264,7 +264,6 @@ pub struct Bar {
 #[derive(Clone, Debug)]
 pub struct CellShade {
     pub(crate) offset: f32,
-    pub(crate) grid_shift: f32,
     pub(crate) borders: [f32; 4],
     pub(crate) margins: [f32; 4],
     pub(crate) row_top: f32,
@@ -292,8 +291,6 @@ impl CellShade {
         let layout = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32));
         let half = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32 / 2));
         let origin = dot(x - self.offset);
-        let offset = self.offset + self.grid_shift;
-        let x = x + self.grid_shift;
         let l = dot(x + half(left));
         let r = dot(x + (w - half(right)));
         let content_top = dot(y + self.row_top);
@@ -312,8 +309,8 @@ impl CellShade {
         }
         let gap_start = dot(y) + ink(layout(top));
         let top_end = if mt > 0.0 { content_top } else { dot(y) + dot(layout(top)) };
-        bar(origin + grid(offset) + ink(layout(left)) / 2,
-            origin + grid(offset + w) - (ink(layout(right)) + 1) / 2, gap_start, top_end);
+        bar(origin + grid(self.offset) + ink(layout(left)) / 2,
+            origin + grid(self.offset + w) - (ink(layout(right)) + 1) / 2, gap_start, top_end);
         let band_end = dot(y + h) - (dot(self.row_bottom + bottom + self.next_top) - dot(self.row_bottom));
         bar(dot(x), dot(x + w), band_end - dot(self.row_bottom), band_end);
     }

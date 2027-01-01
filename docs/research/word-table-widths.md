@@ -34,7 +34,7 @@ Works for negative `F`; old right uses the first cell's left margin even with a 
 
 ## Single borders: horizontal positions
 
-For cell `i`, let `l = ceil(B_left/2)` (outer left border), `r = floor(B_right/2)`, cell left border `B_cell`, `q_i = floor(B_cell/2)`, cell margins `m_i`, `L_i = max(m_i, q_i)`, combined pad `P_i = max(m_left+m_right, floor((B_left+B_right)/2))`, `R_i = P_i − L_i`. The cell content width is `dot(W_i − P_i)`.
+For cell `i`, let `l = ceil(B_left/2)` (outer left border), `r = floor(B_right/2)`, cell left border `B_cell`, `q_i = floor(B_cell/2)`, cell margins `m_i`, `L_i = max(m_i, q_i)`, combined pad `P_i = max(m_left+m_right, floor((B_left+B_right)/2))`, `R_i = P_i − L_i`. The cell content width is `dot(W_i − P_i)`. `B` itself is cut to whole twips: 1/8 pt is 2 (`b5b852dd77c7`, text beside `sz=1` borders). Word's saved grid in `4ffe43ac1132` (2579 and 6904 for 1360 and 3640 of 5236 fiftieths of a percent) confirms that percent widths leave out both halves rounded up, and whole-twip columns with merged cells.
 
 **Confirmed** in 1/4096 pt, then converted to dots once (add page-margin fine units first; exact 600 dots at 1440 twips). The last pair is **split**: `U(L_i − q_i) + U(q_i)`, not `U(L_i)`. With `X_i` grid offset and `A` text area, `F = A − sum(grid)`:
 

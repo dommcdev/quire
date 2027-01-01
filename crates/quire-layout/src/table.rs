@@ -831,9 +831,17 @@ fn layout_table_inner(
     let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
     let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
     let bwidth = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width);
-    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { bwidth(first_left) / 2.0 };
+    // The halves of a border at the left and the right (measured in Word).
+    let halves = |b: Option<Border>| {
+        let width = bwidth(b);
+        if cell_sp.is_some() {
+            return (width / 2.0, width / 2.0);
+        }
+        half_twips(width)
+    };
+    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { halves(first_left).0 };
     let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
-    let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(1.0);
+    let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { halves(first_left).0 + halves(last_right).0 }).max(1.0);
     // Before Word 2013 the spacing and the borders outside the outer cells come on top of the width
     // (measured in Word).
     let outside_w = if legacy { cell_sp.map_or(0.0, |sp| 4.0 * sp + edge_w(first_left) + edge_w(last_right)) } else { 0.0 };
@@ -842,7 +850,7 @@ fn layout_table_inner(
     let whole = || {
         let own = |c: Option<&Cell>, side: fn(&Margins) -> Option<i32>, table: f32| c.and_then(|c| side(&c.props.margins)).map_or(table, side_margin);
         let cells = t.rows.first().map(|r| &r.cells);
-        let half = |b| if cell_sp.is_some() { 0.0 } else { bwidth(b) / 2.0 };
+        let half = |b| if cell_sp.is_some() { 0.0 } else { halves(b).0 };
         let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(half(first_left));
         let right = own(cells.and_then(|c| c.last()), |m| m.right, margins.3).max(half(last_right));
         if legacy { (avail + left + right + outside_w).max(1.0) } else { room_for_grid + pos_indent }
@@ -884,13 +892,12 @@ fn layout_table_inner(
             && (widths().all(|w| w.kind == WidthType::Dxa && w.w > 0)
                 || t.grid.len() == ncols && widths().all(|w| w == TblWidth::default()))
     };
-    // The measured text-width and balancing rules cover rectangular
-    // inline tables. Spans and objects add their own width requests.
+    // Columns are whole twips (measured in rectangular inline tables). Spans, rotated text, objects and
+    // cells that don't wrap add width requests of their own, which aren't measured.
     let measured = !fixed && cell_sp.is_none() && !nested && float.is_none() && marked.is_none()
         && t.rows.iter().all(|row| {
             row.cells.len() == ncols && row.cells.iter().all(|cell| {
-                cell.span() == 1 && cell.props.v_merge == VMerge::None
-                    && cell.props.text_dir == TextDirection::Horizontal && !no_wrap(cell)
+                cell.span() == 1 && cell.props.text_dir == TextDirection::Horizontal && !no_wrap(cell)
                     && cell.blocks.iter().all(|b| matches!(b, Block::Para(p) if p.objects.is_empty()))
             })
         });
@@ -1030,7 +1037,7 @@ fn layout_table_inner(
         && cell_sp.is_none()
     {
         // From Word 2013 on its borders are inside (measured in Word).
-        let (left, right) = (bwidth(first_left) / 2.0, bwidth(last_right) / 2.0);
+        let (left, right) = (halves(first_left).0, halves(last_right).1);
         match f.x_align {
             Some(PosAlign::Center) => (left - right) / 2.0,
             Some(PosAlign::End | PosAlign::Outside) => -right,
@@ -1044,7 +1051,7 @@ fn layout_table_inner(
         // From Word 2013 on that's halfway between where it'd be at the left and at the right
         // (measured in Word).
         Some(Align::Center) if !old => {
-            (avail - width) / 2.0 + (if rtl { 0.0 } else { bwidth(first_left) } - bwidth(if rtl { first_left } else { last_right })) / 4.0
+            (avail - width) / 2.0 + (if rtl { 0.0 } else { halves(first_left).0 } - halves(if rtl { first_left } else { last_right }).1) / 2.0
         }
         // A table wider than the text area runs past its margins (measured in Word).
         Some(Align::Center) => (avail - width) / 2.0,
@@ -1052,7 +1059,7 @@ fn layout_table_inner(
         // with the last cell's margin (measured with unequal left/right borders).
         // From then on Word aligns the outside of the right border.
         Some(Align::Right) => {
-            avail - width + if legacy { last_mr + first_sep_shift } else if old { 0.0 } else { -bwidth(last_right) / 2.0 }
+            avail - width + if legacy { last_mr + first_sep_shift } else if old { 0.0 } else { -halves(last_right).1 }
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places a top-level table's
         // first cell's text, so its border sits one cell margin further left; from 15 on (and for
@@ -1541,15 +1548,8 @@ fn layout_table_inner(
                     {
                         let m = t.rows[ri].cells[ci].props.margins;
                         let top_width = cell_tops().map(|(_, b)| edge_w(*b)).fold(0.0, f32::max);
-                        let grid_shift = if edge_s > 0.0 {
-                            let twips = (edge_s * 40.0) as i32;
-                            pt((twips + 1) / 2) - edge_s
-                        } else {
-                            0.0
-                        };
                         *cell = Some(Arc::new(CellShade {
                             offset: x + x0,
-                            grid_shift,
                             borders: [edge_w(left), top_width, edge_w(right), bot_pad],
                             margins: [c.ml, m.top.map_or(margins.0, high), c.mr, m.bottom.map_or(margins.2, high)],
                             row_top: c.mt,
@@ -2177,6 +2177,13 @@ pub(crate) fn edge_width(b: Border) -> f32 {
     compound(b).map_or_else(|| b.width_pt(), |parts| parts.iter().sum())
 }
 
+/// The halves of a border in whole twips, the larger one first. Borders too are whole twips: one
+/// of 1/8 pt is 2 (measured in Word).
+fn half_twips(width: f32) -> (f32, f32) {
+    let twips = (width * 20.0 + 0.01) as i32;
+    (units::twips_to_pt((twips + 1) / 2), units::twips_to_pt(twips / 2))
+}
+
 fn stripe_count(style: BorderStyle) -> Option<i32> {
     match style {
         BorderStyle::Double => Some(2),
@@ -2260,7 +2267,7 @@ fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders
             let right = if i + 1 < cells.len() { edge(i + 1) } else { half(cells[i].1.or(borders.right)) };
             let m = cell.props.margins;
             let ml = m.left.map_or(margins.1, side_margin);
-            let own = ml.max(half(own));
+            let own = ml.max(half_twips(2.0 * half(own)).1);
             (own, m.right.map_or(margins.3, side_margin).max(right) + ml.max(left) - own)
         });
         pads.collect()
@@ -2874,4 +2881,16 @@ fn no_wrap(cell: &Cell) -> bool {
     cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| {
         !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borders_are_halved_in_whole_twips() {
+        // 1/8, 1/4, 1/2 and 3/4 pt, as the text beside them starts in Word.
+        let halves = [0.125, 0.25, 0.5, 0.75].map(half_twips).map(|(l, r)| ((l * 20.0).round(), (r * 20.0).round()));
+        assert_eq!(halves, [(1.0, 1.0), (3.0, 2.0), (5.0, 5.0), (8.0, 7.0)]);
+    }
 }
