@@ -2764,6 +2764,63 @@ fn side_shift(d: &Drawing, a: &Anchor) -> [f32; 2] {
     [by_offset(a.align_x.is_some() || a.pct_x.is_some(), shift(a.x, 1)), by_offset(a.align_y.is_some() || a.pct_y.is_some(), shift(a.y, -1))]
 }
 
+/// The height a text box fitted to its text (`a:spAutoFit`) takes at box width `pw`: its laid-out
+/// text plus its top and bottom insets, in whole twips.
+fn fitted_box_height(eng: &mut Engine, doc: &Document, part: &ShapePart, pw: f32) -> f32 {
+    let ins = part.text_room();
+    let iw = (pw - ins[0] - ins[2]).max(4.0);
+    let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
+    ((th + ins[1] + ins[3]) * 20.0).round() / 20.0
+}
+
+/// An in-line drawing with every box fitted to its text (`a:spAutoFit`) at the height Word gives
+/// it, the whole drawing as tall as its parts then reach (`probe-autofit-inline`: a 15 pt box with
+/// three lines takes 58.9 pt of its line; `probe-autofit-after`: a group stored 200 pt tall with
+/// fitted boxes of 58.9 and 24.95 pt takes 58.9 pt, so the next paragraph follows at once).
+/// `None` when nothing is fitted or nothing changes. A floating drawing is fitted where it is
+/// placed instead, since its anchor and wrapping move with it.
+pub(crate) fn fitted_inline(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>) -> Option<Arc<Drawing>> {
+    if d.anchor.is_some() || d.parts.first().is_some_and(|p| p.effects.canvas.is_some()) {
+        return None;
+    }
+    let chains = eng.chains.clone();
+    let fits = |p: &ShapePart| p.effects.auto_fit_height && p.rot == 0.0 && p.text_rot == 0.0 && !p.text.is_empty() && !chains.linked(p);
+    if !d.parts.iter().any(fits) {
+        return None;
+    }
+    let (w, h) = d.size();
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let mut g = (**d).clone();
+    let mut changed = false;
+    for part in &mut g.parts {
+        if fits(part) {
+            let need = fitted_box_height(eng, doc, part, w * part.rect[2]);
+            if (need - part.rect[3] * h).abs() > 0.01 {
+                part.rect[3] = need / h;
+                changed = true;
+            }
+        }
+    }
+    // The drawing is as tall as its parts reach, from the highest to the lowest.
+    let top = g.parts.iter().map(|p| p.rect[1] * h).fold(f32::INFINITY, f32::min);
+    let bottom = g.parts.iter().map(|p| (p.rect[1] + p.rect[3]) * h).fold(f32::NEG_INFINITY, f32::max);
+    let new_h = ((bottom - top) * 20.0).round() / 20.0;
+    if new_h <= 0.0 {
+        return None;
+    }
+    if changed && ((new_h - h).abs() > 0.01 || top.abs() > 0.01) {
+        for part in &mut g.parts {
+            part.rect[1] = (part.rect[1] * h - top) / new_h;
+            part.rect[3] = part.rect[3] * h / new_h;
+        }
+        g.cy = units::pt_to_emu(new_h);
+        changed = true;
+    }
+    changed.then(|| Arc::new(g))
+}
+
 /// A drawing at `(x, y)` with each part's text laid out inside it.
 pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, layer: (bool, u32)) -> Item {
     if let Some(size) = d.parts.first().and_then(|p| p.effects.canvas) {
@@ -3145,6 +3202,8 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             continue;
         }
         // Inside the room its effects take (`pad`).
+        let fitted = eng.fitted_drawing(doc, para.rev, o.index as usize, d);
+        let d = fitted.as_ref().unwrap_or(d);
         let pad = eng.shaper.drawing_pad(doc, d);
         let (mut dx, mut dy) = (pad[0], -pad[3]);
         // Word 2007 mode moves a shape by that room twice (measured in Word).

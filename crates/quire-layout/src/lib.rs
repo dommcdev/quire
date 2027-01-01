@@ -1072,6 +1072,9 @@ pub struct Engine {
     pub(crate) column: f32,
     pub(crate) chains: Arc<linked::Chains>,
     div_edges: FxHashMap<u64, divs::Edges>,
+    /// In-line drawings with their text boxes fitted to their text, by paragraph revision,
+    /// object place and styles revision.
+    fitted: FxHashMap<(u64, usize, u64), Option<Arc<Drawing>>>,
     /// The page whose header or footer is being laid out, for the fields in its text boxes: its
     /// number, the number of pages and its chapter as text, and the rest.
     pub(crate) printed: Option<([String; 3], fields::PageInfo<'static>)>,
@@ -1106,6 +1109,7 @@ impl Engine {
         Engine {
             chains: Default::default(),
             div_edges: FxHashMap::default(),
+            fitted: FxHashMap::default(),
             printed: None,
             joined: None,
             shaper,
@@ -1132,12 +1136,30 @@ impl Engine {
     pub fn clear_cache(&mut self) {
         self.shaped.clear();
         self.broken.clear();
+        self.fitted.clear();
         self.fn_labels.clear();
         self.en_labels.clear();
         self.note_labels_hash = 0;
         self.field_state.clear();
         self.generation = 0;
         self.last_shaped = 0;
+    }
+
+    /// An in-line drawing with its text boxes fitted to their text, cached by the paragraph
+    /// holding it; `None` when nothing is fitted or nothing changes.
+    pub(crate) fn fitted_drawing(&mut self, doc: &Document, rev: u64, index: usize, d: &Arc<Drawing>) -> Option<Arc<Drawing>> {
+        if d.anchor.is_some() || !d.parts.iter().any(|p| p.effects.auto_fit_height) {
+            return None;
+        }
+        let key = (rev, index, doc.styles_rev);
+        match self.fitted.get(&key) {
+            Some(f) => f.clone(),
+            None => {
+                let f = flow::fitted_inline(self, doc, d);
+                self.fitted.insert(key, f.clone());
+                f
+            }
+        }
     }
 
     /// Lays out a paragraph at `width`, using caches.
@@ -1207,6 +1229,31 @@ impl Engine {
         grid: DocGrid,
         wrap_room: [f32; 2],
     ) -> Arc<ParaLayout> {
+        // An in-line drawing whose text boxes are fitted to their text (`a:spAutoFit`) is laid
+        // out at the height Word gives it, so its line and what follows move with it.
+        let fitted_para;
+        let para = if self.joined.as_ref().is_none_or(|(rev, _)| *rev != para.rev)
+            && para.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.anchor.is_none() && d.parts.iter().any(|p| p.effects.auto_fit_height)))
+        {
+            let mut p = para.clone();
+            let mut changed = false;
+            for (k, obj) in p.objects.iter_mut().enumerate() {
+                let Inline::Shape(d) = obj else { continue };
+                if let Some(f) = self.fitted_drawing(doc, para.rev, k, &d.clone()) {
+                    *d = f;
+                    changed = true;
+                }
+            }
+            if changed {
+                p.rev ^= 0x9e37_79b9_7f4a_7c15;
+                fitted_para = p;
+                &fitted_para
+            } else {
+                para
+            }
+        } else {
+            para
+        };
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
         let printed = if has_any_field && page_info.is_none() { self.printed.clone() } else { None };

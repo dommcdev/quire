@@ -84,12 +84,25 @@ Synthetic documents printed in Word (`probe-*` in the lab folder), mode 15:
 - **A grouped picture's box is exact, not snapped to dots.** `probe-group-pic`:
   ten pictures at EMU offsets print at the exact EMU-to-point places (78.74 pt
   wide and so on), sharing the dominant pixel size of the largest use.
-- **`a:spAutoFit` in a group refits the box to its text.** `probe-group-autofit`:
-  a 15 pt tall box with three lines grows to 58.9 pt; a 150 pt box with one line
-  shrinks to 24.95 pt; a `noAutofit` neighbour stays 15 pt. Built for boxes in a group; whether the
-group's own extent or wrapping changes is not yet checked.
+- **`a:spAutoFit` refits the box to its text, and an in-line drawing to its
+  boxes.** `probe-group-autofit`: a 15 pt tall box with three lines grows to
+  58.9 pt; a 150 pt box with one line shrinks to 24.95 pt; a `noAutofit`
+  neighbour stays 15 pt. `probe-autofit-inline`: a lone in-line 15 pt box with
+  three lines takes 58.9 pt of its line. `probe-autofit-after`: an in-line
+  group stored 200 pt tall whose fitted boxes reach 58.9 and 24.95 pt takes
+  58.9 pt, so the following paragraph comes at once. Built for boxes in a
+  group and for in-line drawings; a floating group's extent and wrapping after
+  refitting are not yet checked.
 - **The empty picture's pixel count is still not a rule.** `probe-empty-sizes`:
   widths 720/1000/1440/1619/1620/1621/2000/2880 twips print
   99/138/200/224/225/225/277/400 pixels; heights 360/395/396/397/720 print
   49/55/55/55/100. `probe-empty-pos`: 1620x396 twips prints 225x55 at all 21
-  places tried. Neither `floor(twips/7.2)` nor `(5*twips-1)/36` fits all sides.
+  places tried. `probe-empty-w2`: widths 600/660/700/710/719/720/721/730/760/
+  800/1440/2880 twips print 83/91/97/98/99/99/99/101/105/110/199/399 pixels,
+  and the same 360-twip height prints 49 or 50 pixels depending on the row.
+  `probe-empty-w720pos`: 720 twips prints 100 pixels at eleven of twelve left
+  offsets and 99 at one. `probe-empty-h2`: heights 300/340/359/360/361/380/
+  420/720 twips print 41/47/49/49/49/52/58/99 pixels. The same nominal box
+  prints different counts in different documents, so the count comes out of
+  Word's own arithmetic on the way to the page, not from the box size alone.
+  Neither `floor(twips/7.2)` nor `(5*twips-1)/36` fits all sides.
