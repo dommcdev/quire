@@ -790,13 +790,11 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     };
     let left_inner = l_dot - room(b.left) - gap(b.left);
     let mut right_inner = r_dot + room(b.right) + gap(b.right);
-    // Shading fills the border space on the top, right and bottom, but not on the left
-    // unless there is a right border too: with only a left border (or left with top or
-    // bottom) it stops the side room from the text however wide the space, and the
-    // border stands outside it; with both side borders it fills both spaces (printed
-    // para-shade-gap.docx, para-shade-gap2.docx, para-shade-gap-allfour.docx and
-    // para-shade-gap-sides.docx, spaces 0-31, mode 11 and 15 alike).
-    let mut shade_left = if r.is_some() { left_inner } else { l_dot - room(b.left) };
+    // Shading fills the border space on the top, right and bottom. Beside a left border it reaches
+    // as far out as the *right* border's space, whatever the left one's, and with only one of the
+    // two it stays at the text's side room (measured in Word: all shaded paragraphs of `p58.py`
+    // with 15 combinations of borders, and `para-shade-gap*.docx`).
+    let mut shade_left = l_dot - room(b.left) - if b.left.is_some() { gap(b.right) } else { 0 };
     if let Some(h_space) = framed {
         // The frame's horizontal space clips a borderless side's room (measured in Word).
         if takes_room(b.left).is_none() {
