@@ -15,7 +15,7 @@ As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exac
 ## Where the notes are
 
 - Line and page breaks: `../quire-corpus/sweep/sw-flow/causes.tsv` sorts every document that breaks elsewhere than in Word (89 left), and `HANDOFF.md` there says what to take next.
-- GitHub issues 2 to 6 are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders.
+- GitHub issues 5 (pictures), 11 (table lines), 12 (pixels only), 13 (fills) and 14 (line breaks) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Its first four pull requests were merged without changes on 1 January 2027, after a full check of each rule.
 - What the builders stopped on 31 December left for later: `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-damaged` never got anywhere.
 
 ## Next, by number of documents
@@ -23,8 +23,8 @@ As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exac
 Documents where only this is wrong, so fixing it makes them exact:
 
 - [ ] **Letters** (122): the space between letters. Then line starts (25, and 33 with both).
-- [ ] **Table lines** (67): paragraph borders, cell shading, joins, theme colours.
-- [ ] **Pixels only** (56): same layout, different pixels. Not sorted by cause yet.
+- [ ] **Table lines** (81): paragraph borders, cell shading, joins, theme colours.
+- [ ] **Pixels only** (94): same layout, different pixels. Not sorted by cause yet.
 - [ ] **Pictures** (about 60, for content or position): cropped and small pictures that Word shrinks, wrapping, text boxes. Rules are in [word-images.md](docs/research/word-images.md).
 - [ ] **Line heights and spacing** (16, and more together with others).
 
