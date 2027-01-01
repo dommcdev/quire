@@ -3870,14 +3870,28 @@ fn inner_around(row: &crate::table::RowOut, y: f32, depth: usize) -> (f32, f32) 
 }
 
 /// The space needed for the first remaining block in each cell.
-fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32, f32)], from: f32) -> Option<f32> {
+fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32, f32)], from: f32, cell_depth: usize) -> Option<f32> {
     let mut seen_cell = None;
     let mut height: Option<f32> = None;
     for &(cell, top, bottom) in blocks {
         // An oversized keepLines block may already have started on the previous
         // page. Its remaining lines still need room below a repeated header.
         if seen_cell != Some(cell) && (top >= from - EPS || from > EPS && bottom > from + EPS) {
-            let need = bottom - from + inner_around(row, bottom, 0).0;
+            // Text lowered by vertical alignment in a merged cell starts at
+            // the top of the part on the page when the row splits, so the
+            // alignment gap in the whole span is not room the first part
+            // needs (measured in Word; research word-row-splits rules 9, 11).
+            let lowered = if from > EPS { 0.0 } else { row.items.iter().enumerate().find_map(|(idx, it)| match it {
+                Item::Para(p) if p.path.get(cell_depth) == Some(&cell) && p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().any(|l| (p.oy + l.top - top).abs() <= EPS) => {
+                    let above = row.items.iter().any(|o| match o {
+                        Item::Para(q) => q.path.get(cell_depth) == Some(&cell) && q.layout.lines[q.lines.start as usize..q.lines.end as usize].iter().any(|l| q.oy + l.top < top - EPS),
+                        _ => false,
+                    });
+                    (!above && row.held.iter().any(|h| h.rows > 1 && h.items.contains(&idx))).then(|| (top - from - row.margins.0 - p.layout.geom.before).max(0.0))
+                }
+                _ => None,
+            }).unwrap_or(0.0) };
+            let need = bottom - from - lowered + inner_around(row, bottom, 0).0;
             height = Some(height.map_or(need, |h| h.max(need)));
             seen_cell = Some(cell);
         }
@@ -3895,7 +3909,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     let row = raised.as_ref().unwrap_or(row);
     // (Below the lines goes the row's bottom margin; its height is for the text between margins and
     // below its top border.)
-    let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
+    let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0, cell_depth).map_or(row.height, |h| h + row.margins.1 + row.spacing);
     let specified = if props.specified_height().is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
@@ -7444,7 +7458,7 @@ impl<'a> Paginator<'a> {
                     } else if legacy(doc) && props.specified_height().is_some() {
                         let raised = row.raised(doc);
                         let row = raised.as_ref().unwrap_or(row);
-                        table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0)
+                        table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0, cell_depth)
                             .map_or(min_h, |h| h + row.margins.1 + row.spacing)
                     } else {
                         min_h
@@ -7848,7 +7862,7 @@ impl<'a> Paginator<'a> {
                                         Item::Para(pp) => pp.layout.lines.get(pp.lines.start as usize).map(|l| l.height),
                                         _ => None,
                                     })).reduce(f32::max);
-                                    table_row_first_lines_height(row, &blocks, cut_y)
+                                    table_row_first_lines_height(row, &blocks, cut_y, cell_depth)
                                         .map(|h| h + margin_b)
                                         .or_else(|| held_line.map(|h| h + margin_b))
                                         .unwrap_or(remaining_h)
