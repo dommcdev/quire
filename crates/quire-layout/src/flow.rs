@@ -7367,8 +7367,13 @@ impl<'a> Paginator<'a> {
                     self.row_notes(&row.items, &row_blocks(true, doc, row, cell_depth)).iter().filter(|n| n.0 < min_part - EPS).map(|n| n.2).collect()
                 };
                 let first_h = |s: &Self, eng: &mut Engine| if first.is_empty() { 0.0 } else { (s.notes_need(eng, &first) - s.footnote_h).max(0.0) };
+                // A row of exact height never splits, however tall (measured in
+                // Word; research word-row-splits rule 8).
                 let can_split_row = |s: &Self, row: &crate::table::RowOut, extra: f32| {
                     let avail = s.bottom - s.y - close_w;
+                    if matches!(props.specified_height(), Some((_, HeightRule::Exact))) {
+                        return false;
+                    }
                     if inline_header {
                         min_h < row.height - EPS && min_h <= avail - s.footnote_h - extra + EPS
                     } else {
