@@ -529,7 +529,7 @@ impl ParaLayout {
 
     /// The two indents round to 1/4096 pt independently, then to dots together.
     fn indent(&self, li: usize) -> f64 {
-        snap(from_points(self.geom.left)) + if li == self.lead { snap(from_points(self.geom.first)) } else { 0.0 }
+        snap(from_points(if self.geom.bidi { self.geom.right } else { self.geom.left })) + if li == self.lead { snap(from_points(self.geom.first)) } else { 0.0 }
     }
 
     fn marker_start(&self, x: f32) -> f64 {
@@ -559,8 +559,8 @@ impl ParaLayout {
 impl ParaPlace {
     /// The label, like the text beside it, is printed relative to the rounded column edge.
     pub fn marker_x(&self, x: f32, turned: bool) -> f32 {
-        if turned {
-            return self.x + x;
+        if turned || self.layout.geom.bidi {
+            return self.printed_x(x, turned);
         }
         let (pl, start) = (&self.layout, self.layout.marker_start(x));
         let beside = pl.lane(pl.lead, x).is_some_and(|s| s.0.is_finite());
@@ -570,12 +570,19 @@ impl ParaPlace {
     /// Where text at `x` is printed that has no places of its own. Word rounds the column's edge and
     /// the way from there one by one: 1417 and 3 twips are 591 dots, 1420 would be 592.
     pub fn printed_x(&self, x: f32, turned: bool) -> f32 {
-        if turned { self.x + x } else { dots_to_points(self.edge() + dots(from_points(x))) }
+        let pl = &self.layout;
+        match turned {
+            true => self.x + x,
+            _ if pl.geom.bidi => dots_to_points(self.edge() + dots(from_points(pl.width)) - dots(from_points(pl.width - x))),
+            _ => dots_to_points(self.edge() + dots(from_points(x))),
+        }
     }
 
-    /// The text's left edge, in dots.
+    /// The text's left edge, in dots. Right-to-left paragraphs are counted from the right one. Word mirrors
+    /// the page for them, and a dot with it: they all start one dot right of the edge (measured in 9 documents).
     pub fn edge(&self) -> i32 {
-        dots(from_points(self.x))
+        let pl = &self.layout;
+        if pl.geom.bidi { dots(from_points(self.x) + from_points(pl.width)) - dots(from_points(pl.width)) + 1 } else { dots(from_points(self.x)) }
     }
 
     /// The advances its line gave the letters of a field's words.
@@ -770,6 +777,7 @@ impl<'a> Printer<'a> {
         let pl = self.layout;
         let (sh, geom, line) = (&pl.shaped, &pl.geom, &pl.lines[li]);
         let cl = &sh.clusters;
+        let align = geom.align.mirrored(geom.bidi);
         let range = line.clusters.start as usize..line.clusters.end as usize;
         let at = |x: f32| pl.dots_at(li, x);
         let mut out = PrintedLine {
@@ -779,7 +787,15 @@ impl<'a> Printer<'a> {
             glyphs: Vec::new(),
             fields: Vec::new(),
         };
-        if geom.bidi || cl[range.clone()].iter().any(|c| c.level != 0) {
+        // Right to left, the line starts at its right edge. Of its text only letters that read from left to
+        // right have been measured, where nothing else is on the line.
+        let shown = if geom.bidi { pl.visible_end(li) } else { range.end };
+        let unmeasured = |c: &crate::shape::Cluster| match c.kind {
+            Kind::Object(_) => geom.bidi && c.adv != 0.0,
+            Kind::Tab if geom.bidi => false,
+            _ => c.level % 2 != 0 || !geom.bidi && c.level != 0,
+        };
+        if geom.bidi && !line.beside.is_empty() || cl[range.start..shown].iter().any(unmeasured) {
             return out;
         }
         // Its letters, in pieces between tabs, objects and what isn't printed by the rules.
@@ -792,9 +808,9 @@ impl<'a> Printer<'a> {
         let mut end = 0.0;
         let mut pics: Vec<(usize, bool, bool)> = Vec::new();
         let mut pictures_ok = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty()
-            && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify)
+            && matches!(align, Align::Left | Align::Center | Align::Right | Align::Justify)
             && geom.fill == 1.0 && !line.hyphen;
-        for k in range.clone() {
+        for k in range.start..shown {
             let c = &cl[k];
             let st = &sh.styles[c.style as usize];
             let from = found;
@@ -935,11 +951,11 @@ impl<'a> Printer<'a> {
         }
 
         // The rule for whole lines stretches all of their spaces, but Word none that start one.
-        whole &= !(stretched && (geom.align != Align::Justify || pieces.first().is_some_and(|p| p.glyphs.first().is_some_and(|g| g.space))));
-        let indent = pl.indent(li);
+        whole &= !(stretched && (align != Align::Justify || pieces.first().is_some_and(|p| p.glyphs.first().is_some_and(|g| g.space))));
+        let (indent, far) = (pl.indent(li), from_points(if geom.bidi { geom.left } else { geom.right }));
         let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
-        let right = dots(snap(from_points(pl.width)) - snap(from_points(geom.right)));
-        let width = from_points(pl.width) - from_points(geom.right) - indent;
+        let right = dots(snap(from_points(pl.width)) - snap(far));
+        let width = from_points(pl.width) - far - indent;
         // Lines with inline pictures place their letters in correction windows that run across
         // the pictures, whose own printed advance is whole dots (measured in Word).
         if pictures_ok && !pics.is_empty()
@@ -967,13 +983,13 @@ impl<'a> Printer<'a> {
             }
             seq.sort_by_key(|e| e.0);
             if seq.len() == range.len() && seq.iter().map(|e| e.0).collect::<std::collections::BTreeSet<_>>().len() == range.len() {
-                let align = match geom.align {
+                let side = match align {
                     Align::Center => Side::Center,
                     Align::Right => Side::Right,
                     Align::Justify if stretched => Side::Justify,
                     _ => Side::Left,
                 };
-                let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
+                let line = Line { width, end: right - left, align: side, last: !stretched, mode15: !geom.legacy };
                 let glyphs: Vec<Glyph> = seq.iter().map(|e| e.1).collect();
                 let picture: Vec<bool> = seq.iter().map(|e| e.2).collect();
                 let sync_at: Vec<bool> = seq.iter().map(|e| e.3).collect();
@@ -1006,7 +1022,7 @@ impl<'a> Printer<'a> {
             let (&first, &last) = (piece.clusters.first()?, piece.clusters.last()?);
             let lane = pl.lane(li, pl.xs[first])?;
             if geom.fill != 1.0 || li == pl.lead && pl.label.is_some() || line.hyphen || piece.clusters.len() != piece.glyphs.len()
-                || !matches!(geom.align, Align::Center | Align::Right | Align::Justify)
+                || !matches!(align, Align::Center | Align::Right | Align::Justify)
             {
                 return None;
             }
@@ -1015,13 +1031,13 @@ impl<'a> Printer<'a> {
             let more = |k: usize| (pl.advs[k] - cl[k].adv).abs() > 0.0002;
             let stretched = piece.clusters.iter().any(|&k| more(k));
             if others || piece.clusters.iter().zip(&piece.glyphs).any(|(&k, g)| more(k) && !g.space)
-                || stretched && (geom.align != Align::Justify || piece.glyphs[0].space)
+                || stretched && (align != Align::Justify || piece.glyphs[0].space)
             {
                 return None;
             }
             let own = if li == pl.lead && pl.lane(li, pl.xs[range.start]) == Some(lane) { from_points(geom.first).max(0.0) } else { 0.0 };
             let start = if lane.0.is_finite() { (from_points(lane.0) + own).max(indent) } else { indent };
-            if geom.align == Align::Justify && (from_points(pl.xs[first]) - start).abs() > 0.1 {
+            if align == Align::Justify && (from_points(pl.xs[first]) - start).abs() > 0.1 {
                 return None;
             }
             let edge = from_points(pl.width) - from_points(geom.right);
@@ -1029,17 +1045,17 @@ impl<'a> Printer<'a> {
             let left_dot = if lane.0.is_finite() && start > indent { pl.dots_on_page(start) } else { left };
             // Before Word 2013 the room right of an object is its own width in dots, not from edge to edge.
             let end_dot = if geom.legacy && lane.0.is_finite() { left_dot + dots(end - start) } else if end < edge { dots(end) } else { right };
-            let align = match geom.align {
+            let side = match align {
                 Align::Center => Side::Center,
                 Align::Right => Side::Right,
                 _ => Side::Justify,
             };
-            Some((left_dot, Line { width: end - start, end: end_dot - left_dot, align, last: !stretched, mode15: !geom.legacy }))
+            Some((left_dot, Line { width: end - start, end: end_dot - left_dot, align: side, last: !stretched, mode15: !geom.legacy }))
         };
         // The spaces after the last tab share the line's room as those of a whole line do, across notes.
         let more = |k: usize| if k < cl.len() { from_points(pl.advs[k] - cl[k].adv) } else { 0.0 };
         let wider = |k: usize| more(k).abs() > 0.001;
-        let shared = (stretched && !whole && geom.align == Align::Justify && line.beside.is_empty()).then(|| {
+        let shared = (stretched && !whole && align == Align::Justify && line.beside.is_empty()).then(|| {
             let mut glyphs: Vec<Vec<Glyph>> = pieces.iter().map(|p| p.glyphs.clone()).collect();
             let spaces: Vec<_> = glyphs.iter_mut().zip(&pieces).flat_map(|(g, p)| g.iter_mut().zip(&p.clusters)).filter(|(g, k)| g.space && wider(**k)).collect();
             let of_spaces: std::collections::BTreeSet<usize> = spaces.iter().map(|(_, k)| **k).collect();
@@ -1055,7 +1071,7 @@ impl<'a> Printer<'a> {
         // Squeezed or hanging punctuation ends a line of East Asian text off the margin.
         let wide_end = |piece: &Piece| {
             let last = piece.glyphs.iter().rposition(|g| !g.space).map(|n| piece.clusters[n]).filter(|&k| k < cl.len())?;
-            piece.clusters.iter().any(|&k| is_wide(k)).then(|| at(pl.xs[last] + pl.advs[last]))
+            (!geom.bidi && piece.clusters.iter().any(|&k| is_wide(k))).then(|| at(pl.xs[last] + pl.advs[last]))
         };
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
@@ -1067,7 +1083,7 @@ impl<'a> Printer<'a> {
                 let trailing = (start + 1..range.end).all(|k| {
                     cl[k].kind == Kind::Space || sh.text[cl[k].start as usize..].chars().next().is_some_and(|c| c == ' ')
                 });
-                let x = if matches!(geom.align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
+                let x = if matches!(align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
                 out.fields.push(PrintedField { object: obj, x, advances: Vec::new() });
                 out.edges[start - range.start] = [x, x + width];
                 note_pending = Some((x + width, start));
@@ -1082,15 +1098,15 @@ impl<'a> Printer<'a> {
                 }
                 note_pending = None;
             }
-            let x = if whole && geom.fill == 1.0 && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify) {
-                let align = match geom.align {
+            let x = if whole && geom.fill == 1.0 && matches!(align, Align::Left | Align::Center | Align::Right | Align::Justify) {
+                let side = match align {
                     Align::Center => Side::Center,
                     Align::Right => Side::Right,
                     Align::Justify if stretched => Side::Justify,
                     _ => Side::Left,
                 };
                 let right = right.max(wide_end(piece).unwrap_or(right));
-                let line = Line { width, end: right - left, align, last: !stretched, mode15: !geom.legacy };
+                let line = Line { width, end: right - left, align: side, last: !stretched, mode15: !geom.legacy };
                 left + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else if let Some((left, line)) = lane_line(piece) {
                 left + quire_place::place(&piece.glyphs, &line, &mut printed)
@@ -1102,13 +1118,14 @@ impl<'a> Printer<'a> {
                         Glyph { exact: g.exact + more, native: g.native + quire_place::stretch(more), space: g.space }
                     }).collect()
                 };
-                let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
+                let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
                 // (A tab stop counts from the column, not from the object's edge.)
                 let off = if tab.is_none() { f64::from(pl.dots_at(li, stop) - dots(from_points(stop))) } else { 0.0 };
                 let stop = if note_delta != 0 { ((from_points(stop) + f64::from(note_delta)) * quire_place::DOT) as f32 } else { stop };
+                let (stop, side) = if geom.bidi { (pl.width - piece.clusters.iter().filter(|&&k| k < cl.len()).map(|&k| pl.xs[k] + pl.advs[k]).fold(stop, f32::max), Side::Left) } else { (stop, side) };
                 let mut x = quire_place::place_after_tab(&glyphs, from_points(stop) + off, side, &mut printed);
-                if li == pl.lead && start == range.start && let Some((label, lx)) = &pl.label {
+                if !geom.bidi && li == pl.lead && start == range.start && let Some((label, lx)) = &pl.label {
                     let marker = pl.marker_start(*lx);
                     if label.suffix == numbering::Suffix::Tab {
                         // Word admits a stop exactly at the end of a label, but the printed
@@ -1118,13 +1135,13 @@ impl<'a> Printer<'a> {
                         x = dots(pl.marker_start(stop));
                     }
                 }
-                if stretched && i + 1 == count && geom.align == Align::Justify && line.beside.is_empty() {
+                if stretched && i + 1 == count && align == Align::Justify && line.beside.is_empty() {
                     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
                     quire_place::fit_end(&mut printed, shown, wide_end(piece).unwrap_or(right) - x, true);
                 }
                 x
             };
-            let mut x = x;
+            let mut x = if geom.bidi { dots(from_points(pl.width)) - x - printed.iter().sum::<i32>() } else { x };
             for (n, &advance) in printed.iter().enumerate() {
                 let k = piece.clusters[n];
                 if let Some(Kind::Object(object)) = cl.get(k).map(|c| c.kind) {
@@ -1153,7 +1170,7 @@ impl<'a> Printer<'a> {
                 }
                 x += advance;
             }
-            if matches!(geom.align, Align::Left) {
+            if matches!(align, Align::Left) {
                 last_end = Some(x);
             }
         }
@@ -1236,6 +1253,24 @@ mod tests {
                 _ => None,
             }).collect();
             assert_eq!(starts, expected, "{font}, margin {margin}, distance {distance:?}");
+        }
+    }
+
+    /// Word's first letters in the corpus documents `rtl-gutter` and `fdo72560` to `fdo72560c`.
+    /// (Their PDF pages are a little wider than their dots.)
+    #[test]
+    fn right_to_left_lines_are_counted_from_the_right_edge_and_a_dot() {
+        for (text, font, [page, left, right], align, expected) in [
+            ("hello", "Calibri", [8391, 360, 1440], Align::Left, 2713),
+            ("RTL LEFT", "Times New Roman", [8391, 1134, 1134], Align::Right, 474),
+        ] {
+            let props = ParaProps { bidi: Some(true), align: Some(align), ..Default::default() };
+            let styles = StyleSheet::new(CharProps { fonts: Fonts::all(font), size: Some(22), ..Default::default() }, props, Vec::new());
+            let section = Section { page_w: page, margin_left: left, margin_right: right, ..Default::default() };
+            let doc = Document { body: vec![Block::para(Paragraph::new(text, std::sync::Arc::default()))], styles: styles.into(), final_section: section.into(), ..Default::default() };
+            let layout = Engine::new().layout(&doc);
+            let Item::Para(pp) = &layout.pages[0].items[0] else { panic!() };
+            assert_eq!(pp.edge() + pp.layout.printed(0).glyphs[0].x, expected, "{text}");
         }
     }
 
