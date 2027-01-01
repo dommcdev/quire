@@ -2274,7 +2274,8 @@ fn style_id<'a>(doc: &'a Document, t: &'a Table) -> Option<&'a str> {
     own.or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id))
 }
 
-/// The side margins, in twips, of cells that nothing gives any (measured in Word).
+/// The side margins, in twips, of cells that nothing gives any, in a table without a style
+/// (measured in Word).
 const NO_MARGIN: i32 = 10;
 
 /// The table's own cell margins (top, left, bottom, right), or its style's.
@@ -2282,11 +2283,12 @@ fn cell_margins(doc: &Document, t: &Table) -> (f32, f32, f32, f32) {
     let m = t.props.cell_margins;
     let style = style_id(doc, t);
     let sm = style.and_then(|s| doc.styles.table_style(s).1).map(|s| s.cell_margins).unwrap_or_default();
+    let none = if style.is_some() { 0 } else { NO_MARGIN };
     (
         snap_points(units::twips_to_pt(m.top.or(sm.top).unwrap_or(0))),
-        side_margin(m.left.or(sm.left).unwrap_or(NO_MARGIN)),
+        side_margin(m.left.or(sm.left).unwrap_or(none)),
         snap_points(units::twips_to_pt(m.bottom.or(sm.bottom).unwrap_or(0))),
-        side_margin(m.right.or(sm.right).unwrap_or(NO_MARGIN)),
+        side_margin(m.right.or(sm.right).unwrap_or(none)),
     )
 }
 
