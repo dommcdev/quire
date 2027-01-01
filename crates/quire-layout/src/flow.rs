@@ -7543,6 +7543,22 @@ impl<'a> Paginator<'a> {
                                 .or_else(|| blocks.iter().map(|b| b.2).filter(|b| *b > cut_y + EPS).reduce(f32::min));
                             slice_h = next.map_or(remaining_h, |b| (b - cut_y).min(remaining_h));
                         }
+                        // An at-least height is clamped to the page area on each part
+                        // (measured in Word; research word-row-splits rule 8): once every
+                        // line is on this page, the empty rest of the least height does
+                        // not carry on to further pages.
+                        let clamped_end = slice_h < remaining_h - EPS
+                            && held.is_empty()
+                            && matches!(props.specified_height(), Some((_, HeightRule::AtLeast)))
+                            && !row.items.iter().any(|it| match it {
+                                Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize]
+                                    .iter()
+                                    .any(|l| pp.oy + l.top >= cut_y + slice_h - EPS),
+                                _ => false,
+                            });
+                        if clamped_end {
+                            remaining_h = slice_h;
+                        }
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
@@ -7659,6 +7675,13 @@ impl<'a> Paginator<'a> {
                                     }
                                 }
                             }
+                        }
+                        if clamped_end && let Some(p) = &tl.rows[ri].parted {
+                            // The row ends at the clamped height, with its bottom border.
+                            let y = self.y;
+                            self.y += slice_h + tail;
+                            edge(self, &p.close);
+                            self.y = y;
                         }
                         self.y += slice_h + more + tail;
                         self.at_top = false;
