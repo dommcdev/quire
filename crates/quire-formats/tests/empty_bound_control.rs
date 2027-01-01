@@ -74,6 +74,34 @@ fn an_empty_inline_control_shows_its_placeholder_or_five_spaces() {
     let showing = placeholder("One") + "<w:showingPlcHdr/>";
     assert_eq!(shows(&showing, STORED), "(stored)");
     assert_eq!(shows(&showing, ""), "([Hint])");
+    // `w:showingPlcHdr` is a boolean (measured in Word): only a bare element, `1`, `true`
+    // and `on` keep the stored placeholder; `0`, `false` and `off` show the glossary's.
+    for val in ["1", "true", "on"] {
+        let pr = placeholder("One") + &format!(r#"<w:showingPlcHdr w:val="{val}"/>"#);
+        assert_eq!(shows(&pr, STORED), "(stored)", "{val}");
+    }
+    for val in ["0", "false", "off"] {
+        let pr = placeholder("One") + &format!(r#"<w:showingPlcHdr w:val="{val}"/>"#);
+        assert_eq!(shows(&pr, STORED), "([Hint])", "{val}");
+    }
+}
+
+#[test]
+fn a_binding_to_no_property_keeps_the_stored_text() {
+    // Measured in Word: an absent known property (`keywords`) is an empty value, but a node
+    // that isn't a property (`nodata`) selects nothing, whatever `w:showingPlcHdr` says.
+    let bound = |name: &str| {
+        let body = format!(
+            r#"<w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath="/ns0:coreProperties[1]/ns1:{name}[1]" w:storeItemID="{{6C3C8BC8-F283-45AE-878A-BAB7291924A1}}"/><w:text/></w:sdtPr><w:sdtContent>{STORED}</w:sdtContent></w:sdt></w:p>"#
+        );
+        let doc = open(&body);
+        let Block::Para(p) = &doc.body[0] else {
+            panic!("paragraph")
+        };
+        p.text.to_string()
+    };
+    assert_eq!(bound("keywords"), "     ");
+    assert_eq!(bound("nodata"), "stored");
 }
 
 #[test]

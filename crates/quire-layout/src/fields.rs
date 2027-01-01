@@ -42,6 +42,26 @@ impl<'a> PageInfo<'a> {
     }
 }
 
+/// What a `STYLEREF` to one paragraph can show (measured in Word): its text; with `\n` its
+/// number — the label without a trailing full stop, or `0` when it has none; with `\r` or
+/// `\w` that number after its ancestors' numbers in the same list; and each of those with
+/// `\t`, which drops the non-delimiter text around the number (`Appendix 1.` gives `1`,
+/// `Chapter 1:` gives `1:`, `(1)` stays).
+#[derive(Clone, Debug, Default, Hash)]
+pub struct StyleRefText {
+    pub text: String,
+    pub number: String,
+    pub context: String,
+    pub suppressed: String,
+    pub context_suppressed: String,
+}
+
+impl StyleRefText {
+    fn plain(text: String) -> Self {
+        StyleRefText { number: "0".into(), context: "0".into(), suppressed: "0".into(), context_suppressed: "0".into(), text }
+    }
+}
+
 /// Precomputed document-level state for evaluating Word fields during layout.
 #[derive(Default)]
 pub struct FieldState {
@@ -62,7 +82,7 @@ pub struct FieldState {
     pub num_words: usize,
     pub num_chars: usize,
     /// Per rendered page (0-based): lowercased style id/name -> `(first_on_page, last_on_page)`.
-    pub page_stylerefs: Vec<FxHashMap<String, (String, String)>>,
+    pub page_stylerefs: Vec<FxHashMap<String, (StyleRefText, StyleRefText)>>,
     /// The styles (lowercased ids and names) of the text in the body, when `STYLEREF` fields need them.
     pub used_styles: rustc_hash::FxHashSet<String>,
     /// Every bookmark name (lowercased) in the body, when `REF` fields need them.
@@ -254,6 +274,8 @@ impl FieldState {
         if self.has_styleref {
             self.page_stylerefs.resize_with(pages.len(), FxHashMap::default);
         }
+        // The last number seen at each level of each list, for `STYLEREF \r` and `\w`.
+        let mut ancestors: FxHashMap<(i32, u8), (String, String)> = FxHashMap::default();
         for (pi, page) in pages.iter().enumerate() {
             for it in &page.items {
                 let crate::Item::Para(pp) = it else { continue };
@@ -272,16 +294,48 @@ impl FieldState {
                         }
                     }
                 }
-                if self.has_styleref && let Some(sid) = doc.styles.para_style_id(&para.props) {
-                    let text = para.plain_text().trim().to_owned();
-                    if !text.is_empty() {
-                        let map = &mut self.page_stylerefs[pi];
-                        let keys = style_keys(doc, sid);
-                        for k in keys {
-                            map.entry(k)
-                                .and_modify(|e| e.1 = text.clone())
-                                .or_insert_with(|| (text.clone(), text.clone()));
+                if self.has_styleref {
+                    // This paragraph's number and context, from its label. Ancestors are the
+                    // last numbers at shallower levels of the same list whose level the label
+                    // template doesn't already show (`%1.%2` needs none; `%2` alone does).
+                    let numbered = pp.layout.label.as_ref().and_then(|label| {
+                        let nr = doc.styles.resolve_para(&para.props, &doc.numbering).numbering.flatten()?;
+                        let template = doc.numbering.level(nr.num_id, nr.level).map(|l| l.text.to_string()).unwrap_or_default();
+                        let number = label.0.text.strip_suffix('.').unwrap_or(&label.0.text).to_owned();
+                        let suppressed = suppressed_number(&number, &template);
+                        let list = doc.numbering.abstract_of(nr.num_id);
+                        let (mut context, mut context_suppressed) = (String::new(), String::new());
+                        for level in 0..nr.level {
+                            if template.contains(&format!("%{}", level + 1)) {
+                                continue;
+                            }
+                            if let Some((n, s)) = ancestors.get(&(list, level)) {
+                                context.push_str(n);
+                                context_suppressed.push_str(s);
+                            }
                         }
+                        context.push_str(&number);
+                        context_suppressed.push_str(&suppressed);
+                        Some((list, nr.level, StyleRefText { text: String::new(), number, context, suppressed, context_suppressed }))
+                    });
+                    if let Some(sid) = doc.styles.para_style_id(&para.props) {
+                        let text = para.plain_text().trim().to_owned();
+                        if !text.is_empty() {
+                            let mut entry = numbered.as_ref().map(|(_, _, e)| e.clone()).unwrap_or_else(|| StyleRefText::plain(text.clone()));
+                            entry.text = text;
+                            let map = &mut self.page_stylerefs[pi];
+                            for k in style_keys(doc, sid) {
+                                map.entry(k)
+                                    .and_modify(|e| e.1 = entry.clone())
+                                    .or_insert_with(|| (entry.clone(), entry.clone()));
+                            }
+                        }
+                    }
+                    if let Some((list, level, entry)) = numbered
+                        && pp.lines.start == 0
+                    {
+                        ancestors.retain(|&(l, lv), _| l != list || lv <= level);
+                        ancestors.insert((list, level), (entry.number, entry.suppressed));
                     }
                 }
                 // Character styles: the text of each stretch of runs in the style.
@@ -308,11 +362,12 @@ impl FieldState {
                         if text.is_empty() {
                             continue;
                         }
+                        let entry = StyleRefText::plain(text);
                         let map = &mut self.page_stylerefs[pi];
                         for k in style_keys(doc, &cs) {
                             map.entry(k)
-                                .and_modify(|e| e.1 = text.clone())
-                                .or_insert_with(|| (text.clone(), text.clone()));
+                                .and_modify(|e| e.1 = entry.clone())
+                                .or_insert_with(|| (entry.clone(), entry.clone()));
                         }
                     }
                 }
@@ -557,6 +612,15 @@ pub fn eval_field(
                 if let Some(style_arg) = parsed.args.first() {
                     let last = parsed.has_flag('l');
                     if let Some(found) = lookup_styleref(state, p.page_idx, style_arg, last) {
+                        // `\n` the number, `\r`/`\w` the number in context, `\t` with either
+                        // drops the non-delimiter text; `\t` alone leaves the text.
+                        let found = match (parsed.has_flag('n'), parsed.has_flag('r') || parsed.has_flag('w'), parsed.has_flag('t')) {
+                            (_, true, true) => found.context_suppressed,
+                            (_, true, false) => found.context,
+                            (true, false, true) => found.suppressed,
+                            (true, false, false) => found.number,
+                            _ => found.text,
+                        };
                         return apply_case_switch(found, parsed.format_switch.as_deref()).into();
                     }
                     // No text in that style anywhere: Word's message.
@@ -786,7 +850,27 @@ fn style_keys(doc: &Document, sid: &str) -> Vec<String> {
     keys
 }
 
-fn lookup_styleref(state: &FieldState, page_idx: usize, style_arg: &str, last_on_page: bool) -> Option<String> {
+/// A label's number with the non-delimiter text around it dropped (`STYLEREF \n \t`): a
+/// literal word before the number goes, punctuation stays, and spaces before trailing
+/// punctuation go (`Appendix 1` to `1`, `Chapter 1:` to `1:`, `1 -` to `1-`, `(1)` stays).
+fn suppressed_number(number: &str, template: &str) -> String {
+    let prefix = template.split('%').next().unwrap_or("");
+    let mut out = number;
+    if prefix.chars().any(|c| c.is_alphabetic()) {
+        out = out.strip_prefix(prefix).unwrap_or(out).trim_start();
+    }
+    let mut out = out.to_owned();
+    while let Some(at) = out.rfind(" ") {
+        if out[at + 1..].chars().all(|c| !c.is_alphanumeric()) {
+            out.remove(at);
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn lookup_styleref(state: &FieldState, page_idx: usize, style_arg: &str, last_on_page: bool) -> Option<StyleRefText> {
     let key = style_arg.trim().to_ascii_lowercase();
     if state.page_stylerefs.is_empty() {
         return None;

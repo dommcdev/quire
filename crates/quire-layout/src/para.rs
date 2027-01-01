@@ -341,6 +341,8 @@ pub struct TabLeaderPlace {
     pub line: u32,
     /// Where it stands in the text. The hyphen ending a line is after it.
     pub at: u32,
+    /// Its cluster: the tab's, for a leader.
+    pub cluster: u32,
     pub x: f32,
     pub w: f32,
     pub style: u16,
@@ -348,7 +350,7 @@ pub struct TabLeaderPlace {
     pub text: Arc<str>,
     /// The tab's gap (start, end), its character's advance and its printed pitch in dots.
     /// A hyphen ending a line has none.
-    gap: Option<([f32; 2], f32, i32)>,
+    pub(crate) gap: Option<([f32; 2], f32, i32)>,
 }
 
 impl TabLeaderPlace {
@@ -2576,6 +2578,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             leaders.extend((w > 0.0).then(|| TabLeaderPlace {
                 line: li as u32,
                 at: cl[k].end,
+                cluster: k as u32,
                 x: if rtl { xs[k] - w } else { xs[k] + advs[k] },
                 w,
                 style,
@@ -2601,7 +2604,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 frags.extend(cur.take());
                 let w = advs[k] - c.adv;
                 for x in crate::kashida::tatweels(&shaped.styles[c.style as usize], w) {
-                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
+                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, cluster: k as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
                 }
             }
             // Keep the next glyph at the clamped origin instead of letting
@@ -2639,7 +2642,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     },
                 ).max(1);
                 let gap = Some(([xs[k], xs[k] + advs[k]], adv, pitch));
-                let mut place = TabLeaderPlace { line: li as u32, at: c.start, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
+                let mut place = TabLeaderPlace { line: li as u32, at: c.start, cluster: k as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
                 let (x, text, extra) = place.on_page(0.0);
                 if !text.is_empty() {
                     place.x = x;

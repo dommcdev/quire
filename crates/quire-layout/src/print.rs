@@ -8,7 +8,7 @@ use quire_model::*;
 use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, snap};
 use rustc_hash::FxHashMap;
 
-use crate::para::{Frag, ObjPlace, ParaLayout};
+use crate::para::{Frag, ObjPlace, ParaLayout, TabLeaderPlace};
 use crate::shape::{DrawStyle, Kind, ObjBox, Relief, scaled_advance};
 use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
@@ -626,6 +626,48 @@ impl ParaLayout {
     fn visible_end(&self, li: usize) -> usize {
         let r = &self.lines[li].clusters;
         r.clone().rev().find(|&k| matches!(self.shaped.clusters[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_))).map_or(r.start, |k| k + 1) as usize
+    }
+}
+
+impl TabLeaderPlace {
+    /// A leader as Word prints it (measured in Word, `leaders1.docx`): from the printed
+    /// cursor — where the text before the tab ends, in whole dots — a space filling to the
+    /// first leader character on its grid from the page's left edge, the characters at their
+    /// pitch, and a space filling from the last one's end to where the next text starts.
+    /// Either space is left out when there's no room for it. Returns the cursor's place in
+    /// dots from the page's left edge, the text, each character's advance in dots, and where
+    /// Word's PDF operations start (the spaces by themselves, the leader 32 at a time).
+    pub fn printed(&self, edge: i32, line: &PrintedLine) -> Option<(i32, String, Vec<i32>, Vec<usize>)> {
+        let (_, _, pitch) = self.gap?;
+        let i = (self.cluster as usize).checked_sub(line.first)?;
+        let tab = *line.edges.get(i)?;
+        let cursor = edge + if i > 0 && line.placed[i - 1] { line.edges[i - 1][1] } else { tab[0] };
+        let next = edge + if line.placed.get(i + 1) == Some(&true) { line.edges[i + 1][0] } else { tab[1] };
+        let first = cursor.div_euclid(pitch) + i32::from(cursor.rem_euclid(pitch) != 0);
+        let count = (next.div_euclid(pitch) - first).clamp(0, 400);
+        if count == 0 {
+            return None;
+        }
+        let (first, last_end) = (first * pitch, (first + count) * pitch);
+        let ch = self.text.chars().next()?;
+        let mut text = String::new();
+        let mut advances = Vec::new();
+        let mut starts = vec![0];
+        if first > cursor {
+            text.push(' ');
+            advances.push(first - cursor);
+            starts.push(1);
+        }
+        let dots_at = text.chars().count();
+        text.extend(std::iter::repeat_n(ch, count as usize));
+        advances.extend(std::iter::repeat_n(pitch, count as usize));
+        starts.extend((32..count as usize).step_by(32).map(|n| dots_at + n));
+        if next > last_end && i + 1 < line.edges.len() {
+            starts.push(text.chars().count());
+            text.push(' ');
+            advances.push(next - last_end);
+        }
+        Some((cursor, text, advances, starts))
     }
 }
 
