@@ -4740,22 +4740,39 @@ impl<'a> Paginator<'a> {
             Some("center") => free / 2.0,
             Some("bottom") => free,
             Some("both") => {
-                // Justified: the free space shared between the paragraphs.
+                // Justified: the free space shared between the paragraphs, empty ones
+                // included (measured in Word: a page of text, empty, text, text spreads
+                // over three gaps, not two).
                 let page = self.page();
-                let n = page.items.iter().filter(|it| matches!(it, Item::Para(pp) if !pp.layout.shaped.text.is_empty())).count();
+                let counts = |it: &Item| match it {
+                    Item::Para(pp) if pp.story == Story::Body && pp.path.len() == 1 => {
+                        // The empty paragraph that only ends the section is not a gap.
+                        !(pp.layout.shaped.text.is_empty() && matches!(&doc.body[pp.path[0] as usize], Block::Para(p) if p.section.is_some()))
+                    }
+                    Item::Para(pp) => pp.story == Story::Body && !pp.layout.shaped.text.is_empty(),
+                    _ => false,
+                };
+                let mut paths: Vec<&[u32]> = Vec::new();
+                for it in &page.items {
+                    if counts(it) {
+                        let Item::Para(pp) = it else { unreachable!() };
+                        if !paths.contains(&&pp.path[..]) {
+                            paths.push(&pp.path);
+                        }
+                    }
+                }
+                let n = paths.len();
                 if n < 2 || free <= 0.0 {
                     return;
                 }
                 let step = free / (n - 1) as f32;
-                let mut k = 0;
                 page.items = page
                     .items
                     .iter()
                     .map(|it| match it {
-                        Item::Para(pp) if !pp.layout.shaped.text.is_empty() => {
-                            let moved = offset(it, 0.0, step * k as f32);
-                            k += 1;
-                            moved
+                        Item::Para(pp) if counts(it) => {
+                            let k = paths.iter().position(|p| *p == &pp.path[..]).unwrap_or(0);
+                            offset(it, 0.0, step * k as f32)
                         }
                         _ => it.clone(),
                     })
