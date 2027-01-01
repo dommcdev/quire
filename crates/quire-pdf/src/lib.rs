@@ -1908,8 +1908,9 @@ fn line_join(end: PenEnd) -> LineJoin {
     }
 }
 
-/// Word formats PDF path and image operands as `f32` to 5 significant digits (measured in Word,
-/// `px_tri_ties`, `px_oval_ties`, `px_rects`, `px_img_*`).
+/// Word formats PDF path and image operands as `f32` to 5 significant digits, rounding exact
+/// halfway ties away from zero (measured in Word: `px_oval_ties` `612.125 -> 612.13`,
+/// `552.125 -> 552.13`; `dml-shape-fillpattern` `243.125 -> 243.13`; `tdf137850` `296.625 -> 296.63`).
 fn pdf_num(v: f64) -> f32 {
     if v.abs() < 1e-9 || !v.is_finite() {
         return 0.0;
@@ -1917,7 +1918,7 @@ fn pdf_num(v: f64) -> f32 {
     let v = f64::from(v as f32);
     let places = (4 - v.abs().log10().floor() as i32).max(0);
     let scale = 10f64.powi(places);
-    ((v * scale).round_ties_even() / scale) as f32
+    ((v * scale).round() / scale) as f32
 }
 
 /// Returns `Some(page_h)` when no outer transform (e.g. rotated text box or vertical page) is
@@ -2221,7 +2222,9 @@ mod tests {
         assert_eq!(super::pdf_num(f64::from(151.85_f32 + 83.25_f32 / 2.0_f32)), 193.48);
         assert_eq!(super::pdf_num(f64::from(419.52_f32 - 169.875_f32)), 249.64);
         assert_eq!(super::pdf_num(f64::from(792.0_f32 - 118.125_f32)), 673.88);
-        assert_eq!(super::pdf_num(187.125), 187.12);
+        assert_eq!(super::pdf_num(612.125), 612.13);
+        assert_eq!(super::pdf_num(243.125), 243.13);
+        assert_eq!(super::pdf_num(296.625), 296.63);
         let mut adj = quire_model::ImageAdjust::default();
         adj.rot = 45.0;
         assert_eq!(
