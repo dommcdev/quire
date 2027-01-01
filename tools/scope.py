@@ -5,9 +5,11 @@
   scope.py left [TEXT] every item without an area (containing TEXT)
   scope.py area N      every item of area N, and which aren't named in plans/areas/N-*.md
   scope.py none        every item marked as not changing the page, with the reason
+  scope.py split       items that one file gives an area and another calls "none"
 
 plans/formats/*.tsv hold the rules: PATTERN <tab> AREAS. An item is an element (w:CT_Ind/w:ind), an attribute
-(w:CT_Ind/w:ind@w:left) or a value (w:ST_Jc=both). PATTERN may use * and ?. The longest pattern that matches counts.
+(w:CT_Ind/w:ind@w:left) or a value (w:ST_Jc=both). PATTERN may use * and ?. In each file the longest pattern that
+matches counts. An item gets the areas of all files, and is "none" only if no file gives it an area.
 AREAS are numbers of plans/step-1.md separated by commas, or "none: REASON" if the item can't change how a page looks.
 """
 import collections, fnmatch, glob, os, re, sys
@@ -26,15 +28,19 @@ def load():
                 p, a = line.rstrip("\n").split("\t")
                 if not re.fullmatch(r"none: .+|\d+(,\d+)*", a):
                     sys.exit(f"{f}:{n}: {a!r} is neither areas nor 'none: REASON'")
-                rules.append([p, a, re.compile(fnmatch.translate(p)), 0])
+                rules.append([p, a, re.compile(fnmatch.translate(p)), 0, f])
     rules.sort(key=lambda r: -len(r[0]))
     items = []
     for line in open(ITEMS):
         part, kind, name, note = line.rstrip("\n").split("\t")
-        rule = next((r for r in rules if r[2].match(name)), None)
-        if rule:
-            rule[3] += 1
-        items.append((part, kind, name, note, rule and rule[1]))
+        hit = {}
+        for r in rules:
+            if r[4] not in hit and r[2].match(name):
+                hit[r[4]] = r[1]
+                r[3] += 1
+        areas = sorted({int(n) for a in hit.values() if a[0] != "n" for n in a.split(",")})
+        why = [a for a in hit.values() if a[0] == "n"]
+        items.append((part, kind, name, note, ",".join(map(str, areas)) or (why[0] if why else None), areas and why))
     return rules, items
 
 
@@ -51,9 +57,11 @@ def main(a):
         print(*("\t".join(i[:4]) for i in left if len(a) < 2 or a[1] in "\t".join(i)), sep="\n")
     elif a[0] == "none":
         print(*(f"{i[2]}\t{i[4]}" for i in items if i[4] and i[4].startswith("none")), sep="\n")
+    elif a[0] == "split":
+        print(*(f"{i[2]}\t{i[4]}\t{i[5][0]}" for i in items if i[5]), sep="\n")
     elif a[0] == "area":
         text = "".join(open(f).read() for f in glob.glob(f"{ROOT}/plans/areas/{int(a[1]):02}-*.md"))
-        for part, kind, name, note, area in items:
+        for part, kind, name, note, area, _ in items:
             if area and a[1] in area.split(","):
                 last = re.split(r"[/@=]", name)[-1]
                 last = last.split(":")[-1] or name

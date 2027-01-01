@@ -572,3 +572,9 @@ a:CT_EmptyElement/	none: a shared type of the schema, not an element a file can 
 a:CT_FontCollection/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_LineEndProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 c16:CT_ChartUniqueID/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Transform2D/w14:xfrm*	69
+w:CT_ContentPart/*	69
+w:ST_ObjectDrawAspect=*	69
+w:ST_ObjectUpdateMode=*	69
+w:CT_HpsMeasure/w:size	60
+w:CT_DecimalNumber/w:id	60
