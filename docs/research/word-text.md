@@ -211,6 +211,8 @@ Fonts that weren't measured get the rule alone. OpenType fonts with PostScript o
 - **Splitting and joining paragraphs** · *confirmed* in Word. After Enter the first half's mark takes the formatting at the caret, and the second keeps the mark. Delete at a paragraph's end joins with the first's paragraph formatting and the second's mark; Backspace keeps the first's mark too. If the first is empty, both come from the second.
 - **Page group** · *confirmed*. Every page is a transparency group in DeviceRGB. Without it, renderers give most letters' edges a shade up to 2 of 255 different.
 
+- **Order** · *confirmed* in 15 real documents. A line is written in the order of its text: note numbers, field results and tab leaders at their places between the words, lines read from the right starting with the rightmost word. Underlines come after the line.
+
 **All of this together is exact:** a page each of plain Arial, Times New Roman, Calibri and Aptos, placed by `quire_place` and written by the patched krilla without Quire's layout, has no differing pixel from Word's at 150 and 600 dpi, at 8, 9.5, 10.5, 11, 12 and 13 pt. Outlines, subsets, colour and drawing order don't stand in the way. `crates/quire-pdf/examples/placed_pages.rs` draws them and `pages.sh` in the lab compares.
 
 ## Colours

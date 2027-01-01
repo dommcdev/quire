@@ -324,6 +324,8 @@ pub struct FieldWords {
 #[derive(Clone, Debug)]
 pub struct ObjPlace {
     pub line: u32,
+    /// Where it stands in the text.
+    pub at: u32,
     pub index: u16,
     /// Its field's words from here on this line, if there are more than one.
     pub field_words: Option<FieldWords>,
@@ -337,6 +339,8 @@ pub struct ObjPlace {
 #[derive(Clone, Debug)]
 pub struct TabLeaderPlace {
     pub line: u32,
+    /// Where it stands in the text. The hyphen ending a line is after it.
+    pub at: u32,
     pub x: f32,
     pub w: f32,
     pub style: u16,
@@ -2476,6 +2480,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             let rtl = cl[..=k].iter().rfind(|c| !shaped.text[c.start as usize..].starts_with('\u{AD}')).is_some_and(|c| c.is_rtl());
             leaders.extend((w > 0.0).then(|| TabLeaderPlace {
                 line: li as u32,
+                at: cl[k].end,
                 x: if rtl { xs[k] - w } else { xs[k] + advs[k] },
                 w,
                 style,
@@ -2501,7 +2506,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 frags.extend(cur.take());
                 let w = advs[k] - c.adv;
                 for x in crate::kashida::tatweels(&shaped.styles[c.style as usize], w) {
-                    leaders.push(TabLeaderPlace { line: li as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
+                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
                 }
             }
             // Keep the next glyph at the clamped origin instead of letting
@@ -2539,7 +2544,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     },
                 ).max(1);
                 let gap = Some(([xs[k], xs[k] + advs[k]], adv, pitch));
-                let mut place = TabLeaderPlace { line: li as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
+                let mut place = TabLeaderPlace { line: li as u32, at: c.start, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
                 let (x, text, extra) = place.on_page(0.0);
                 if !text.is_empty() {
                     place.x = x;
@@ -2572,7 +2577,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     words.parts += 1;
                     last.w = xs[k] + advs[k] - last.x;
                 } else {
-                    objs.push(ObjPlace { line: li as u32, index: o, field_words: None, x: xs[k], w: advs[k], rise });
+                    objs.push(ObjPlace { line: li as u32, at: c.start, index: o, field_words: None, x: xs[k], w: advs[k], rise });
                 }
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
