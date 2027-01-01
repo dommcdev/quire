@@ -101,7 +101,7 @@ Word prints a junction square in the horizontal strip at every equal single vert
 
 ### Column boundaries of nested and floating tables
 
-A nested table's column boundaries, and a floating table's where no measured float rule applies, round where they fall on the page (`dot(boundary)`), not from the table's own left edge. Rounding the cell width from the left edge left the horizontal bars of `table-style-conf-nested` (nested) and `fdo76741` (floating, centred) ending one dot short of the right side stroke, with a one-dot gap; both documents are exact with the boundaries rounded on the page. Floating tables with a measured float rule keep that rule's rounding, and the left edge of some nested and floating tables is still a dot too far right (`fdo73389`, `tdf136850`), which is a different fault in where the table itself is placed.
+A nested table's column boundaries round from its anchor like an ordinary table's, and a column-anchored floating table's like a margin-anchored one's (margin and adjusted tblpX rounding separately, then grid offsets from there); rounding them where they fall on the page (`dot(boundary)`) put internal boundaries a dot out in printed probes stepping the outer column width and tblpX by one twip, and in `fdo73389`, `table-floating-margins`, `tdf136850` and `n779627`, all exact the anchor way. A floating table with no measured float rule (centred or right-aligned) still rounds on the page; its right end is still a dot out in some corpus documents (`floating-tables-anchor`, `tdf164901`, `frame_size_export`) and in centred-float probes stepping the table width by one twip.
 
 ### Equal single strokes at a page cut
 
