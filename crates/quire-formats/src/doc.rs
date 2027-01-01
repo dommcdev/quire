@@ -3035,6 +3035,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         if lnn.count_by > 0 {
             s.line_numbers = Some(lnn);
         }
+        s.sanitize_geometry();
         out.push((cp_end, s));
     }
     out

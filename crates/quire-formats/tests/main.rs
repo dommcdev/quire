@@ -136,6 +136,7 @@ mod row_revisions;
 mod rtl_tables;
 mod ruby;
 mod script_gaps;
+mod section_geometry;
 mod shading_patterns;
 mod shadow_scheme_colors;
 mod shape_picture_fill;

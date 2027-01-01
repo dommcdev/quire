@@ -363,6 +363,7 @@ impl Reader<'_> {
                             s.footer_dist = s.margin_bottom;
                             s.margin_bottom += min_h + gap;
                         }
+                        s.sanitize_geometry();
                         self.page_layouts.insert(n.to_owned(), s);
                     }
                 }

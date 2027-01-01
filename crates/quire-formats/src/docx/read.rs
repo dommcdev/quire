@@ -4624,6 +4624,7 @@ impl Reader<'_> {
                 }
             };
         }
+        s.sanitize_geometry();
     }
 }
 
