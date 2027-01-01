@@ -656,6 +656,14 @@ impl Ctx<'_> {
         if text.is_empty() || st.hidden {
             return;
         }
+        // Like text with placed letters, it stands on whole dots, scaled by the page's size: a Symbol
+        // bullet and the Calibri text beside it have one baseline in Word's PDFs (288 lines of 8 probes).
+        let baseline = if self.turned {
+            baseline
+        } else {
+            let dot = to_dots(baseline) - to_dots(st.shift);
+            self.page.1 - self.page.0.y(dot).parse::<f32>().unwrap_or_default() + st.shift
+        };
         let runs = self.engine.shaper.glyph_runs(text, st);
         if st.fx.shadow.is_none_or(|s| !s.legacy) {
             return self.draw_runs(s, text, st, x, baseline, across, &runs);
