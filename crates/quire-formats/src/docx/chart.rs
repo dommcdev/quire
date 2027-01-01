@@ -1579,6 +1579,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     // Text without a colour is black, in charts read from a document.
     let ink = if look.fonts.is_some() { 0x000000FF } else { INK };
     let (bg_fill, bg_line) = sp_pr_style(cs.child("c:spPr"), color);
+    // The background is white unless the chart space gives it a fill of its own (measured in Word).
+    let bg_fill = bg_fill.or_else(|| {
+        cs.child("c:spPr")
+            .is_none_or(|p| ["a:noFill", "a:solidFill", "a:gradFill", "a:pattFill", "a:blipFill"].iter().all(|f| p.child(f).is_none()))
+            .then_some(0xFFFFFFFF)
+    });
     let bg_line = if bg_line.is_none() { line_of(Some(cs), color, theme_line).map(|(c, w)| (c, w, LineDash::Solid)) } else { bg_line };
     let filled = |sp: Option<&El>| sp.is_some_and(|p| p.child("a:gradFill").is_some() || p.child("a:pattFill").is_some());
     if bg_fill.is_some() || bg_line.is_some() || filled(cs.child("c:spPr")) {

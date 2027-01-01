@@ -21,3 +21,9 @@ baseline at 311.85, 312.0, 313.0 and 316.0 pt).
 Not checked: tilted and eyed (3-D) gridlines, minor gridlines, and axis tick
 marks at gridline positions.
 
+## A chart's background is white unless it says no fill
+
+Word fills the whole chart area white when the chart space has no `c:spPr`
+fill of its own (`ooxmlexport__chart-prop`,
+`ooxmlexport__chart-in-footer`, and synthetic charts with no style or theme).
+An explicit `a:noFill` in the chart space's `c:spPr` leaves it unfilled.
