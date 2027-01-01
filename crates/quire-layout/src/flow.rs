@@ -10256,6 +10256,9 @@ fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32,
         match x_align {
             Some(PosAlign::Start) => (ml - pt(f.dist[0]) - tw).max(base),
             Some(PosAlign::End) => (pw - mr + pt(f.dist[1])).min(base),
+            // Placed by an offset from the page, it doesn't start off the page's left edge
+            // (measured in Word; random lab seed 1).
+            None => base.max(0.0),
             _ => base,
         }
     } else {
