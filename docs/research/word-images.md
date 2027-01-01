@@ -298,6 +298,47 @@ Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes
 - **Wrapped ones follow the far-side rule too** (31 December): `tdf173671_textlineTop.doc` has 0.45 pt below its box of 119.4 pixels, not 0.75. So do `e69af22b760a` (18 shapes), `n757890` and the row of `ole-in-text-box-in-table.doc`. DOC shapes take as much room on the right as on the left (5 of 6 within 0.05 pt, the line 0.1).
 - **Not right yet:** turned shapes with an outline (up to 2 pt too little room) and some on their side. Word's distances are whole pixels from the corner of the box *before* it's put on its side. Beyond the turned corners, an outline of 4 pixels always adds 4 to 5 and then rounds up, one of 1 or 2 pixels adds a pixel less on some sides. No rule for which yet.
 
+### 3.13 Text beside a text frame (`w:framePr`) · *built*
+
+Measured 1 January 2027 with synthetic documents printed in Word (lab `old-frames`,
+batches 1–9, about 390 documents): one frame and ordinary text, varying the gaps at
+its sides in twips, `hSpace`, `wrap`, frame width, column width, indents, font size
+and modes 11, 12, 14 and 15, then two frames and a frame with a picture. A stored
+frame offset is a twip more than the place it gives (`placed_to_pt`), so the widths
+below are the gaps as placed: a frame stored at `w:x="1441"` leaves a 1440-twip gap.
+
+- Frames partition the column. A gap between two frames, or between a frame and
+  either edge of the column, holds text only when it is **at least 1440 twips**
+  (1 inch) in modes 11, 12 and 14 and with no compatibility mode, and **at least
+  360 twips** in mode 15. A twip less on either side and the line goes on the
+  frame's other side; if no gap holds text, it goes below the frame. Gaps are
+  measured to the frame's wrap edge, so `hSpace` counts in them (a frame stored
+  at 1800 twips with `hSpace` 360 leaves a 1439-twip left gap and holds no text
+  there in old modes; `hSpace` 359 leaves 1440 and does), and paragraph indents
+  don't: they only decide whether the first word fits in the lane that is left.
+  Frame width, column width and font size don't change the widths. `wrap` `auto`
+  and a missing `wrap` behave as `around`; `notBeside` puts the text below and
+  `none` lets it run through.
+- Other objects split a gap that holds text into lanes as in §3.1 (at least
+  360 twips), on either side of the frame. So text between a picture and a frame
+  follows the 360-twip lane rule, not the 1440-twip one, provided the whole gap
+  beside the frame holds text; a picture in a 1439-twip left gap in an old mode
+  still leaves no text there. Two overlapping frames act as their union, and a
+  picture inside the gap between two frames splits it the same way.
+- The same rule does **not** hold for the other floating things. A picture with
+  square wrapping holds text in a 360-twip gap on either side in every mode
+  (359 holds none). A floating table holds text in a 720-twip left gap in old
+  modes and in mode 15 alike (its exact least gap wasn't measured: the table's own
+  edges move with the mode, so a stored 480 twips holding none and 540 holding
+  text in an old mode isn't a clean width).
+- Not checked: a frame inside a table cell (the probe's table width wasn't what it
+  was meant to be), a floating table or a tight/through picture splitting a frame
+  gap, and drop caps. A negative `hSpace` or `vSpace` is no space.
+  Right-to-left paragraphs follow the rule on the physical sides. In several
+  columns the rule applies within each column, but Quire's text already goes into
+  the next column beside a frame where Word fills the first column below it;
+  that is older than this rule and unchanged by it.
+
 ## Rules discovered that are NOT about pictures (for other builders)
 
 These rules surfaced during mixed-document exams and belong to text, lists, and tables rather than images:
@@ -374,7 +415,7 @@ Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word 
 - **PNG palette with `tRNS`:** always expands to `/DeviceRGB` 8 bpc + 8-bit `/SMask` (floor premultiply; all-255 `tRNS` emits RGB without `/SMask`).
 - **GIF (single frame):** `/Indexed /DeviceRGB` 8 bpc with palette preserved and padded to at least 4 entries (`FFFFFF` for transparent entry; expands to RGB when `width * height <= 265` or DCT chosen).
 - **Colour profiles & chunks:** Word **ignores** PNG `gAMA` (`0.35..2.2`), PNG `sRGB` (intents 0–3), PNG `iCCP` (sRGB, Adobe RGB, ProPhoto RGB), and JPEG `ICC` profiles (`max diff = 0` vs untagged, `r3_p6c_0`).
-- **CMYK JPEG (*dimensions confirmed, conversion unknown, not built*):** Word converts to `/DeviceRGB` 8 bpc `/DCTDecode` (`r3_cmyk2`) and shrinks by the plain rule (31 December 2026: 2792×813 drawn 170.5 pt wide → 473×138, 677×288 → 212×90, 577×261 in a header drawn 138.5 pt wide → 384×173). The conversion is ICC-like, not the simple formula: flat CMYK (255,0,0,0) prints as RGB (0,158,214), (0,255,0,0) as (232,37,131), (0,0,0,255) as (23,23,23) in a synthetic Word print. Shrinking CMYK/YCCK with the decoder's formula conversion made colours visibly worse than passing the picture through unchanged (mean difference from Word roughly doubled in four documents, 1 January 2027), so Quire does not shrink or convert CMYK/YCCK, cropped or not, until the conversion is measured.
+- **CMYK JPEG (*built 1 January 2027*):** Word converts to `/DeviceRGB` 8 bpc `/DCTDecode` (`r3_cmyk2`), whether or not it shrinks them by the plain rule (31 December 2026: 2792×813 drawn 170.5 pt wide → 473×138, 677×288 → 212×90, 577×261 in a header drawn 138.5 pt wide → 384×173). The conversion is ICC-like, not the simple formula: flat CMYK (255,0,0,0) prints as RGB (0,158,214), (0,255,0,0) as (232,37,131), (0,0,0,255) as (23,23,23). No known profile matches (US Web Coated SWOP v2 gives (0,174,239), (236,0,140), (35,31,32)); Word's blue and green are duller. Built as a measured table instead: every combination of {0, 64, 128, 192, 255} printed as flat patches in Word (`cmyk5.docx`, 625 patches), quadrilinear interpolation between them. On held-out patches ({42, 127, 212}^4, 81 patches, `cmyk-heldout.docx`) that is 1.1 levels out on average and 5.2 at worst; on an earlier {0, 85, 170, 255}^4 grid, 1.1 on average and 11.8 at worst (single cyan 170, where Word's curve has a kink). The table is measured from Word's output; no profile file is in the repository. Whether Word converts before or after shrinking, how it treats an embedded CMYK profile, and adjusted CMYK pictures are not checked; adjusted CMYK stays full size.
 
 ### 4.5 Downsampling trigger, target dimensions, and resampling kernels · *P4 confirmed; P5 coordinate grid unknown*
 - **Functions:** `predict_pixels.py:parse_docx` · **Lab checks:** `p4a`, `r2x_nosamp`, `r2x_gt289`, `r2x_eq288`, `p5probe18–23`, `p5large2`, `r2x_fl`, `r2x_aconst`, `r2x_lg_jpg`; blind seed `2102` (6/6 resampled dimensions exact from `7×5` to `274×206`).
@@ -383,7 +424,7 @@ Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word 
   - Target pixel dimension: **`D = max(1, (5 * tw - 1) // 36)`** (explains `1440 tw → 199 px`, `720 tw → 99 px`, and small icons like `16×16 → 6×6`).
   - Plain raster pictures are never upscaled below the trigger. `w:defaultImageDpi`, `w:doNotCompressPictures`, and compatibility modes 14/11 had no effect in tested cases.
 - **Adjusted and fill pictures shrink by the same rule, except palette PNGs** (31 December 2026, palette exception 1 January 2027): a 512×512 JPEG filling a 122.9 pt shape with transparency is 341×341 in Word's PDF, the plain target for that drawn size. A 2244×300 palette PNG drawn 538 pt wide with adjustments stays 2244×300 in Word's PDF (the plain rule would give 1495×199), so adjusted palette PNGs are kept at full size; adjusted CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures are also kept at full size, as in the plain path. Whether Word adjusts before or after shrinking, and which other adjusted formats shrink, was not checked.
-- **1-bit pictures keep their full size** (1 January 2027): 10 palette PNGs in Word's stored PDFs of three documents (117×116 to 2032×1173, drawn at 300 to 363 dpi), and a grey one of 1500×1500 at 401 dpi. One is shrunk: 1661×1017 drawn about 141 pt wide (850 dpi) becomes 1181×726, which is about 600 dpi, the printer's resolution. Where that begins isn't measured, and it isn't built.
+- **1-bit pictures keep their full size below 750 dpi, and shrink to about 600 dpi above it** (built 1 January 2027): 10 palette PNGs in Word's stored PDFs of three documents (117×116 to 2032×1173, drawn at 300 to 363 dpi), and a grey one of 1500×1500 at 401 dpi, stay whole; 1661×1017 drawn about 141 pt wide (850 dpi) becomes 1181×726. Word prints (`onebit-dense.docx`, `onebit2.docx`, `onebit3.docx`, `onebit4.docx`) pin it down: whole at 745 and 749 dpi, shrunk at exactly 750 dpi. Each axis goes by itself: with `D = (5 * tw - 1) // 12`, it becomes `D` pixels from 750 dpi up (by its exact size, not rounded), and else stays whole. That gives 1300×900 at 760, 900 and 1000 dpi its 1026×710, 866×599 and 779×539, and 1500×603 its 1199×482. Of 44 printed pictures 43 have Word's size (the other is 1005 pixels wide, not 1006). The pixels are the large regime's Fant area average on 0/255, thresholded at 128, staying 1-bit: exact on all twelve shrunk pictures in `onebit2.docx` and three in `pics43.docx`. A black-and-white palette prints as `/DeviceGray` 1 bpc rather than `/Indexed` (12 such pictures in Word's stored PDFs; flat prints at 200 and 850 dpi, `pal1.docx`, `pal4.docx`), while a red/blue palette stays `/Indexed` and shrinks the same way. Cropped, adjusted, GIF and BMP 1-bit pictures are not checked.
 - **Kernel regime switch (*confirmed*):** `max(vis_W, vis_H) <= 419` (visible cropped pixel span; `src` for uncropped) uses a 2-tap point-bilinear kernel with horizontal weights on an exact `1/2048` grid; `>= 420` uses separable horizontal-then-vertical 8-bit Fant area averaging (`step = (n << 16) / d`, `inv = (d << 16) / n`, `out[i] = ((acc * inv) + (1 << 31)) >> 32`, with `k1 = min(u1 >> 16, n)` so exact rational ratios like `500 -> 200` include the final pixel).
 - **Resampled RGBA (*confirmed*):** Half-up premultiply `(rgb * a + 127) / 255` → resample RGB and alpha independently → 16.16 unpremultiply `u = min(255, (q * ((255 << 16) / a)) >> 16)` → PDF floor premultiply `(u * a) / 255` with `/Matte [0 0 0]` `/SMask` (0 diffs across >11M samples on `p5large2`, `r2x_fl`, `r2x_lg_jpg`, and 16 real Word PDFs).
 - **Unknown:** exact small-regime coordinate warp (`-0.7..+2.2` units of `1/2048` px vs `x * S16`). Built 31 December 2026: small pictures now shrink to Word's dimensions with centre-sampled point bilinear (200×142 at 37.2 pt → 103×73, 236×283 at 61 pt → 169×203, 193×164 at 49.5 pt → 137×116 in Word's PDFs); pixel values can still differ by the unknown warp.
@@ -413,6 +454,7 @@ Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word 
 - **`a:biLevel` on opaque RGB (*confirmed*):** compute `gray = floor((2125*R + 7154*G + 721*B) / 10000)` and 16-bit fixed threshold `T = round_half_up(floor(thresh * 65536 / 100000) * 255 / 65536)`; emit `255 if gray >= T else 0` in `/DeviceRGB` 8 bpc.
 - **`a:lum` brightness on grayscale RGB (`R=G=B`, `contrast=0`, *confirmed*):** `clip(v + floor(b * 255 / 100000), 0, 255)` for `b >= 0`, `clip(v + floor(b * 256 / 100000), 0, 255)` for `b < 0`. On **coloured RGB**, brightness shows ±1 spatial deviations in the rightmost ~128 columns (cause *unknown*, refused).
 - **`a:lum` contrast & combined bright+contrast (*approximate/unknown*, refused):** scale `C = 1 + c/100000` (`c < 0`) or `1 / (1 - c/100000)` (`c > 0`), `y ≈ C*(v - 127.5) + 127.5 + O*(C+1)/2`, but exact fixed-point rounding misses boundary values (`c=40000`: 51/256 off by 1).
+- **Built 1 January 2027:** greyscale as above, and per channel `y = clip(floor(C*(v - 127.51) + 127.51 + 255.01*b*(C+1)/2), 0, 255)` with `C` as above and `b` the brightness fraction. That is exact on every channel measured in Word prints that day: 32 flat patches (16 greys, 16 colours) at 13 brightness/contrast pairs from -40000 to 40000, all 256 greys at five pairs up to ±70000 (the lossless ones; the rest Word encoded as DCT), and 32 patches at non-round values (12345, 33333, 54321). Brightness is taken to three decimal places first (`bright="33333"` prints as 33300; contrast keeps its full value, `contrast="-12345"`). Why the centre and scale sit a hundredth above 127.5 and 255 is not known; with 127.5 and 255, 180 of 2624 measured channels are one level off. Adjusted pictures with alpha are premultiplied with a black matte like plain ones (below), but Word's main bytes there are sometimes 1-2 levels below `floor(adjusted * alpha / 255)` (flat patches at alpha 64/128/192, greyscale, brightness and contrast), which is not explained yet.
 - **`a:alphaModFix` (*unknown*, refused):** SMask approximates scaled 8-bit alpha (`10000 → 25`, `25000 → 64`, `50000 → 128`, `75000 → 191`, `>=99999` omitted on opaque), but main RGB premultiplication has unexplained top-end exceptions (`round(v*A/255) - 1` vs `round(v*A/255)`).
 
 ### 4.9 EMF / WMF scope check · *confirmed*

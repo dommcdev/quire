@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use quire_layout::print::{CutJoin, Rule, RuleGrid};
+use quire_layout::print::{CutJoin, Junction, Rule, RuleGrid};
 use quire_layout::{Engine, Item};
 use quire_model::*;
 use quire_place::pdf::Page;
@@ -40,6 +40,7 @@ fn single_borders_on_letter() {
             right: 0.5,
             bottom: false,
             open_left: false,
+            junction_left: Junction::None,
             top_corners: [false; 2],
             cut_joins: [CutJoin::None; 2],
         },
@@ -609,7 +610,7 @@ fn junction_square_where_the_vertical_below_is_missing() {
     let layout = Engine::new().layout(&doc);
     let mut squares = Vec::new();
     for it in &layout.pages[0].items {
-        if let Item::Line { x, y, w, h, style: rule @ Rule::Join { .. }, color, .. } = it {
+        if let Item::Line { x, y, w, h, style: rule @ (Rule::Join { .. } | Rule::Across { .. }), color, .. } = it {
             rule.bars(*x, *y, *w, *h, *color, |bar| {
                 if bar.edges[3] - bar.edges[2] == 4 && bar.edges[1] - bar.edges[0] == 4 {
                     squares.push(bar.edges);
@@ -618,7 +619,68 @@ fn junction_square_where_the_vertical_below_is_missing() {
         }
     }
     // The inside boundary of the first row gets its square in the strip
-    // below it (dots 1600..1604 across), as the outside ones do.
-    assert!(squares.iter().any(|e| e[0] == 1600 && e[2] > 600), "{squares:?}");
+    // below it, where the vertical above stands (dots 1600..1604
+    // across), as the outside ones do, and only once.
+    assert_eq!(squares.iter().filter(|e| **e == [1600, 1604, 850, 854]).count(), 1, "{squares:?}");
 
+}
+#[test]
+fn junction_squares_centred_at_boundary_and_bottom_offset() {
+    // Measured in Word (junction probes, boundary at dot 1600, sz=4):
+    // insideH with no vertical touching: square starts at the boundary.
+    // A cell's own top border with a vertical above: centred square where
+    // the vertical stands, then the cell's own square, then the bar.
+    // A bottom piece with no left side given begins six dots early.
+    // A bar that simply starts has no square.
+    let b = Border::single(4, Rgb::BLACK);
+    let strip = |table: Table, y: i32| {
+        let mut doc = Document::default();
+        Arc::make_mut(&mut doc.settings).compat_mode = 15;
+        Arc::make_mut(&mut doc.final_section).margin_top = 1440;
+        Arc::make_mut(&mut doc.final_section).margin_left = 1440;
+        doc.body = vec![Block::Table(Arc::new(table))];
+        let layout = Engine::new().layout(&doc);
+        let mut bars = Vec::new();
+        for it in &layout.pages[0].items {
+            if let Item::Line { x, y: iy, w, h, style: rule, color, .. } = it {
+                rule.bars(*x, *iy, *w, *h, *color, |bar| {
+                    if bar.edges[2] == y && bar.edges[3] - bar.edges[2] == 4 {
+                        bars.push([bar.edges[0], bar.edges[1]]);
+                    }
+                });
+            }
+        }
+        bars.sort();
+        bars.dedup();
+        bars
+    };
+    let table = |borders: Borders| {
+        let mut table = Table::new(2, 2, 4800, Arc::default());
+        table.props.fixed_layout = true;
+        table.props.width = TblWidth { w: 4800, kind: WidthType::Dxa };
+        table.props.borders = Some(borders);
+        for row in &mut table.rows {
+            row.props.height = Some((600, HeightRule::Exact));
+        }
+        table
+    };
+    // InsideH only: left bar, square at the boundary, bar.
+    let t = table(Borders { between: Some(b), ..Default::default() });
+    assert_eq!(strip(t, 850), [[600, 1600], [1600, 1604], [1604, 2600]]);
+    // Cell-owned top borders below a vertical: centred square, own square, bar.
+    let mut t = table(Borders::default());
+    t.rows[0].cells[0].props.borders.right = Some(b);
+    t.rows[0].cells[1].props.borders.left = Some(b);
+    t.rows[1].cells[0].props.borders.top = Some(b);
+    t.rows[1].cells[1].props.borders.top = Some(b);
+    assert_eq!(strip(t, 850), [[600, 1598], [1598, 1602], [1602, 1606], [1606, 2600]]);
+    // Bottom borders, no left side given: six dots early.
+    let mut t = table(Borders::default());
+    t.rows[1].cells[0].props.borders.bottom = Some(b);
+    t.rows[1].cells[1].props.borders.bottom = Some(b);
+    assert_eq!(strip(t, 1100), [[594, 1600], [1594, 1598], [1598, 2600]]);
+    // A bottom bar that simply starts: one bar from six dots early, no square.
+    let mut t = table(Borders::default());
+    t.rows[1].cells[1].props.borders.bottom = Some(b);
+    assert_eq!(strip(t, 1100), [[1594, 2600]]);
 }

@@ -8,7 +8,7 @@ use quire_model::*;
 use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks, snap};
 use rustc_hash::FxHashMap;
 
-use crate::para::{Frag, ObjPlace, ParaLayout};
+use crate::para::{Frag, ObjPlace, ParaLayout, TabLeaderPlace};
 use crate::shape::{DrawStyle, Kind, ObjBox, Relief, scaled_advance};
 use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
@@ -104,20 +104,22 @@ impl DrawStyle {
         scaled_advance(self, self.size, own as f32 / 2048.0 * self.size + self.letter_spacing) * self.scale_x
     }
 
-    /// A note mark or reference run's printed advance in dots: the native widths at the
-    /// effective script size, without the line's correction window (measured in Word).
-    pub(crate) fn native_advance(&self, text: &str) -> Option<i32> {
+    /// A note mark or reference run's printed advances in dots, letter by letter: the native
+    /// widths at the effective script size, without the line's correction window and without
+    /// kerning between its letters (measured in Word: Arial 14 pt's mark "11" takes 42 dots
+    /// a digit, as "12" to "22" do, not the kerned 36).
+    pub(crate) fn native_advances(&self, text: &str) -> Option<Vec<i32>> {
         if !self.prints(text) {
             return None;
         }
-        let mut total = 0;
+        let mut advances = Vec::new();
         for (i, ch) in text.char_indices() {
             let r = i..i + ch.len_utf8();
             let own = self.own_width(text, r.clone());
             let adv = self.laid_out(own.unwrap_or(1024));
-            total += self.glyph(ch, adv, own).native;
+            advances.push(self.glyph(ch, adv, own).native);
         }
-        Some(total)
+        Some(advances)
     }
 
     /// Word right-aligns margin line numbers by their starting advances, before the
@@ -426,10 +428,27 @@ impl CutJoin {
     }
 }
 
+/// The junction square at a horizontal bar's left end, where it meets the
+/// piece before it. Where a vertical stroke touches the strip from above
+/// or below, the square stands where that stroke stands, centred on the
+/// boundary, and the bars end and start at its edges; the stroke's own
+/// join usually paints it. Where no vertical touches, Word paints the
+/// square as its own piece starting at the boundary, and the bar after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Junction {
+    None,
+    AtBoundary,
+    Centred,
+    /// The centred square, and the piece's own square after it: a cell's
+    /// own top border begins with a square of its own where a vertical
+    /// meets it, after the junction square.
+    CentredAndExtra,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, junction_left: Junction, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
     Join { columns: RuleGrid, corner: bool },
     /// The end of a side stroke where it meets the bar closing a page: the
     /// bar's top is `dot(y + h) - ink(h)`, a dot below where the side stroke
@@ -455,13 +474,13 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, open_left, top_corners, cut_joins } => {
+            Self::Across { columns, left, right, bottom, open_left, junction_left, top_corners, cut_joins } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
                 let (left, right) = (ink(left), ink(right));
-                // A closing bar with no left side begins six dots before the grid.
-                // This is independent of the bar's thickness (open-bottom probes).
+                // A bottom or closing bar can begin six dots before the boundary,
+                // whatever its thickness (see `open_side` in `table.rs`).
                 let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;
@@ -474,7 +493,19 @@ impl Rule {
                 // At an outside top corner of unequal single strokes, Word
                 // uses the horizontal ink. When a layout dot remains unpainted,
                 // it emits the left piece separately (ordinary-joins-024).
-                let start = if top_corners[0] && dot(h) == ink(h) {
+                let start = if junction_left == Junction::AtBoundary {
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if junction_left == Junction::Centred {
+                    // The square the vertical stroke's join would paint,
+                    // where that join is not painted (unequal strokes).
+                    bar(inner_left - left, inner_left, t, b, color);
+                    inner_left
+                } else if junction_left == Junction::CentredAndExtra {
+                    bar(inner_left - left, inner_left, t, b, color);
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if top_corners[0] && dot(h) == ink(h) {
                     outer_left
                 } else {
                     if top_corners[0] {
@@ -595,6 +626,48 @@ impl ParaLayout {
     fn visible_end(&self, li: usize) -> usize {
         let r = &self.lines[li].clusters;
         r.clone().rev().find(|&k| matches!(self.shaped.clusters[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_))).map_or(r.start, |k| k + 1) as usize
+    }
+}
+
+impl TabLeaderPlace {
+    /// A leader as Word prints it (measured in Word, `leaders1.docx`): from the printed
+    /// cursor — where the text before the tab ends, in whole dots — a space filling to the
+    /// first leader character on its grid from the page's left edge, the characters at their
+    /// pitch, and a space filling from the last one's end to where the next text starts.
+    /// Either space is left out when there's no room for it. Returns the cursor's place in
+    /// dots from the page's left edge, the text, each character's advance in dots, and where
+    /// Word's PDF operations start (the spaces by themselves, the leader 32 at a time).
+    pub fn printed(&self, edge: i32, line: &PrintedLine) -> Option<(i32, String, Vec<i32>, Vec<usize>)> {
+        let (_, _, pitch) = self.gap?;
+        let i = (self.cluster as usize).checked_sub(line.first)?;
+        let tab = *line.edges.get(i)?;
+        let cursor = edge + if i > 0 && line.placed[i - 1] { line.edges[i - 1][1] } else { tab[0] };
+        let next = edge + if line.placed.get(i + 1) == Some(&true) { line.edges[i + 1][0] } else { tab[1] };
+        let first = cursor.div_euclid(pitch) + i32::from(cursor.rem_euclid(pitch) != 0);
+        let count = (next.div_euclid(pitch) - first).clamp(0, 400);
+        if count == 0 {
+            return None;
+        }
+        let (first, last_end) = (first * pitch, (first + count) * pitch);
+        let ch = self.text.chars().next()?;
+        let mut text = String::new();
+        let mut advances = Vec::new();
+        let mut starts = vec![0];
+        if first > cursor {
+            text.push(' ');
+            advances.push(first - cursor);
+            starts.push(1);
+        }
+        let dots_at = text.chars().count();
+        text.extend(std::iter::repeat_n(ch, count as usize));
+        advances.extend(std::iter::repeat_n(pitch, count as usize));
+        starts.extend((32..count as usize).step_by(32).map(|n| dots_at + n));
+        if next > last_end && i + 1 < line.edges.len() {
+            starts.push(text.chars().count());
+            text.push(' ');
+            advances.push(next - last_end);
+        }
+        Some((cursor, text, advances, starts))
     }
 }
 
@@ -799,8 +872,8 @@ struct Piece {
     /// Of each glyph. Those of a field's word have the same.
     clusters: Vec<usize>,
     glyphs: Vec<Glyph>,
-    /// A note mark or reference, with its native printed width in dots.
-    note: Option<(u16, i32)>,
+    /// A note mark or reference, with its native printed width and letter advances in dots.
+    note: Option<(u16, i32, Vec<i32>)>,
 }
 
 impl<'a> Printer<'a> {
@@ -886,9 +959,10 @@ impl<'a> Printer<'a> {
             if let Kind::Object(idx) = c.kind
                 && sh.note_refs.contains(&idx)
                 && let Some(ObjBox::Text { text, style, .. }) = sh.objects.get(idx as usize)
-                && let Some(width) = sh.styles[*style as usize].native_advance(text)
+                && let Some(advances) = sh.styles[*style as usize].native_advances(text)
             {
-                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), note: Some((idx, width)) });
+                let width = advances.iter().sum();
+                pieces.push(Piece { clusters: vec![k], glyphs: Vec::new(), note: Some((idx, width, advances)) });
                 open = false;
                 whole = false;
                 pictures_ok = false;
@@ -1129,13 +1203,14 @@ impl<'a> Printer<'a> {
         let mut last_end: Option<i32> = None;
         for (i, piece) in pieces.iter().enumerate() {
             let start = piece.clusters[0];
-            if let Some((obj, width)) = piece.note {
+            if let Some((obj, width, advances)) = &piece.note {
+                let (obj, width) = (*obj, *width);
                 let layout_x = dots(from_points(pl.xs[start]));
                 let trailing = (start + 1..range.end).all(|k| {
                     cl[k].kind == Kind::Space || sh.text[cl[k].start as usize..].chars().next().is_some_and(|c| c == ' ')
                 });
                 let x = if matches!(align, Align::Left) && trailing { last_end.unwrap_or(layout_x) } else { layout_x };
-                out.fields.push(PrintedField { object: obj, x, advances: Vec::new() });
+                out.fields.push(PrintedField { object: obj, x, advances: advances.clone() });
                 out.edges[start - range.start] = [x, x + width];
                 note_pending = Some((x + width, start));
                 last_end = Some(x + width);

@@ -1221,9 +1221,10 @@ impl Border {
         space: 0,
         color: Color::Auto,
     };
-    /// `nil`, which differs from `none` where borders are compared.
+    /// `nil`, which counts as black where borders are compared. A bit no colour uses tells it from
+    /// `none` with black, which Word treats differently (see `open_side` in the table layout).
     pub const NIL: Border = Border {
-        color: Color::Rgb(Rgb::BLACK),
+        color: Color::Rgb(Rgb(0x0100_0000)),
         ..Border::NONE
     };
 
