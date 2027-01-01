@@ -373,7 +373,7 @@ Predictions (`predict_pixels.py FILE.docx --out-dir DIR`) saved **before** Word 
 - **PNG palette with `tRNS`:** always expands to `/DeviceRGB` 8 bpc + 8-bit `/SMask` (floor premultiply; all-255 `tRNS` emits RGB without `/SMask`).
 - **GIF (single frame):** `/Indexed /DeviceRGB` 8 bpc with palette preserved and padded to at least 4 entries (`FFFFFF` for transparent entry; expands to RGB when `width * height <= 265` or DCT chosen).
 - **Colour profiles & chunks:** Word **ignores** PNG `gAMA` (`0.35..2.2`), PNG `sRGB` (intents 0–3), PNG `iCCP` (sRGB, Adobe RGB, ProPhoto RGB), and JPEG `ICC` profiles (`max diff = 0` vs untagged, `r3_p6c_0`).
-- **CMYK JPEG (*unknown*):** converts to `/DeviceRGB` 8 bpc `/DCTDecode` (`r3_cmyk2`); exact CMYK→RGB conversion table not solved (refused).
+- **CMYK JPEG (*dimensions confirmed, conversion unknown*):** converts to `/DeviceRGB` 8 bpc `/DCTDecode` (`r3_cmyk2`) and shrinks by the plain rule (31 December 2026: 2792×813 drawn 170.5 pt wide → 473×138, 677×288 → 212×90, 577×261 in a header drawn 138.5 pt wide → 384×173). The conversion is ICC-like, not the simple formula: flat CMYK (255,0,0,0) prints as RGB (0,158,214), (0,255,0,0) as (232,37,131), (0,0,0,255) as (23,23,23) in a synthetic Word print. Quire now shrinks CMYK/YCCK with the decoder's formula conversion; exact CMYK→RGB table still not solved.
 
 ### 4.5 Downsampling trigger, target dimensions, and resampling kernels · *P4 confirmed; P5 coordinate grid unknown*
 - **Functions:** `predict_pixels.py:parse_docx` · **Lab checks:** `p4a`, `r2x_nosamp`, `r2x_gt289`, `r2x_eq288`, `p5probe18–23`, `p5large2`, `r2x_fl`, `r2x_aconst`, `r2x_lg_jpg`; blind seed `2102` (6/6 resampled dimensions exact from `7×5` to `274×206`).

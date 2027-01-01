@@ -306,7 +306,7 @@ pub(super) fn jpeg_cropped_resized(
     }
     let (format, subsampling, channels) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
-        ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
+        ColorSpace::Rgb | ColorSpace::YCbCr | ColorSpace::Cmyk | ColorSpace::Ycck => (PixelFormat::Rgb, Subsampling::S420, 3),
         _ => return None,
     };
     let (data, width, height) = match decoder.with_output_format(format).decode_image() {
@@ -457,7 +457,10 @@ pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Header check for JPEG downsampling: skips CMYK, non-8-bit, and EXIF-rotated JPEGs.
+/// Header check for JPEG downsampling: skips non-8-bit and EXIF-rotated JPEGs.
+/// CMYK/YCCK shrink by the same rule (2792x813 drawn 170.5 pt wide is 473x138
+/// in Word's PDF, 577x261 in a header drawn 138.5 pt wide is 384x173); Word's
+/// CMYK-to-RGB conversion is ICC-like and still unknown, so colours can differ.
 pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColorspace)> {
     let info = probe(source).ok()?;
     if info.precision != 8 || info.exif_orientation.is_some_and(|o| o != 1) {
@@ -465,7 +468,7 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
     }
     let cs = match info.color_space {
         ColorSpace::Grayscale => ImageColorspace::Luma,
-        ColorSpace::Rgb | ColorSpace::YCbCr => ImageColorspace::Rgb,
+        ColorSpace::Rgb | ColorSpace::YCbCr | ColorSpace::Cmyk | ColorSpace::Ycck => ImageColorspace::Rgb,
         _ => return None,
     };
     Some(((info.width as u32, info.height as u32), cs))
@@ -734,7 +737,7 @@ pub(super) fn jpeg_resized(source: &[u8], dst: (u32, u32)) -> Option<Vec<u8>> {
     }
     let (format, subsampling, channels) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
-        ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
+        ColorSpace::Rgb | ColorSpace::YCbCr | ColorSpace::Cmyk | ColorSpace::Ycck => (PixelFormat::Rgb, Subsampling::S420, 3),
         _ => return None,
     };
     let image = decoder.with_output_format(format).decode_image().ok()?;
@@ -758,7 +761,7 @@ pub(super) fn jpeg_cropped(source: &[u8], rect: CropRect) -> Option<Vec<u8>> {
     }
     let (format, subsampling, bpp) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
-        ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
+        ColorSpace::Rgb | ColorSpace::YCbCr | ColorSpace::Cmyk | ColorSpace::Ycck => (PixelFormat::Rgb, Subsampling::S420, 3),
         _ => return None,
     };
     let (data, width, _) = match decoder.with_output_format(format).decode_image() {
