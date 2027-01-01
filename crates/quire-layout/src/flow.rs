@@ -414,17 +414,43 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         chars.bold = Some(level.chars.bold == Some(true));
         chars.italic = Some(level.chars.italic == Some(true));
     }
-    // Only fit a Unicode stand-in when the original symbol font can't draw the bullet.
+    // A bullet in a private-use code, or in a symbol font, takes the font Word sets it in:
+    // the level's own when Word has it, else its stand-in by the font table (a missing font
+    // listed with the symbol character set takes Wingdings, or Symbol for a roman family;
+    // any other missing font takes the usual stand-in), which `draw_style` already resolves
+    // for ordinary text. Only when that font is Symbol or Wingdings is the bullet a symbol
+    // glyph; in any other font Word draws that font's box for the code, at its advance
+    // (measured in Word for Arial, Georgia, Cambria, Calibri and missing fonts alike).
     let symbol = level.symbol.as_ref();
-    let native = symbol.is_some_and(|(f, _)| symbols::is_symbol_font(f) && eng.shaper.fonts.is_installed(f));
-    if let Some((font, _)) = symbol {
-        chars.fonts = Fonts::all(if native { font } else { "Arial" });
+    if let Some((font, _)) = symbol.filter(|(font, _)| !font.is_empty()) {
+        chars.fonts = Fonts::all(font);
     }
     let ink = eng.shaper.ink;
     eng.shaper.ink = props.shading.flatten().map_or(ink, crate::shape::ink_on);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    // The symbol font Word sets the bullet in, if it is one.
+    let drawn = symbol.and_then(|_| {
+        let name = style.font_name();
+        symbols::is_symbol_font(name).then_some(name)
+    });
+    // Only fit a Unicode stand-in when that symbol font isn't installed here.
+    let native = drawn.is_some_and(|f| eng.shaper.fonts.is_installed(f));
+    if drawn.is_some() && !native {
+        chars.fonts = Fonts::all("Arial");
+        (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    }
     eng.shaper.ink = ink;
-    style.code = symbol.and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
+    let mut text = text;
+    if let Some((_, raw)) = symbol {
+        text = match drawn {
+            // In the symbol font itself a code it has no glyph for stays that code, so Word's
+            // box is drawn in that font; a stand-in shows a box instead.
+            Some(font) if native => raw.chars().map(|c| symbols::symbol_to_unicode(font, c).unwrap_or(c)).collect(),
+            Some(font) => symbols::symbol_text(font, raw),
+            None => raw.to_string(),
+        };
+    }
+    style.code = drawn.and(symbol).and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
     // The paragraph's highlight goes behind its number too, but only the level's own shading does
     // (measured in Word).
     if style.shaded && level.chars.shading.is_none() {
@@ -455,10 +481,10 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         style.ea_family = Some(east.family);
     }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
-    let width = match symbol.and_then(|(f, raw)| {
+    let width = match drawn.zip(symbol).and_then(|(f, (_, raw))| {
         // The two default bullets, in design units (list probes 9802). Rounding to
         // thousandths of an em can put the following text one printer dot out.
-        match (f.to_ascii_lowercase().as_str(), raw.as_ref()) {
+        match (f, raw.as_ref()) {
             ("symbol", "\u{F0B7}") => Some(942.0 / 2048.0),
             ("wingdings", "\u{F0A7}") => Some(937.0 / 2048.0),
             _ => symbols::symbol_text_width(f, raw),
@@ -470,8 +496,8 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let width = if style.hidden { 0.0 } else { width };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     // A label sizes its line by its ascent alone (measured in Word).
-    let of_symbol = |(f, _): &(Arc<str>, Arc<str>)| if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) };
-    let (ascent, descent) = match symbol.and_then(of_symbol) {
+    let of_symbol = |f: &str| if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) };
+    let (ascent, descent) = match drawn.and_then(of_symbol) {
         _ if text.is_empty() || style.hidden => (0.0, 0.0),
         Some(a) => (a * style.size, 0.0),
         _ => {
@@ -497,10 +523,14 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let space = if level.suffix == numbering::Suffix::Space { style.size * (569.0 / 2048.0) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
-    let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
-    let dx = ink.map_or(0.0, |ink| {
+    let ink = drawn.zip(symbol).filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, (_, raw))| symbols::symbol_ink(f, raw.chars().next()?));
+    // (So is the box Word draws for a code another font lacks.)
+    let code = symbol.filter(|_| drawn.is_none() && picture.is_none()).and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
+    let boxed = code.and_then(|c| style.outline_box(c));
+    let letter = if boxed.is_some() { "■" } else { &text };
+    let dx = ink.or(boxed).map_or(0.0, |ink| {
         let size = style.size;
-        eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
+        eng.shaper.fit_ink(letter, &mut style, ink.map(|v| v * size))
     });
     let doc_tabs = if doc.preserved.format == SourceFormat::Doc { para.props.tabs.clone() } else { None };
     Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, doc_tabs, ascent, descent, bounds, room, space, span: width, dx, rise: 0.0 })
@@ -533,7 +563,8 @@ fn border_ink_dots(b: Border) -> i32 {
 }
 
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
-/// right). In a text frame a side with no border has no room to spare.
+/// right). In a text frame a side with no border reaches no further than the frame's own
+/// horizontal space allows, which the frame clip applies.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
     let side = |b: Option<Border>| match takes_room(b) {
         Some(b) => SIDE_ROOM + b.space as f32 + edge_width(b),
@@ -563,11 +594,11 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 /// above, through the gap between them). Beside a wrapped object they end at its edge, with no
 /// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
     let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
-        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid_x, join, out);
+        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid_x, join, before_after, out);
     }
     // The part with a line's first text, and others with more of it.
     let parts = |l: &crate::LineBox| {
@@ -588,18 +619,18 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
         // Nor are they above a line that went below an object.
         if l.gap > 0.0 && !(k == 0 && dropped) {
             if k > 0 && start.0 < y {
-                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid_x, join, out);
+                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid_x, join, before_after, out);
             }
             start = (y + l.gap, k == 0);
             start_line = li;
         }
         for &part in parts(l).iter().skip(1) {
-            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid_x, join, out);
+            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid_x, join, before_after, out);
         }
         let end = k + 1 == chunk.len();
         if end || main(&chunk[k + 1]) != main(l) {
             let to = if end { bottom } else { below };
-            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid_x, join, out);
+            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid_x, join, before_after, out);
             start = (to, false);
             start_line = li + 1;
         }
@@ -634,7 +665,7 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
     // Header and footer paragraphs lay out at x=0 and are moved to the margin later;
     // snap their horizontal edges at the final page x, then store the local x back.
     let x = x + grid_x;
@@ -668,7 +699,22 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     } else if join.joined || join.gap_above != 0.0 {
         dot(top - join.gap_above)
     } else {
-        let base = parts.baseline(quire_place::from_points(top), 0.0);
+        // The shading top is the line's highlight top (measured in Word: exact line spacing
+        // 400/280 twips tops at dot 600/1151, where baseline minus ascent gave 601/1152).
+        // The space before the paragraph rounds with it, a border's room doesn't.
+        let before = (before_after[0] - join.top_pad).max(0.0);
+        let after = quire_place::from_points(if last && lines.len() == 1 { (before_after[1] - join.bottom_pad).max(0.0) } else { 0.0 });
+        let parts = quire_place::LineBox { before: quire_place::from_points(before), ..parts };
+        let top = quire_place::from_points(top - before);
+        parts.highlight(top, parts.baseline(top, after), after).0
+    };
+    // The border box's top rounds with the line's baseline parts, border room
+    // included; shading's top does not (measured in Word).
+    let box_text_top = if !first || join.joined || join.gap_above != 0.0 {
+        text_top
+    } else {
+        let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
+        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last && lines.len() == 1 { before_after[1] } else { 0.0 }));
         base - quire_place::dots(parts.ascent - parts.lead)
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
@@ -681,8 +727,12 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     };
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
-    let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-    let (l_dot, r_dot) = if !framed && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
+    // Framed paragraphs get the same 12 dots of side room; the frame's horizontal space
+    // clips it (measured in Word in modes 11, 12, 14 and 15: hSpace 142 twips shows the
+    // full 12 dots, hSpace 0 none of it, hSpace 14 about 6 dots, for exact, at-least, auto
+    // and no-height frames alike).
+    let room = |_side: Option<Border>| SIDE_ROOM_DOTS;
+    let (l_dot, r_dot) = if framed.is_none() && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
         // Round from the column origin. The left offset rounds in its own
         // direction; the right edge subtracts the independently snapped indent
         // from the snapped column width (para-box-x, para-confirm, para-signed).
@@ -691,11 +741,26 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let snap = quire_place::snap_points;
         let end = dot(snap(pl.width) - snap(g.right)).max(start);
         (origin + start, origin + end)
+    } else if framed.is_none() && grid_x == 0.0 && (beside.0.is_finite() || beside.1.is_finite()) {
+        // Beside a wrapped object the lane's edges round as offsets from the column origin,
+        // like the box above (measured in Word: origin 472 dots + lane 3580 dots + 12 room).
+        let origin = dot(x);
+        let off = |v: f32| if v < 0.0 { -dot(-v) } else { dot(v) };
+        (origin + off(local_left), origin + off(local_left + w))
     } else {
         (dot(left), dot(left + w))
     };
-    let left_inner = l_dot - room(b.left) - gap(b.left);
-    let right_inner = r_dot + room(b.right) + gap(b.right);
+    let mut left_inner = l_dot - room(b.left) - gap(b.left);
+    let mut right_inner = r_dot + room(b.right) + gap(b.right);
+    if let Some(h_space) = framed {
+        // The frame's horizontal space clips a borderless side's room (measured in Word).
+        if takes_room(b.left).is_none() {
+            left_inner = left_inner.max(dot(x - h_space));
+        }
+        if takes_room(b.right).is_none() {
+            right_inner = right_inner.min(dot(x + pl.width + h_space));
+        }
+    }
     if let Some(c) = g.shading {
         // Word draws paragraph shading on the 600 dpi printer grid (measured in Word).
         let top_dot = if first && !join.joined { text_top - gap(top_line) } else { text_top };
@@ -727,7 +792,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     let left_outer = left_inner - ink(b.left);
     let right_outer = right_inner + ink(b.right);
     let box_top = if first && !join.joined && takes_room(top_line).is_some() {
-        text_top - gap(top_line) - ink(top_line)
+        box_text_top - gap(top_line) - ink(top_line)
     } else if first {
         dot(top - join.top_pad - join.gap_above)
     } else {
@@ -743,7 +808,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     // Exact-height text frames place their box by the layout padding, not the dot grid.
     // Missing measurement: how Word snaps paragraph borders and shading inside them.
     let (hx, hw, y0, y1, line_y, grid_box) = if exact_frame {
-        let (reach_l, reach_r) = side_reach(b, framed);
+        let (reach_l, reach_r) = side_reach(b, framed.is_some());
         let hx = left - reach_l;
         let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
         let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
@@ -894,6 +959,9 @@ pub(crate) struct Frame {
     /// The box is a text frame at least this high: its last paragraph's borders and shading reach
     /// its bottom, past the space after (measured in Word).
     pub text_frame: Option<f32>,
+    /// The text frame's horizontal space (`w:framePr/@w:hSpace`), which its paragraphs'
+    /// shading side room is clipped to.
+    pub frame_h_space: f32,
     /// The box is on an even-numbered page (what `inside` and `outside` depend on).
     pub even: bool,
     /// Page x of this box's left edge for horizontal grid snapping in headers and footers;
@@ -1178,7 +1246,7 @@ impl TextFrame {
             return (width, h);
         }
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
-        let base = Frame { text_frame: Some(least), grid_x: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
+        let base = Frame { text_frame: Some(least), frame_h_space: self.h_space, grid_x: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
         // Page and column breaks do nothing in a frame, as in a cell.
         let in_cell = std::mem::replace(&mut eng.in_cell, true);
@@ -1212,12 +1280,13 @@ impl TextFrame {
         }
         eng.in_cell = in_cell;
         *counter = probe;
-        if self.h_rule != HeightRule::Exact || self.h <= 0.0 {
-            return (width, h.max(least));
-        }
-        // It's cut off there, borders and all, and at the sides where its horizontal space ends;
-        // of indents out of it only one at the right with a border there makes it wider (measured in
-        // Word). (Not its floating objects, which can change places with others.)
+        let exact = self.h_rule == HeightRule::Exact && self.h > 0.0;
+        // It's cut off at the sides where its horizontal space ends, borders and all, whatever
+        // its height rule (measured in Word: a shaded paragraph's 12 dots of side room show
+        // only as far as hSpace reaches); an exact height cuts it off there too. Of indents
+        // out of it only one at the right with a border there makes it wider (measured in
+        // Word). (Not its floating objects, which can change places with others, and in a
+        // frame that isn't exact only its shading and borders are cut at the sides.)
         let (left, right) = items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
             Item::Para(pp) if pp.path.len() == 1 => {
                 let g = &pp.layout.geom;
@@ -1226,11 +1295,13 @@ impl TextFrame {
             }
             _ => (l, r),
         });
-        let (left, right) = (left + self.h_space + 0.06, right + self.h_space + 0.06);
-        let area = [-left, 0.0, left + width + right, self.h];
+        // Shading already ends on the dot nearest that edge, so the cut leaves it that much.
+        let spare = if exact { 0.06 } else { 0.12 };
+        let (left, right) = (left + self.h_space + spare, right + self.h_space + spare);
+        let area = if exact { [-left, 0.0, left + width + right, self.h] } else { [-left, -100_000.0, left + width + right, 200_000.0] };
         let mut on = false;
         for it in std::mem::take(items) {
-            let cut = !matches!(it, Item::Image { .. } | Item::Shape { .. });
+            let cut = if exact { !matches!(it, Item::Image { .. } | Item::Shape { .. }) } else { matches!(it, Item::Rect { .. } | Item::Pattern { .. }) };
             if cut != on {
                 items.push(Item::Clip(cut.then_some(area)));
                 on = cut;
@@ -1240,7 +1311,7 @@ impl TextFrame {
         if on {
             items.push(Item::Clip(None));
         }
-        (width, self.h)
+        (width, if exact { self.h } else { h.max(least) })
     }
 
     /// Where a frame `w` by `h` goes on page `fr`, for a column at `col` (x, width) with the text
@@ -1850,7 +1921,7 @@ fn floating_images(
         }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
-            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) => centred(lo, hi, size),
+            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) || matches!(obj, Inline::Image(img) if img.adjust.vml) => centred(lo, hi, size),
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
             // Numeric offsets are whole twips by truncation toward zero (measured in Word).
@@ -1883,6 +1954,24 @@ fn floating_images(
                 pad[i] += spare[i] - effects[i];
             }
             effects = spare;
+        }
+        // An aligned or wrapped VML picture is as large as the nearest whole pixels on its far
+        // sides, like a VML shape with no outline (measured in Word: 101pt centred in the margins
+        // starts at 247.0pt, right-aligned ends 0.25pt short of the margin, and text beside a
+        // square-wrapped one at the margin starts at 182.3pt, its 9pt distance past 173.25pt; a
+        // 338.1pt watermark centred down the page starts at 251.8pt).
+        if (a.align_x.is_some() || a.align_y.is_some() || a.wrap != Wrap::None)
+            && matches!(obj, Inline::Image(img) if img.adjust.vml && !img.adjust.on_side)
+        {
+            let more = |size: f32| ((size / 0.75).round() * 0.75 - size).max(0.0);
+            pad[2] = pad[2].max(more(w));
+            effects[2] = effects[2].max(pad[2]);
+            // Below, only alignment takes it: a wrapped picture's bottom is its own height
+            // (a top-and-bottom wrapped 79.2pt picture in a .doc pushes no line down).
+            if a.align_y.is_some() {
+                pad[3] = pad[3].max(more(h));
+                effects[3] = effects[3].max(pad[3]);
+            }
         }
         // (One on its side is aligned by the box it takes then.)
         if on_side && a.align_x.is_some() {
@@ -3174,14 +3263,14 @@ fn layout_unpaged_pass(
                 // (7a2f80e62428, fdo76979).
                 let exact_frame = fr.text_frame.is_some_and(|least| least > 0.0);
                 let grid_x = if in_cell || !prefix.is_empty() { 0.0 } else { fr.grid_x };
-                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, exact_frame, grid_x, &join, &mut decor);
+                let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.filter(|_| !in_cell).map(|_| fr.frame_h_space), exact_frame, grid_x, &join, [wrap_before + join.top_pad, after + join.bottom_pad], &mut decor);
                 if eng.shade_from_text {
                     decor = shade_from_text(&pl, top, decor);
                 }
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
-                let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
-                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top, before: wrap_before, after }));
+                items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top, before: wrap_before + join.top_pad, after: after + join.bottom_pad }));
                 eng.joined = None;
                 y = bottom + join.bottom_pad;
                 if cut_short || y >= hf_limit - EPS {
@@ -3494,7 +3583,7 @@ fn float_row(doc: &Document, props: &RowProps) -> RowProps {
 fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
     let raised = row.raised(doc);
     let row = raised.as_ref().unwrap_or(row);
-    !matches!(props.height, Some((_, HeightRule::Exact)))
+    !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
         && !(legacy(doc) && props.cant_split)
         && row_blocks(true, doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
 }
@@ -3795,7 +3884,7 @@ fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32,
 /// The least space that can start a row: either the whole row or its minimum
 /// height with enough room for the first lines.
 fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowProps, cell_depth: usize) -> f32 {
-    if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
+    if props.cant_split || matches!(props.specified_height(), Some((_, HeightRule::Exact))) {
         return row.height;
     }
     let raised = row.raised(doc);
@@ -3803,7 +3892,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     // (Below the lines goes the row's bottom margin; its height is for the text between margins and
     // below its top border.)
     let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
-    let specified = if props.height.is_some() { row.whole } else { 0.0 };
+    let specified = if props.specified_height().is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it
@@ -4751,22 +4840,39 @@ impl<'a> Paginator<'a> {
             Some("center") => free / 2.0,
             Some("bottom") => free,
             Some("both") => {
-                // Justified: the free space shared between the paragraphs.
+                // Justified: the free space shared between the paragraphs, empty ones
+                // included (measured in Word: a page of text, empty, text, text spreads
+                // over three gaps, not two).
                 let page = self.page();
-                let n = page.items.iter().filter(|it| matches!(it, Item::Para(pp) if !pp.layout.shaped.text.is_empty())).count();
+                let counts = |it: &Item| match it {
+                    Item::Para(pp) if pp.story == Story::Body && pp.path.len() == 1 => {
+                        // The empty paragraph that only ends the section is not a gap.
+                        !(pp.layout.shaped.text.is_empty() && matches!(&doc.body[pp.path[0] as usize], Block::Para(p) if p.section.is_some()))
+                    }
+                    Item::Para(pp) => pp.story == Story::Body && !pp.layout.shaped.text.is_empty(),
+                    _ => false,
+                };
+                let mut paths: Vec<&[u32]> = Vec::new();
+                for it in &page.items {
+                    if counts(it) {
+                        let Item::Para(pp) = it else { unreachable!() };
+                        if !paths.contains(&&pp.path[..]) {
+                            paths.push(&pp.path);
+                        }
+                    }
+                }
+                let n = paths.len();
                 if n < 2 || free <= 0.0 {
                     return;
                 }
                 let step = free / (n - 1) as f32;
-                let mut k = 0;
                 page.items = page
                     .items
                     .iter()
                     .map(|it| match it {
-                        Item::Para(pp) if !pp.layout.shaped.text.is_empty() => {
-                            let moved = offset(it, 0.0, step * k as f32);
-                            k += 1;
-                            moved
+                        Item::Para(pp) if counts(it) => {
+                            let k = paths.iter().position(|p| *p == &pp.path[..]).unwrap_or(0);
+                            offset(it, 0.0, step * k as f32)
                         }
                         _ => it.clone(),
                     })
@@ -4885,7 +4991,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even, grid_x: 0.0 };
+        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even, grid_x: 0.0 };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -5053,7 +5159,7 @@ impl<'a> Paginator<'a> {
         // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
         // going on on it (measured in Word).
         let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, frame_h_space: 0.0, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0 }).unwrap_or_default()
     }
 
     /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
@@ -6782,7 +6888,9 @@ impl<'a> Paginator<'a> {
                         }
                     }
                 } else {
-                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, 0.0, &join, &mut decor);
+                    let decor_before = own_before + if lead == 0 { join.top_pad } else { 0.0 };
+                    let decor_after = space_after(doc, &pl, next, false, None) + join.bottom_pad;
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, None, false, 0.0, &join, [decor_before, decor_after], &mut decor);
                     if end == n {
                         run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
                     }
@@ -6794,7 +6902,11 @@ impl<'a> Paginator<'a> {
                     self.push(it);
                 }
                 let after = space_after(doc, &pl, next, false, None);
-                let place = ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy, before: own_before, after };
+                // A top/bottom border's room rounds in the baseline rule like space
+                // before/after, not as part of the line's top (measured in Word).
+                let before = own_before + if start == lead && lead == 0 { join.top_pad } else { 0.0 };
+                let after = after + if end == n { join.bottom_pad } else { 0.0 };
+                let place = ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy, before, after };
                 self.push(Item::Para(place.clone()));
                 if let Some(ln) = self.sect.line_numbers
                     && !pl.geom.suppress_line_numbers
@@ -7173,7 +7285,15 @@ impl<'a> Paginator<'a> {
             // next one with them if they're in the paragraph it opens with, and is put below them
             // there. With others it stays where it is, and what's after it goes on to the next page
             // (measured in Word).
-            let mut moves_on = std::mem::take(&mut stayed);
+            // `pageBreakBefore` on the first paragraph of the first cell moves
+            // the whole row to the next page; on later paragraphs or in other
+            // columns Word ignores it, and at a page top it does nothing
+            // (measured in Word; research word-row-splits rule 6).
+            let break_before = !self.at_top
+                && self.pageless_w.is_none()
+                && ri > 0
+                && matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).page_break_before == Some(true));
+            let mut moves_on = std::mem::take(&mut stayed) || break_before;
             let mut aside_own = Own::default();
             if let Some((objects, from, own_from, items)) = before
                 && let Some(y) = pushed(self, ri, from)
@@ -7310,7 +7430,7 @@ impl<'a> Paginator<'a> {
                     // One taller than a page has to split there.
                     let tall = row.height > self.bottom - self.top - EPS
                         && !(props.cant_split && legacy(doc))
-                        && !matches!(props.height, Some((_, HeightRule::Exact)))
+                        && !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
                         && row.items.iter().any(|it| matches!(it, Item::Para(_)));
                     split = overflows(self, row, extra) && (tall || (inline_header || row_by_row && !self.at_top) && can_split_row(self, row, need));
                 }
@@ -7367,7 +7487,39 @@ impl<'a> Paginator<'a> {
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
                                 });
-                                over.map(|b| b.1).filter(|top| top - cut_y > EPS).reduce(f32::min)
+                                // A cut at a paragraph boundary falls at the end of the
+                                // paragraph above, with its space after it: the next
+                                // paragraph keeps only the rest of its space before on
+                                // the new page (measured in Word; research
+                                // word-row-splits rule 4).
+                                over.map(|b| {
+                                    let bottom = blocks
+                                        .iter()
+                                        .filter(|o| o.0 == b.0 && o.2 <= b.1 + EPS && o.2 > cut_y + EPS)
+                                        .map(|o| o.2)
+                                        .reduce(f32::max)
+                                        .filter(|bottom| *bottom < b.1 - EPS);
+                                    // Only where the gap is the next paragraph's space
+                                    // before beyond the last one's space after.
+                                    let paras: Vec<_> = row
+                                        .items
+                                        .iter()
+                                        .filter_map(|it| match it {
+                                            Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) => Some(p),
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    let at = paras.iter().position(|p| (p.oy + p.layout.lines[p.lines.start as usize].top - b.1).abs() <= EPS);
+                                    match (bottom, at) {
+                                        (Some(bottom), Some(i)) if i > 0 => {
+                                            let residual = (paras[i].layout.geom.before - paras[i - 1].layout.geom.after).max(0.0);
+                                            if (b.1 - bottom - residual).abs() <= 1.0 { bottom } else { b.1 }
+                                        }
+                                        _ => b.1,
+                                    }
+                                })
+                                .filter(|top| top - cut_y > EPS)
+                                .reduce(f32::min)
                             };
                             slice_h = up(cut_y + slice_h).map_or(slice_h, |top| top - cut_y);
                             // Rows of tables in its cells close above the cut too.
@@ -7405,7 +7557,7 @@ impl<'a> Paginator<'a> {
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
-                        let least = props.height.map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
+                        let least = props.specified_height().map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)
@@ -8321,7 +8473,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0, grid_x: x };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
                 layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -8330,7 +8482,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0, grid_x: x };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;

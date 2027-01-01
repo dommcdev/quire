@@ -86,3 +86,49 @@ evidence is five documents: three of equations (`038d2bfec4fc`, `5085b43d990e`,
 
 Until the box and the offset are rules, WMF previews stay pictures: a drawing that's only partly
 right is worse than a picture.
+
+## Counting what keeps previews from being drawn (issue #23)
+
+Counted every EMF and WMF in the test documents (87 documents, 578 files, thumbnails excluded;
+30 EMFs already covered whole). A file's blockers are the instructions or settings the player
+doesn't cover; "sole" means that blocker alone keeps the file a picture.
+
+| Blocker | Sole | In any file |
+| --- | ---: | ---: |
+| WMF (not drawn at all) | 494 | 494 |
+| `EMR_STRETCHDIBITS` | 7 | 9 |
+| EMF+ `DrawImage` (401B) | 4 | 6 |
+| `EMR_STRETCHBLT` | 4 | 4 |
+| Text with the opaque option | 3 | 4 |
+| Turned text (escapement 900) | 3 | 4 |
+| A raster operation that isn't copy | 1 | 1 |
+| EMF+ `DrawPath` (4015) | 1 | 11 |
+| Paths (`BEGINPATH`…`FILLPATH`/`STROKEPATH`/`SELECTCLIPPATH`) | 0 | 17 |
+| `POLYLINETO16` / `POLYBEZIERTO16` / `POLYPOLYGON16` | 0 | 13 / 7 / 1 |
+| EMF+ `DrawLines` (4014) | 0 | 7 |
+| Cosmetic diagonal lines | 0 | 4 |
+
+So after WMF, the worth-building list is bitmaps, opaque text and turned text; paths and the
+16-bit polygon records never occur alone. Dashed pens occur in no file, as before.
+
+## Opaque text, bitmaps and turned text (issue #23)
+
+- **Text with the opaque option** (`ETO_OPAQUE`) fills its rectangle with the background
+  colour, under the text. Every such record in the corpus (20 in `tdf122563`, 4 in `mathtype`)
+  has an empty rectangle and a transparent background mode, so nothing is filled and the text
+  is drawn as usual; Word's form for `tdf122563` has the text as text and no fill behind it.
+  A non-empty rectangle is filled in the background colour (`EMR_SETBKCOLOR`, white by
+  default); that case is not in the corpus and is not measured against Word. Text in an opaque
+  background *mode* still stays a picture.
+- **`EMR_STRETCHDIBITS`** copying a whole uncompressed 24- or 32-bit bitmap (`SRCCOPY`,
+  RGB colours) is drawn as an image in the form at its destination rectangle, rows from the
+  bottom for a positive height. Word puts the bitmap in the form at its own size: 312 by 703
+  in `tdf109137`, whose destination is the whole frame. Cropped, paletted, compressed or
+  other-raster-operation bitmaps stay pictures; the alpha byte of a 32-bit bitmap is not
+  checked.
+- **Turned text** a quarter turn counter-clockwise (escapement 900) goes up the form: the
+  baseline starts at the reference point, centred text half its width below it, moved right by
+  the ascent, with Word's text matrix `0 1 -1 0`. The y-axis label in `wDateValueFormat`
+  (Arial, advances summing to 94, centred on (0, 206)) starts at `8.1454 99.822` in Word's
+  form. Other angles, and turned text that isn't centred, are not measured; other angles stay
+  pictures.

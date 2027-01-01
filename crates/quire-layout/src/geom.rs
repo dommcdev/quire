@@ -485,6 +485,19 @@ mod text_rect_tests {
         near(h.points[h.curves[1].to + 1], [5.589, 1.94]);
     }
 
+    /// Word's gridline at 256.08 pt in a chart at 70.85 pt: the line snaps to a printer dot,
+    /// its ends along the plot don't (issue #19).
+    #[test]
+    fn gridlines_snap_to_printer_dots() {
+        let line = Contour { points: vec![[26.219, 185.2], [421.0, 185.2]], curves: Vec::new(), closed: false, fill: false, stroke: true, fill_mod: FillMod::Norm };
+        let mut paths = vec![vec![line]];
+        snap_dots(&mut paths, Dots::Line, [70.85, 70.85], 1.0);
+        let p = &paths[0][0].points;
+        assert!((70.85 + p[0][1] - 256.08).abs() < 0.001, "{p:?}");
+        assert_eq!(p[0][0], 26.219);
+        assert_eq!(p[1][0], 421.0);
+    }
+
     /// The pens Word wrote for these outlines (research 3.8).
     #[test]
     fn pens_are_words() {
@@ -599,6 +612,53 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, Vec<Curve>, bool)> 
 /// The part's contours in a `w`×`h` box at the origin, rotated and flipped about its centre.
 pub fn part_contours(part: &ShapePart, w: f32, h: f32) -> Vec<Contour> {
     part_paths(part, w, h).into_iter().flatten().collect()
+}
+
+/// Moves a chart part's straight contours onto whole dots of a 600 dpi printer, in page
+/// points: Word snaps an interior gridline's place across the plot, not its ends along it, and
+/// a bar's edges but the one on the baseline (every interior gridline in the 11 documents of
+/// issue #19, and synthetic charts at four page offsets, where moving the chart 0.15 pt moved
+/// its gridlines and bar tops 0.12 pt). `origin` is where the part's box sits on the page, and
+/// the points are scaled by `k` from points.
+pub fn snap_dots(paths: &mut [Vec<Contour>], dots: Dots, origin: [f32; 2], k: f32) {
+    let dot = 72.0 / 600.0;
+    let snap = |at: f32| ((at / dot).round() * dot - at) * k;
+    for c in paths.iter_mut().flatten() {
+        if !c.curves.is_empty() || c.points.is_empty() {
+            continue;
+        }
+        match dots {
+            Dots::None => {}
+            Dots::Line if c.points.len() == 2 => {
+                let axis = if (c.points[0][1] - c.points[1][1]).abs() < 0.001 {
+                    1
+                } else if (c.points[0][0] - c.points[1][0]).abs() < 0.001 {
+                    0
+                } else {
+                    continue;
+                };
+                let by = snap(origin[axis] + c.points[0][axis] / k);
+                for p in &mut c.points {
+                    p[axis] += by;
+                }
+            }
+            Dots::Edges(edges) => {
+                let lo = [0, 1].map(|axis| c.points.iter().map(|p| p[axis]).fold(f32::MAX, f32::min));
+                let hi = [0, 1].map(|axis| c.points.iter().map(|p| p[axis]).fold(f32::MIN, f32::max));
+                for (axis, (at_lo, at_hi)) in [(edges[0], edges[2]), (edges[1], edges[3])].into_iter().enumerate() {
+                    let (by_lo, by_hi) = (snap(origin[axis] + lo[axis] / k), snap(origin[axis] + hi[axis] / k));
+                    for p in &mut c.points {
+                        if at_lo && (p[axis] - lo[axis]).abs() < 0.001 {
+                            p[axis] += by_lo;
+                        } else if at_hi && (p[axis] - hi[axis]).abs() < 0.001 {
+                            p[axis] += by_hi;
+                        }
+                    }
+                }
+            }
+            Dots::Line => {}
+        }
+    }
 }
 
 /// Custom subpaths share an even-odd fill within one source path. Preset contours

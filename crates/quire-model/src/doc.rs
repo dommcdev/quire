@@ -311,6 +311,19 @@ pub struct ShapeEffects {
     pub ink: Option<Rgb>,
     /// It's one of Word 2010's text boxes (`wps:txbx`), not VML's or a binary `.doc`'s.
     pub text_box: Option<TextBox>,
+    /// A chart part Word draws on whole dots of a 600 dpi printer, wherever the chart sits on
+    /// the page (measured in Word).
+    pub dots: Dots,
+}
+
+/// Which of a chart part's edges sit on printer dots: an interior gridline's place across the
+/// plot, or a bar's edges but the one on the baseline (`Edges` is left, top, right, bottom).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dots {
+    #[default]
+    None,
+    Line,
+    Edges([bool; 4]),
 }
 
 /// What Word 2010's text boxes have of their own.
@@ -1572,6 +1585,15 @@ pub struct RowProps {
     pub sdt: Option<Arc<SdtWrap>>,
     pub sessions: Sessions,
     pub extra: Extra,
+}
+
+impl RowProps {
+    /// The row height Word goes by: an `auto` rule, or a value of zero, is
+    /// automatic whatever the rule says (measured in Word; research
+    /// word-row-splits rule 8). The stored value is kept for saving.
+    pub fn specified_height(&self) -> Option<(Twips, HeightRule)> {
+        self.height.filter(|&(h, rule)| h > 0 && rule != HeightRule::Auto)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

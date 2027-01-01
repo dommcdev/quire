@@ -77,7 +77,7 @@ fn text_has_the_fonts_of_the_chart_and_the_theme() {
 fn the_columns_of_a_single_series_vary_unless_it_says_not() {
     let shown = |inner: &str| {
         let all = parts(&columns("", inner, ""));
-        let mut fills: Vec<u32> = all.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.rect[3] > 0.2).filter_map(|p| p.fill).collect();
+        let mut fills: Vec<u32> = all.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.rect[3] > 0.2 && p.rect[2] < 0.9).filter_map(|p| p.fill).collect();
         fills.dedup();
         (fills.len(), all.iter().flat_map(|p| &p.text).filter_map(Block::as_para).filter(|p| p.text.to_string() == "Name").count())
     };

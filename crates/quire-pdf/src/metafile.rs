@@ -94,6 +94,8 @@ pub struct Text {
     pub text: String,
     /// One for each character.
     pub advances: Vec<i32>,
+    /// Turned a quarter turn counter-clockwise: the baseline goes up the form.
+    pub turned: bool,
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -147,7 +149,9 @@ struct Font {
     bold: bool,
     italic: bool,
     face: String,
-    /// It isn't turned, widened, underlined or struck out.
+    /// Tenths of a degree the baseline is turned, counter-clockwise.
+    escapement: i32,
+    /// It isn't widened, underlined or struck out.
     plain: bool,
 }
 
@@ -193,6 +197,8 @@ struct Dc {
     /// The raster operation is the usual one.
     copies: bool,
     color: u32,
+    /// The background colour, for text with the opaque option.
+    back: u32,
     align: u32,
     opaque: bool,
 }
@@ -414,6 +420,7 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
         clip: [None; 2],
         copies: true,
         color: 0,
+        back: 0xFF_FFFF,
         align: 0,
         opaque: true,
     };
@@ -454,7 +461,7 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
             18 => dc.opaque = n(0)? == 2,
             22 => dc.align = n(0)? as u32,
             24 => dc.color = n(0)? as u32,
-            25 => {}
+            25 => dc.back = n(0)? as u32,
             33 => saved.push(dc.clone()),
             34 => {
                 // -1 is the last one saved, 1 the first.
@@ -517,7 +524,8 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                     bold: n(5)? >= 600,
                     italic: style[0] != 0,
                     face: String::from_utf16(&face.collect::<Vec<_>>()).ok()?,
-                    plain: n(2)? == 0 && n(3)? == 0 && style[1] == 0 && style[2] == 0,
+                    escapement: n(3)?,
+                    plain: n(2)? == 0 && style[1] == 0 && style[2] == 0,
                 };
                 objects.insert(n(0)? as u32, Object::Font(font));
             }
@@ -555,8 +563,12 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Fill { at: area, color: color(at?) } });
             }
             84 => {
-                let (text, clip) = text(r, &dc, grid)?;
-                ops.push(Op { clip: meet(meet(dc.clip[0], dc.clip[1]), clip), what: What::Text(text) });
+                let (text, clip, fill) = text(r, &dc, grid)?;
+                let clip = meet(meet(dc.clip[0], dc.clip[1]), clip);
+                if let Some(at) = fill {
+                    ops.push(Op { clip, what: What::Fill { at, color: color(dc.back) } });
+                }
+                ops.push(Op { clip, what: What::Text(text) });
             }
             114 => {
                 let [x, y, w, h] = [n(4)?, n(5)?, n(6)?, n(7)?].map(f64::from);
@@ -569,10 +581,53 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 }
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Image { at, pixels } });
             }
+            81 => {
+                // `EMR_STRETCHDIBITS`: a whole bitmap copied to its rectangle (7 files in the
+                // corpus have this as their only uncovered record; Word puts the bitmap in the
+                // form at its own size, 312 by 703 in `tdf109137`).
+                if !dc.copies || n(15)? != 0xCC_0020u32 as i32 || n(14)? != 0 {
+                    return None;
+                }
+                let [x, y, w, h] = [n(4)?, n(5)?, n(16)?, n(17)?].map(f64::from);
+                let at = grid.area(dc.area([x, y, x + w, y + h])?);
+                let (bmi, bits) = (part(r, u32_at(r, 48)? as usize, u32_at(r, 52)? as usize)?, part(r, u32_at(r, 56)? as usize, u32_at(r, 60)? as usize)?);
+                let src = [n(6)?, n(7)?, n(8)?, n(9)?];
+                let pixels = dib(bmi, bits, src)?;
+                if at[2] <= at[0] || at[3] <= at[1] {
+                    return None;
+                }
+                ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Image { at, pixels } });
+            }
             _ => return None,
         }
     }
     Some(ops)
+}
+
+/// A whole uncompressed 24- or 32-bit bitmap, as `StretchDIBits` copies it: rows from the
+/// bottom unless the height is negative. Every length is checked; anything else stays a picture.
+fn dib(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
+    let (w, h) = (i32_at(bmi, 4)?, i32_at(bmi, 8)?);
+    let bpp = u32_at(bmi, 12)? >> 16;
+    if u32_at(bmi, 0)? < 40 || u32_at(bmi, 16)? != 0 || w <= 0 || h == 0 || src != [0, 0, w, h.abs()] || !matches!(bpp, 24 | 32) {
+        return None;
+    }
+    let (w, rows) = (w as usize, h.unsigned_abs() as usize);
+    if w.checked_mul(rows)? > 16_000_000 {
+        return None;
+    }
+    let stride = (w * bpp as usize).div_ceil(32) * 4;
+    let bits = part(bits, 0, stride.checked_mul(rows)?)?;
+    let bytes = (bpp / 8) as usize;
+    // Image rows go up from the bottom of the box: a positive height's rows already do.
+    let mut rgb = Vec::with_capacity(w * rows * 3);
+    for row in 0..rows {
+        let from = if h > 0 { row } else { rows - 1 - row };
+        for px in bits[from * stride..from * stride + w * bytes].chunks_exact(bytes) {
+            rgb.extend([px[2], px[1], px[0]]);
+        }
+    }
+    Some(Pixels { size: (w as u32, rows as u32), rgb, alpha: None })
 }
 
 /// A pen's width in units of the grid, and whether it is geometric. A cosmetic pen is a pixel
@@ -698,14 +753,18 @@ fn blended(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
 }
 
 /// The text of an `EMR_EXTTEXTOUTW` record, and its own clip.
-fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
+/// The text, its own clip, and the box the opaque option fills with the background colour
+/// (nothing when that box is empty, as in every such record in the corpus: 20 in `tdf122563`,
+/// 4 in `mathtype`, all with an empty rectangle and a transparent background mode).
+fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>, Option<Box4>)> {
+    const OPAQUE: u32 = 2;
     const CLIPPED: u32 = 4;
     const WITHOUT_RECTANGLE: u32 = 0x100;
     let font = dc.font.as_ref().filter(|f| f.plain && f.height != 0.0)?;
     let [[sx, dx], [sy, dy]] = dc.upright()?;
     let n = |i: usize| i32_at(r, 36 + i * 4);
     let (count, options) = (n(2)? as usize, n(4)? as u32);
-    if dc.opaque || options & !(CLIPPED | WITHOUT_RECTANGLE) != 0 || dc.align & !30 != 0 {
+    if dc.opaque || options & !(OPAQUE | CLIPPED | WITHOUT_RECTANGLE) != 0 || dc.align & !30 != 0 {
         return None;
     }
     let chars = part(r, n(3)? as usize, count.checked_mul(2)?)?;
@@ -720,11 +779,12 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
     // pixels before its point.
     let steps: Vec<i32> = steps.chunks_exact(4).map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]])).collect();
     let width: i64 = steps.iter().map(|s| i64::from(*s)).sum();
-    let x = match dc.align & 6 {
-        0 => x,
-        2 => x - width as f64,
-        _ => x - (width / 2) as f64,
+    let along = match dc.align & 6 {
+        0 => 0.0,
+        2 => -(width as f64),
+        _ => -((width / 2) as f64),
     };
+    let x = x + along;
     let em = if font.height < 0.0 { -font.height } else { gdi_fonts::em_of_cell(&font.face, font.bold, font.italic, font.height)? };
     let tall = || gdi_fonts::heights(&font.face, font.bold, font.italic, em * sy);
     let down = match dc.align & 24 {
@@ -734,17 +794,32 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
     };
     let rect = [n(5)?, n(6)?, n(7)?, n(8)?].map(f64::from);
     let clip = if options & CLIPPED != 0 { Some(grid.area(dc.area(rect)?)) } else { None };
+    let fill = if options & OPAQUE != 0 && rect[2] > rect[0] && rect[3] > rect[1] { Some(grid.area(dc.area(rect)?)) } else { None };
+    // A quarter turn counter-clockwise (escapement 900, the y-axis label in
+    // `wDateValueFormat`): the baseline goes up from the reference point, centred text starts
+    // half its width below it, and the ascent moves the baseline right. Word's text matrix
+    // there is `0 1 -1 0` at the start of the baseline. Other angles stay pictures.
+    let turned = match font.escapement {
+        0 => false,
+        900 => true,
+        _ => return None,
+    };
     let text = Text {
-        advances: steps.iter().map(|s| whole(f64::from(*s) * sx * grid.scale[0])).collect(),
-        at: [grid.at(x * sx + dx, 0), grid.at(y * sy + dy + down, 1)],
+        advances: steps.iter().map(|s| whole(f64::from(*s) * if turned { sy * grid.scale[1] } else { sx * grid.scale[0] })).collect(),
+        at: if turned {
+            [grid.at((x - along + down) * sx + dx, 0), grid.at((y - along) * sy + dy, 1)]
+        } else {
+            [grid.at(x * sx + dx, 0), grid.at(y * sy + dy + down, 1)]
+        },
         em: whole(em * sy * grid.scale[1]),
         face: font.face.clone(),
         bold: font.bold,
         italic: font.italic,
         color: color(dc.color),
         text,
+        turned,
     };
-    Some((text, clip))
+    Some((text, clip, fill))
 }
 
 /// A [`Drawing`] with its fonts found.
@@ -755,7 +830,7 @@ pub(crate) struct Ready {
 }
 
 enum ReadyOp {
-    Text { font: krilla::text::Font, size: f32, at: [f32; 2], fill: Fill, text: String, glyphs: Vec<(u32, Range<usize>, i32, f32)> },
+    Text { font: krilla::text::Font, size: f32, at: [f32; 2], fill: Fill, text: String, glyphs: Vec<(u32, Range<usize>, i32, f32)>, turned: bool },
     Fill(Path, Fill),
     Line(Path, Stroke),
     Rect(Path, Option<Fill>, Option<Stroke>),
@@ -812,10 +887,16 @@ impl Ctx<'_> {
                 s.push_clip_path(clip, &FillRule::NonZero);
             }
             match op {
-                ReadyOp::Text { font, size, at, fill, text, glyphs } => {
+                ReadyOp::Text { font, size, at, fill, text, glyphs, turned } => {
                     s.set_fill(Some(fill.clone()));
                     s.set_stroke(None);
-                    crate::placed::draw_free(s, font, *size, *at, text, glyphs);
+                    if *turned {
+                        s.push_transform(&Transform::from_row(0.0, 1.0, -1.0, 0.0, at[0], at[1]));
+                        crate::placed::draw_free(s, font, *size, [0.0, 0.0], text, glyphs);
+                        s.pop();
+                    } else {
+                        crate::placed::draw_free(s, font, *size, *at, text, glyphs);
+                    }
                 }
                 ReadyOp::Fill(path, fill) => {
                     s.set_fill(Some(fill.clone()));
@@ -913,7 +994,7 @@ impl Ctx<'_> {
                     }
                     let (font, widths) = self.font(&run.font, &style)?;
                     let glyphs = run.glyphs.iter().zip(&t.advances).map(|(g, a)| (g.0, g.4.clone(), widths.get(g.0 as usize).copied().unwrap_or(0).into(), d.across(*a)));
-                    ReadyOp::Text { font, size, at: [num(d.across(t.at[0])), num(d.up(t.at[1]))], fill: solid(t.color), glyphs: glyphs.collect(), text: t.text }
+                    ReadyOp::Text { font, size, at: [num(d.across(t.at[0])), num(d.up(t.at[1]))], fill: solid(t.color), glyphs: glyphs.collect(), text: t.text, turned: t.turned }
                 }
             };
             ops.push((if let Some(c) = clip { Some(area(c)?) } else { None }, op));
@@ -1114,6 +1195,58 @@ mod tests {
             near(d.across(*x), wx);
             near(d.up(*y), wy);
         }
+    }
+
+    #[test]
+    fn opaque_text_fills_its_rectangle_with_the_background_colour() {
+        // `tdf122563` and `mathtype`: the opaque option with an empty rectangle fills nothing;
+        // with a rectangle it fills that rectangle in the background colour, under the text.
+        let mut opaque = words([40, 47], [102, 66], "Slide", &[6, 2, 2, 6, 6]);
+        opaque[52..56].copy_from_slice(&2i32.to_le_bytes());
+        let d = read(&emf([3649, 2361], [1366, 768, 482, 271], &[record(18, &[1]), record(25, &[0xFF]), font(-11, "Tahoma"), record(37, &[1]), opaque])).unwrap();
+        let [fill, text] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        let What::Fill { at, color } = fill.what else { panic!() };
+        assert_eq!(color, Rgb(0xFF_0000));
+        assert_eq!(at[0], 0);
+        assert!(matches!(text.what, What::Text(_)));
+    }
+
+    #[test]
+    fn stretch_dibits_copies_a_whole_bitmap() {
+        // `tdf109137`: a 312 by 703, 24-bit bitmap copied whole; here 2 by 2, rows padded to
+        // 8 bytes, the bottom row first in the file.
+        let bmi = [40, 2, 2, 1 | 24 << 16, 0, 16, 0, 0, 0, 0];
+        let bits = [0x00FF_0000, 0x0000_00FFu32 as i32, 0xFF00_00FFu32 as i32, 0x0000_FFFF];
+        let mut data = vec![0, 0, 1, 1, 0, 0, 0, 0, 2, 2, 80, 40, 120, 16, 0, 0xCC_0020u32 as i32, 2, 2];
+        data.extend(bmi);
+        data.extend(bits);
+        let d = read(&emf([1000, 1000], [100, 100, 25, 25], &[record(81, &data)])).unwrap();
+        let [Op { what: What::Image { pixels, .. }, .. }] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        assert_eq!(pixels.size, (2, 2));
+        // Bottom row (red, green) first, then the top row (blue, white), as red-green-blue.
+        assert_eq!(pixels.rgb, [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn turned_text_goes_up_from_its_reference_point() {
+        // `wDateValueFormat`: Arial turned a quarter turn, centred on (0, 206) with advances
+        // summing to 94, so the baseline starts 47 units below the reference point.
+        let mut turned_font = font(-12, "Arial");
+        turned_font[20..24].copy_from_slice(&900i32.to_le_bytes());
+        let d = read(&emf([14325, 9556], [1600, 900, 382, 215], &[
+            record(18, &[1]),
+            turned_font,
+            record(37, &[1]),
+            record(22, &[6]),
+            words([0, 206], [0, 0], "Partikelanzahl [#]", &[8, 7, 4, 3, 3, 6, 7, 3, 7, 7, 6, 7, 7, 3, 3, 3, 7, 3]),
+        ]))
+        .unwrap();
+        let [Op { what: What::Text(t), .. }] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        assert!(t.turned);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.02, "{a} isn't {b}");
+        // Word: `0 1 -1 0 8.1454 99.822 Tm` in a form 399 pixels tall at 0.67677 pt a pixel.
+        near(d.across(t.at[0]), 8.1454);
+        near(d.up(t.at[1]), 99.822);
     }
 
     #[test]

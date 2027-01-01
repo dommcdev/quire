@@ -1074,6 +1074,25 @@ impl Ctx<'_> {
                             }
                         }
                         Piece::Ink(c) => ink = *c,
+                        // A formula's bars stand on whole printer dots, edges rounded
+                        // separately: Word's fraction bar at 12 pt is 7 dots thick
+                        // (measured in Word), not the exact 6.5.
+                        Piece::Rule(w, h) if !self.turned && *w > 0.0 && *h > 0.0 => {
+                            let (l, t) = (to_dots(x), to_dots(y));
+                            let edges = [l, to_dots(x + w).max(l + 1), t, t + to_dots(*h).max(1)];
+                            let [x, y, w, h] = self.on_page(edges, || self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default()));
+                            if let Some(rect) = Rect::from_xywh(x, y, w, h) {
+                                let mut pb = PathBuilder::new();
+                                pb.push_rect(rect);
+                                if let Some(path) = pb.finish() {
+                                    s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
+                                    s.set_stroke(None);
+                                    s.set_fill(Some(Fill { paint: color(ink), ..Default::default() }));
+                                    s.draw_path(&path);
+                                    s.pop();
+                                }
+                            }
+                        }
                         Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
                         Piece::Fill(pts) => draw_poly(s, pdf_page_h(s, self.page.1), [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
                         Piece::Line(pts, w) => {
@@ -1666,7 +1685,10 @@ impl Ctx<'_> {
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
-            let paths = quire_layout::geom::part_paths(part, pw, ph);
+            let mut paths = quire_layout::geom::part_paths(part, pw, ph);
+            if part.effects.dots != quire_model::Dots::None {
+                quire_layout::geom::snap_dots(&mut paths, part.effects.dots, [px, py], 1.0);
+            }
             let lw = part.line_w.max(THINNEST);
             let clip = part.effects.clip.and_then(|[cx, cy, cw, ch]| Rect::from_xywh(x + cx * w, y + cy * h, cw * w, ch * h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {

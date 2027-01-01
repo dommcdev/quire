@@ -43,8 +43,9 @@ pub struct MathBox {
     pub after: f32,
     /// The italic correction of its last letter: room before what isn't a letter, not yet in `w`.
     corr: f32,
-    /// Whether it begins with a letter, digit or binary operator, which that room isn't kept
-    /// before (it is before binary operators in Word, by 0.3 pt at 11 pt).
+    /// Whether it begins with a letter or digit, which that room isn't kept before. Before a
+    /// binary operator it is kept: Word's 𝑥 in 𝑥+𝑦 at 12 pt advances 9.48 pt, its advance,
+    /// italic correction and the binary gap together (measured in Word).
     letter: bool,
     /// The point accents are centred on, where it isn't the middle.
     accent: Option<f32>,
@@ -698,8 +699,7 @@ impl MathCx<'_> {
                 buf.push(c);
             } else {
                 flush(self, &mut buf, &mut lead, &mut out);
-                let mut b = self.text(&c.to_string(), size, false, bold);
-                b.letter |= kind == Class::Binary;
+                let b = self.text(&c.to_string(), size, false, bold);
                 out.push_right(b, gap);
             }
         }

@@ -386,6 +386,9 @@ fn by_signature(signature: crate::FontSignature, roman: bool) -> Option<&'static
 /// The stand-in for fonts of a Windows character set.
 fn by_charset(charset: u8, roman: bool) -> Option<&'static str> {
     let (serif, sans) = match charset {
+        // The symbol character set: a roman family takes Symbol, any other Wingdings, whatever
+        // the name suggests (measured in Word for bullets and ordinary text alike).
+        0x02 => ("Symbol", "Wingdings"),
         0x80 => ("Yu Gothic", "Yu Gothic"),
         0x81 => ("Batang", "Malgun Gothic"),
         0x86 => ("SimSun", "Microsoft YaHei"),
@@ -486,7 +489,7 @@ pub fn signed_stand_in(
     };
     let listed = by_charset(charset, roman);
     listed
-        .filter(|_| matches!(charset, 0x80..=0x88))
+        .filter(|_| matches!(charset, 0x02 | 0x80..=0x88))
         .or_else(firm)
         .or(listed)
         .or_else(signed)
@@ -584,3 +587,22 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("liberation serif", &["Times New Roman"]),
     ("liberation mono", &["Courier New"]),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A missing font listed with the symbol character set takes Wingdings, or Symbol for a
+    /// roman family, whatever its name suggests (measured in Word, bullets and text alike).
+    #[test]
+    fn symbol_charset_stand_ins() {
+        let listed = |roman, charset| Some(crate::ListedFont { name: "Zz".into(), roman, charset });
+        assert_eq!(stand_in("Zz", listed(false, 0x02).as_ref()), "Wingdings");
+        assert_eq!(stand_in("Zz", listed(true, 0x02).as_ref()), "Symbol");
+        assert_eq!(stand_in("ArialFoo", listed(false, 0x02).as_ref()), "Wingdings");
+        assert_eq!(stand_in("TimesFoo", listed(true, 0x02).as_ref()), "Symbol");
+        assert_eq!(stand_in("Zz", listed(false, 0x00).as_ref()), "Calibri");
+        assert_eq!(stand_in("Zz", listed(true, 0x00).as_ref()), "Cambria");
+        assert_eq!(stand_in("Zz", None), "Cambria");
+    }
+}

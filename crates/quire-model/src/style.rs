@@ -360,6 +360,10 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
             xor_toggle!(emboss);
             xor_toggle!(imprint);
             xor_toggle!(hidden);
+            // A character style's highlight is not shown (measured in Word in modes 11, 12, 14
+            // and 15: direct, paragraph-style and docDefaults highlights print, a character
+            // style's does not, and it does not override those either; its shading does print).
+            char_style.highlight = None;
             out.merge_from(&char_style);
         }
         let mut d = direct.clone();

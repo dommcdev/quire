@@ -494,6 +494,25 @@ fn toggle_property_xor_in_char_style() {
     assert_eq!(r2.italic, Some(true));
 }
 
+/// Measured in Word (modes 11, 12, 14, 15): a character style's highlight does not print and
+/// does not override a paragraph style's, though its shading does; direct highlight still wins.
+#[test]
+fn character_style_highlight_is_not_shown() {
+    let mut para = Style::para("PS", "PS");
+    para.chars.highlight = Some(Highlight::from_name("cyan"));
+    let mut ch = Style::para("CS", "CS");
+    ch.kind = StyleKind::Character;
+    ch.chars.highlight = Some(Highlight::from_name("yellow"));
+    ch.chars.shading = Some(Rgb(0xFFFF00));
+    let ss = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![para, ch]);
+    let direct = CharProps { style: Some("CS".into()), ..Default::default() };
+    let r = ss.resolve_char(None, &direct);
+    assert_eq!((r.highlight, r.shading), (None, Some(Rgb(0xFFFF00))));
+    assert_eq!(ss.resolve_char(Some("PS"), &direct).highlight, Some(Highlight::from_name("cyan")));
+    let direct = CharProps { highlight: Some(Highlight::from_name("green")), ..direct };
+    assert_eq!(ss.resolve_char(None, &direct).highlight, Some(Highlight::from_name("green")));
+}
+
 /// Measured in Word, which prints modes 11, 12, 14 and 15 like this.
 #[test]
 fn highlights_have_the_webs_colours_from_word_2010_on() {

@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exactly.
+As of 1 January 2027 (v0.9.0), 956 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -15,7 +15,7 @@ As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exac
 ## Where the notes are
 
 - Line and page breaks: `../quire-corpus/sweep/sw-flow/causes.tsv` sorts every document that breaks elsewhere than in Word (89 left), and `HANDOFF.md` there says what to take next.
-- GitHub issues 11 (table lines), 12 (pixels only), 13 (fills), 14 (line breaks), 17 (line heights), 18 (places of pictures and shapes), 19 (charts), 20 (wrong letters and fonts), 21 (letter spacing), 22 (formulas), 23 (embedded previews), 24 (rows split across pages), 25 (notes and page numbers) and 26 (colours of pictures) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Its first four pull requests were merged without changes on 1 January 2027, after a full check of each rule. Pull request 16 (pictures) went back once, because CMYK colours got worse, which `check.sh` doesn't show. So for anything that changes colours or pictures, also run `../quire-corpus/sweep/colours.py OLD NEW TMP`.
+- GitHub issues 12 (pixels only; pull request 29 waits for changes), 25 (notes and page numbers), 26 (colours of pictures), 35 (rows split across pages, second round), 40 (big errors), 41 (places of lines and borders) and 42 (text beside frames in old modes) are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders. Seventeen pull requests were merged by 1 January 2027, after a full check, reading the code and new prints in Word. It does well, but sometimes guards a rule so that only the lines it fits are touched, and doesn't always look at the page. For anything that changes colours or pictures, also run `../quire-corpus/sweep/colours.py OLD NEW TMP`, which `check.sh` leaves out. The tools for reviews are in `pr-review/` beside it.
 - What the builders stopped on 31 December left for later: `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-damaged` never got anywhere.
 
 ## Next, by number of documents
@@ -37,6 +37,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 - Saving a `.doc` as `.docx` drops what doesn't show, such as the text's language. 21 `.doc` files also print slightly differently afterwards, because Word starts new PDF strings where that changes and where its file has a new page of text, and the `.docx` has neither.
 - `docfuzz.py` and `emffuzz.py` in `../quire-corpus/sweep/damaged/` make damaged files and export them: no crash or hang in 6,000 since 1 January 2027.
 - White shading read from `.doc` files since 1 January 2027 gives a few documents one or two fills Word doesn't draw, such as `web/12f8c775bf6a.doc` and `web/ace4ab267dd8.doc`. `web/5b456f86d1d8.doc` has 283, but also 409 fewer missing. Cause not looked at.
+- Small leftovers of 1 January 2027: `tdf149089` (a footer's top border a dot too low), a border each in `tdf77417`, `tdf158349_SDTstreamStateStack`, `web/cdffa1c39728` and `web/dab6937169ab`, one Chinese line with a tab in `web/21f6593ff166.doc`, text beside a picture in `web/d4dd702be15b.doc` (page 12), `tdf123873` and the background of `chart-in-footer`. Shading above lines of "at least" height starts a dot too high if there are several. Cambria's box for a missing letter has a question mark in Word. A figure dash (U+2012) should allow a line break in modes 14 and 15.
 - Junction squares where table lines meet: of 1,989 added on 1 January 2027, 1,487 are exactly where Word has one. 90 in `web/8bda297131c9.docx` have another colour in Word; most of the others weren't looked at.
 - `lo/ooxmlexport__tdf49073.docx` counts as worse since 31 December 2026 (51 → 141 pt) though its letters are nearer: Word writes furigana within the line, Quire after it, and the comparison goes by that order.
 - Eight East Asian `.doc` files print up to 0.1 pt differently once saved as `.docx`, because saving joins runs that look the same and the PDF starts a new string at each run.

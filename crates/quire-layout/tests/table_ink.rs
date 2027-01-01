@@ -21,6 +21,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             corner: true,
         },
@@ -33,6 +34,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             left: 0.5,
             right: 0.5,
@@ -51,6 +53,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 120.25,
                 float: None,
+                absolute: false,
             },
             corner: false,
         },
@@ -63,6 +66,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             top: 0.5,
             bottom: 0.0,
@@ -361,6 +365,24 @@ fn cut_table_restarts_with_joined_corners() {
             ([3100, 3104, 590, 594], red),
         ]
     );
+}
+
+#[test]
+fn side_stroke_meets_the_closing_bar() {
+    // Word's closing junctions in Cool16066 and tdf58944: the row bottom
+    // falls at 2858.4 dots, the side stroke ends at dot 2858 and the
+    // closing bar (sz=4) starts at dot 2859, and the side stroke runs
+    // down that one dot to meet it.
+    let mut rects = Vec::new();
+    Rule::Meet {
+        columns: RuleGrid {
+            offset: 0.25,
+            float: None,
+            absolute: false,
+        },
+    }
+    .bars(72.0, 343.008, 0.5, 0.5, Rgb::BLACK, |bar| rects.push(bar.edges));
+    assert_eq!(rects, [[600, 604, 2858, 2859]]);
 }
 
 #[test]

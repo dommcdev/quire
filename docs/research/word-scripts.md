@@ -141,3 +141,11 @@ default font.
   these may be out by a whole em. A line aligned left that a mark hangs from is justified.
 - **Open:** whether a closing mark that may hang is squeezed in whole in mode 15 too, Japanese marks at the
   end of a line, Korean.
+
+## Empty font names
+
+A `w:rFonts` slot naming `""` is no font at all: the inherited font stands. In
+`font-name-is-empty` the runs and paragraph mark name `""` for ascii/hAnsi/cs over a
+Normal style in Calibri, and Word prints Calibri (bold for the bold run); Quire took
+Cambria. Unchecked: whitespace-only names (treated as empty), and empty names in
+`.doc` font tables.

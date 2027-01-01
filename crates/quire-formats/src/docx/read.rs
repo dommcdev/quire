@@ -1598,10 +1598,9 @@ impl Reader<'_> {
             lv.chars = c;
         }
         if symbol_bullet {
-            if font.is_none() {
-                lv.chars.fonts = Fonts::all("Arial");
-            }
-            lv.symbol = font.map(|f| (f, raw.into()));
+            // No font of its own: the empty name, so layout takes the inherited font's
+            // advance and Word's box for the code (measured in Word).
+            lv.symbol = Some((font.unwrap_or_default(), raw.into()));
         }
         lv.source_xml = Some(l.to_xml().into());
         lv
@@ -1707,7 +1706,8 @@ impl Reader<'_> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
                             return Some(FontRef::Theme(t));
                         }
-                        e.attr(name).map(|n| FontRef::Name(n.into()))
+                        // An empty name is no font: what the style says stands (measured in Word).
+                        e.attr(name).filter(|n| !n.trim().is_empty()).map(|n| FontRef::Name(n.into()))
                     };
                     // LibreOffice writes some twice: a second one only changes what it names
                     // (measured in Word).
@@ -3876,6 +3876,7 @@ impl Reader<'_> {
                 text_rect: None,
                 ink: None,
                 text_box: None,
+                dots: Dots::None,
             };
 
             ShapePart {
@@ -4379,7 +4380,10 @@ impl Reader<'_> {
                 });
                 (wrap, side, poly)
             };
-            let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
+            // Without `distL`/`distR` Word keeps text 9pt from the sides (measured in Word:
+            // text beside a square-wrapped picture starts 9pt past it, and at its edge with
+            // `distL="0"` written); `distT`/`distB` default to nothing.
+            let dist = [("distT", 0), ("distB", 0), ("distL", 114_300), ("distR", 114_300)].map(|(n, d)| container.int(n).unwrap_or(d));
             let allow_overlap = !container.attr("allowOverlap").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
             // (A simple position counts from the page even in a table, before Word 2013.)
             let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
