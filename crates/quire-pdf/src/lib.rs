@@ -400,6 +400,29 @@ impl Ctx<'_> {
         let Some(src) = picture_pixels::probe_raster_size(bytes) else {
             return self.image(media);
         };
+        // A very dense 1-bit picture has its own rule (kept whole below
+        // 750 dpi, shrunk to about 600 dpi above it) and ignores the plain
+        // dominant size.
+        if let Some((src, grey)) = picture_pixels::onebit_png_info(bytes) {
+            let Some(target) = picture_pixels::dense_onebit_target(src, w, h) else {
+                return self.image(media);
+            };
+            let key: Arc<str> = format!("{media}\u{1f}1bit{}x{}", target.0, target.1).into();
+            if let Some(i) = self.images.get(&key) {
+                return i.clone();
+            }
+            let data: krilla::Data = bytes.to_vec().into();
+            let cs = if grey {
+                krilla::image::ImageColorspace::Luma
+            } else {
+                krilla::image::ImageColorspace::Rgb
+            };
+            let img = Image::from_word_lossless(data, target, cs, false, 1, move |src| {
+                picture_pixels::png_onebit_resized(src, target)
+            });
+            self.images.insert(key, Some(img.clone()));
+            return Some(img);
+        }
         let target = self
             .dominant_targets
             .get(media)
@@ -459,11 +482,29 @@ impl Ctx<'_> {
         let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
             let (w, h, px) = quire_layout::geom::picture_pixels(adjust, w, h, px);
-            match target {
+            // Word premultiplies adjusted pictures with a black matte, as it
+            // does plain ones (flat patches at alpha 64/128/192 with
+            // greyscale, brightness and contrast in Word's PDF; its main
+            // bytes are sometimes 1-2 levels below floor(adjusted*alpha/255)).
+            let (size, px) = match target {
                 Some(dst) if dst != (w, h) && px.len() == (w * h * 4) as usize => {
-                    Image::from_rgba8(picture_pixels::resize_rgba(&px, (w, h), dst), dst.0, dst.1)
+                    (dst, picture_pixels::resize_rgba(&px, (w, h), dst))
                 }
-                _ => Image::from_rgba8(px, w, h),
+                _ => ((w, h), px),
+            };
+            if adjust.cut.is_some() || adjust.layer.is_some() {
+                // Synthetic cut/layer pictures are not measured; leave them
+                // as they were rather than premultiplying them.
+                Image::from_rgba8(px, size.0, size.1)
+            } else {
+                Image::from_word_lossless(
+                    px.into(),
+                    size,
+                    krilla::image::ImageColorspace::Rgb,
+                    true,
+                    0,
+                    picture_pixels::rgba_black_matte,
+                )
             }
         });
         self.images.insert(key, img.clone());

@@ -4500,7 +4500,11 @@ impl Reader<'_> {
             a.transparency = (1.0 - m.int("amt").unwrap_or(100_000) as f32 / 100_000.0).clamp(0.0, 1.0);
         }
         if let Some(l) = blip.child("a:lum") {
-            (a.bright, a.contrast) = (pct(l, "bright"), pct(l, "contrast"));
+            // Word takes brightness to three decimal places: bright="33333"
+            // prints as 33300, while contrast keeps its full value
+            // (measured in Word on flat patches).
+            a.bright = (l.int("bright").unwrap_or(0) / 100 * 100) as f32 / 100_000.0;
+            a.contrast = pct(l, "contrast");
         }
         a.gray = blip.child("a:grayscl").is_some();
         a.color_change = blip.child("a:clrChange").and_then(|change| {
