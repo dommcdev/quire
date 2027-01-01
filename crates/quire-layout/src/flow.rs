@@ -7406,7 +7406,20 @@ impl<'a> Paginator<'a> {
                     extra = notes_h(self, eng);
                     // A row kept with the next needs room for the whole row under
                     // the repeated header, even if it will have to split without it.
-                    let under_header = if row.kept && !legacy(doc) { row.height } else { min_h };
+                    // Before Word 2013 the header repeats above a row of exact or
+                    // at-least height taller than the page, needing only room for
+                    // its first lines there (measured in Word; research
+                    // word-row-splits rule 10).
+                    let under_header = if row.kept && !legacy(doc) {
+                        row.height
+                    } else if legacy(doc) && props.specified_height().is_some() {
+                        let raised = row.raised(doc);
+                        let row = raised.as_ref().unwrap_or(row);
+                        table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0)
+                            .map_or(min_h, |h| h + row.margins.1 + row.spacing)
+                    } else {
+                        min_h
+                    };
                     header_omitted = repeat_header(self, ri, under_header, extra);
                     self.go_on_held(&mut held, self.col_x + tx.get(), self.y);
                     if ri > 0 && let Some(r) = if self.y == seg_top { row.opening(doc) } else { row.under_header(doc) } {
