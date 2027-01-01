@@ -1803,7 +1803,7 @@ fn layout_table_inner(
                 for (from_col, to_col) in [(c.col, end.min(below.start)), (c.col.max(below.end), end)] {
                     if from_col < to_col {
                         let (from, to) = span_x(ri, from_col, to_col);
-                        edges.push((b, true, row_h, from, to, from_col..to_col, 0));
+                        edges.push((b, true, row_h, from, to, from_col..to_col, StripPiece::Table));
                     }
                 }
             }
@@ -1828,7 +1828,7 @@ fn layout_table_inner(
             } else {
                 row_h
             };
-            edges.extend([(bottom, true, bottom_y, x0, x1, c.col..end, 0), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0, c.col..end, 0), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0, c.col..end, 0)]);
+            edges.extend([(bottom, true, bottom_y, x0, x1, c.col..end, StripPiece::Table), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0, c.col..end, StripPiece::Table), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0, c.col..end, StripPiece::Table)]);
             let own_tops = edges.len() - 3;
             let before = lines.len();
             let below = down.len();
@@ -1904,10 +1904,10 @@ fn layout_table_inner(
                     // corner square itself (probes `tj2k`, `tj2m`,
                     // `tj2o`, `tj-b4`, `tj-b6`).
                     if boundary == 0 && !rtl {
-                        let own = tops[ri + 1].iter().find(|(cols, _, _)| cols.start == 0).map_or(0, |(_, _, own)| *own);
+                        let own = tops[ri + 1].iter().find(|(cols, _, _)| cols.start == 0).map_or(StripPiece::Table, |(_, _, own)| *own);
                         let below = verticals[ri + 1].get(0).copied().flatten()
                             .is_some_and(|b| b.style == BorderStyle::Single && b.size > 0);
-                        if own != 0 && !below {
+                        if own != StripPiece::Table && !below {
                             duplicate = false;
                         }
                     }
@@ -1916,8 +1916,8 @@ fn layout_table_inner(
             };
             let (left_junction, right_junction) = (junction(c.col, x0, left), junction(end, x1, right));
             if paged {
-                edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1, c.col..end, 0));
-                edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1, c.col..end, 0));
+                edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1, c.col..end, StripPiece::Table));
+                edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1, c.col..end, StripPiece::Table));
             }
             // Dotted and dashed lines are solid where they cross (measured in Word).
             let row_top = edges[..own_tops].iter().filter(|e| e.2 == 0.0).filter_map(|e| e.0).map(horizontal_stroke_width).fold(0.0, f32::max);
@@ -1977,10 +1977,10 @@ fn layout_table_inner(
                 // own (probes `tj-b3`, `tj-b8`), so the vertical does
                 // not paint it again.
                 if boundary == 0 && ri > 0 && !rtl {
-                    let own = tops[ri].iter().find(|(cols, _, _)| cols.start == 0).map_or(0, |(_, _, own)| *own);
+                    let own = tops[ri].iter().find(|(cols, _, _)| cols.start == 0).map_or(StripPiece::Table, |(_, _, own)| *own);
                     let below = verticals[ri].get(0).copied().flatten()
                         .is_some_and(|b| b.style == BorderStyle::Single && b.size > 0);
-                    if (own != 0 && above != below) || (own == 0 && !above && below) {
+                    if (own != StripPiece::Table && above != below) || (own == StripPiece::Table && !above && below) {
                         return false;
                     }
                 }
@@ -2166,8 +2166,8 @@ fn layout_table_inner(
                                         junction_left = Junction::Tiled;
                                         left_w = [v_above, v_below].into_iter().flatten().map(edge_width).fold(0.0, f32::max);
                                     } else if cols.start == 0 && k < own_tops && pos == 0.0 && ri > 0
-                                        && ((own_top != 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some())
-                                            || (own_top == 0 && solid_v(v_above).is_none() && solid_v(v_below).is_some()))
+                                        && ((own_top != StripPiece::Table && solid_v(v_above).is_some() != solid_v(v_below).is_some())
+                                            || (own_top == StripPiece::Table && solid_v(v_above).is_none() && solid_v(v_below).is_some()))
                                     {
                                         // At the table's left edge, where
                                         // the vertical on one side of the
@@ -2243,23 +2243,24 @@ fn layout_table_inner(
                                             let spanned_over = ri > 0
                                                 && (spanned[ri - 1][cols.start] || spanned[ri][cols.start]);
                                             let extra = k < own_tops && pos == 0.0 && ((!spanned_over && match own_top {
-                                                // A table `insideH` bar also
-                                                // begins with its own square
-                                                // where the vertical below
-                                                // starts (probe `tj-b8`).
-                                                0 => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
-                                                // The cell above's own bottom joins
-                                                // the vertical below it; this
-                                                // cell's own top joins the one
-                                                // above, or its own left side
-                                                // below.
-                                                1 => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
-                                                3 => ri > 0 && (solid_v(v_above).is_some() && solid_v(v_below).is_none()
+                                                // A table `insideH` bar, or a
+                                                // `nil` side, also begins with
+                                                // its own square where a
+                                                // vertical starts or ends at
+                                                // the strip and a bar meets it
+                                                // from the left (probe `tj-b8`).
+                                                StripPiece::Table | StripPiece::Nil => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                // The cell above's own bottom
+                                                // joins the vertical below it,
+                                                // with or without this cell's
+                                                // own top as well.
+                                                StripPiece::AboveBottom | StripPiece::Both => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                // This cell's own top joins the
+                                                // vertical above, or its own
+                                                // left side below.
+                                                StripPiece::OwnTop => ri > 0 && (solid_v(v_above).is_some() && solid_v(v_below).is_none()
                                                     || (c.own_left && from == x0 && solid_v(v_below).is_some() && solid_v(v_above).is_none())),
-                                                4 => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
-                                                2 => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
-                                                _ => false,
-                                            }) || (matches!(own_top, 3 | 4) && from != x0 && bar_before)
+                                            }) || (matches!(own_top, StripPiece::OwnTop | StripPiece::Both) && from != x0 && bar_before)
                                                 || (ri > 0 && bar_before
                                                 && solid_v(v_above).is_some() && solid_v(v_below).is_some()
                                                 && v_above.map(|v| v.size) != v_below.map(|v| v.size)
@@ -2680,35 +2681,50 @@ fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_
     (width(own), over.fold(0.0, f32::max))
 }
 
+/// Whose border a piece of the strip above a row is, which decides
+/// whether it begins with a square of its own after the junction square.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StripPiece {
+    /// The table's top or inside-horizontal border, or a style part's.
+    Table,
+    /// The cell above's own bottom border.
+    AboveBottom,
+    /// A side given as `nil` on one side of the strip.
+    Nil,
+    /// This cell's own top border.
+    OwnTop,
+    /// Both cells' own borders.
+    Both,
+}
+
 /// The borders along a cell's top, by grid columns: shared with each cell above it.
-fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> Vec<(std::ops::Range<usize>, Option<Border>, u8)> {
+fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> Vec<(std::ops::Range<usize>, Option<Border>, StripPiece)> {
     let end = c.col + c.span;
     let table = &tables[ri];
-    let mut out: Vec<(std::ops::Range<usize>, Option<Border>, u8)> = Vec::new();
+    let mut out: Vec<(std::ops::Range<usize>, Option<Border>, StripPiece)> = Vec::new();
     let mut at = c.col;
     for up in above.iter().filter(|u| u.col < end && u.col + u.span > c.col) {
         if up.col > at {
             let b = c.borders.top.or(table.between);
-            out.push((at..up.col, b, if c.own_top && c.borders.top == b { 3 } else if c.borders.top == Some(Border::NIL) { 2 } else { 0 }));
+            out.push((at..up.col, b, if c.own_top && c.borders.top == b { StripPiece::OwnTop } else if c.borders.top == Some(Border::NIL) { StripPiece::Nil } else { StripPiece::Table }));
         }
         let to = end.min(up.col + up.span);
         let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), (tables[ri - 1].between, table.between));
         // A piece of a cell's own top border, or of the bottom border of
         // the cell above starting here, begins with its own square after
-        // the junction square where a vertical meets it (1). A piece
-        // where a cell gives its side as `nil` does the same where the
-        // vertical on one side of the strip is missing (2). A merged
-        // cell above's bottom border, split by the cells below, does not.
-        // 1: the cell above's own bottom, 3: this cell's own top, 4: both.
+        // the junction square where a vertical meets it. A piece where a
+        // cell gives its side as `nil` does the same where the vertical
+        // on one side of the strip is missing. A merged cell above's
+        // bottom border, split by the cells below, does not.
         let own = match (
             up.own_bottom && up.borders.bottom == b && at.max(up.col) == up.col,
             c.own_top && c.borders.top == b,
         ) {
-            (true, true) => 4,
-            (true, false) => 1,
-            (false, true) => 3,
-            (false, false) if c.borders.top == Some(Border::NIL) || up.borders.bottom == Some(Border::NIL) => 2,
-            (false, false) => 0,
+            (true, true) => StripPiece::Both,
+            (true, false) => StripPiece::AboveBottom,
+            (false, true) => StripPiece::OwnTop,
+            (false, false) if c.borders.top == Some(Border::NIL) || up.borders.bottom == Some(Border::NIL) => StripPiece::Nil,
+            (false, false) => StripPiece::Table,
         };
         // Word paints a solid shared edge in one piece per cell above, with
         // a junction square between pieces; one merged bar changes the
@@ -2723,7 +2739,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> V
     }
     if at < end {
         let b = c.borders.top.or(if ri == 0 { table.top } else { table.between });
-        out.push((at..end, b, if c.own_top && c.borders.top == b { 3 } else if c.borders.top == Some(Border::NIL) { 2 } else { 0 }));
+        out.push((at..end, b, if c.own_top && c.borders.top == b { StripPiece::OwnTop } else if c.borders.top == Some(Border::NIL) { StripPiece::Nil } else { StripPiece::Table }));
     }
     out
 }
