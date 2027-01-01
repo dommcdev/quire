@@ -189,6 +189,11 @@ fn fant_crop_resize<const C: usize>(
     rect: CropRect,
     dst: (u32, u32),
 ) -> Vec<u8> {
+    if rect.w.max(rect.h) < LARGE_REGIME_MIN {
+        // Small cropped pictures use the point-bilinear kernel on the slice.
+        let sliced = slice_bytes(src, src_dim.0 as usize, rect, C);
+        return bilinear_resize::<C>(&sliced, rect.w, rect.h, dst.0, dst.1);
+    }
     let full_w = if dst.0 < rect.w {
         ((u64::from(src_dim.0) * u64::from(dst.0) * 2 + u64::from(rect.w))
             / (2 * u64::from(rect.w)))
@@ -415,8 +420,7 @@ pub(super) fn target_size(src: (u32, u32), w_pt: f32, h_pt: f32) -> (u32, u32) {
     (target_axis(src.0, tw_x), target_axis(src.1, tw_y))
 }
 
-/// Fast header-only dimensions for PNG and JPEG rasters that can enter Word's
-/// large-regime downsampling path.
+/// Fast header-only dimensions for PNG, JPEG, GIF and BMP rasters.
 pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG") {
         if bytes.len() >= 24 && &bytes[12..16] == b"IHDR" {
@@ -433,11 +437,30 @@ pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
         if info.width > 0 && info.height > 0 {
             return Some((info.width as u32, info.height as u32));
         }
+        return None;
+    }
+    if bytes.starts_with(b"GIF8") && bytes.len() >= 10 {
+        let w = u32::from(u16::from_le_bytes(bytes[6..8].try_into().ok()?));
+        let h = u32::from(u16::from_le_bytes(bytes[8..10].try_into().ok()?));
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+        return None;
+    }
+    if bytes.starts_with(b"BM") && bytes.len() >= 26 {
+        let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?).unsigned_abs();
+        let h = i32::from_le_bytes(bytes[22..26].try_into().ok()?).unsigned_abs();
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
     }
     None
 }
 
-/// Header check for JPEG downsampling: skips CMYK, non-8-bit, and EXIF-rotated JPEGs.
+/// Header check for JPEG downsampling: skips CMYK/YCCK (Word's CMYK-to-RGB
+/// conversion is unknown, and passing CMYK through unchanged is closer to
+/// Word's colours than the decoder's formula conversion), non-8-bit and
+/// EXIF-rotated JPEGs.
 pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColorspace)> {
     let info = probe(source).ok()?;
     if info.precision != 8 || info.exif_orientation.is_some_and(|o| o != 1) {
@@ -453,6 +476,9 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
 
 /// Header check for PNG downsampling: accepts non-animated 8-bit/palette PNGs
 /// (excluding 16-bit and 1-bit grayscale, which Word keeps as 1-bit lossless).
+/// 1-bit palette pictures are shrunk by the plain rule for now: Word's own
+/// rule is unknown (a 2032x1173 picture drawn 453.6 pt wide stays full size,
+/// a 1661x1017 picture drawn about 141 pt wide becomes 1181x726 grey).
 pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     let mut decoder = png::Decoder::new(Cursor::new(source));
     decoder.set_transformations(Transformations::EXPAND);
@@ -470,6 +496,28 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     }
     let has_alpha = matches!(out_ct, ColorType::Rgba | ColorType::GrayscaleAlpha);
     Some(((info.width, info.height), has_alpha))
+}
+
+/// Source size of a picture Word shrinks when it carries colour adjustments,
+/// or `None` to keep it at full size. Only the formats the plain path shrinks
+/// are measured here (a 512x512 JPEG fill drawn 122.9 pt wide is 341x341 in
+/// Word's PDF), and palette PNGs are not: a 2244x300 palette PNG drawn 538 pt
+/// wide stays 2244x300 in Word's PDF, where the plain rule would shrink it to
+/// 1495x199. That also keeps CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures at
+/// full size when adjusted, as the plain path does.
+pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
+    if source.starts_with(&[0xFF, 0xD8]) {
+        return jpeg_resample_info(source).map(|(size, _)| size);
+    }
+    if source.starts_with(b"\x89PNG") {
+        let mut decoder = png::Decoder::new(Cursor::new(source));
+        let reader = decoder.read_info().ok()?;
+        if reader.info().color_type == ColorType::Indexed {
+            return None;
+        }
+        return png_resample_info(source).map(|(size, _)| size);
+    }
+    None
 }
 
 pub(super) fn jpeg(source: &[u8]) -> Option<Vec<u8>> {
@@ -631,7 +679,79 @@ pub(super) fn fant_box_resize<const C: usize>(
     fant_box_vertical::<C>(&horiz, dst_w as usize, src_h as usize, dst_h as usize)
 }
 
-/// Decode a JPEG, downsample with Word's large-regime Fant box filter, and
+/// Word's small-regime (`max(w, h) <= 419`) 2-tap point-bilinear downsample.
+/// The weights sit on a 1/2048 grid; the exact coordinate warp is still
+/// unknown (within a few 1/2048 px), so sample at pixel centres. Dimensions
+/// are Word's: 200x142 drawn 37.2 pt wide shrinks to 103x73, 236x283 drawn
+/// 61 pt wide to 169x203, 193x164 drawn 49.5 pt wide to 137x116.
+fn bilinear_resize<const C: usize>(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    if src_w == dst_w && src_h == dst_h {
+        return src.to_vec();
+    }
+    let (sw, sh, dw, dh) = (src_w as usize, src_h as usize, dst_w as usize, dst_h as usize);
+    let taps = |n: usize, d: usize| -> Vec<(usize, usize, i64, i64)> {
+        (0..d)
+            .map(|i| {
+                let u = ((i as f64 + 0.5) * n as f64 / d as f64 - 0.5).clamp(0.0, (n - 1) as f64);
+                let k0 = u.floor() as usize;
+                let k1 = (k0 + 1).min(n - 1);
+                let w1 = ((u - k0 as f64) * 2048.0).round() as i64;
+                (k0, k1, 2048 - w1, w1)
+            })
+            .collect()
+    };
+    let (xt, yt) = (taps(sw, dw), taps(sh, dh));
+    let mut out = vec![0u8; dw * dh * C];
+    for (j, &(ky0, ky1, wy0, wy1)) in yt.iter().enumerate() {
+        for (i, &(kx0, kx1, wx0, wx1)) in xt.iter().enumerate() {
+            for c in 0..C {
+                let p = |x: usize, y: usize| i64::from(src[(y * sw + x) * C + c]);
+                let top = p(kx0, ky0) * wx0 + p(kx1, ky0) * wx1;
+                let bot = p(kx0, ky1) * wx0 + p(kx1, ky1) * wx1;
+                out[(j * dw + i) * C + c] = ((top * wy0 + bot * wy1 + (1 << 21)) >> 22).clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Downsample with the kernel for the source's regime: point bilinear at
+/// most 419 px on the longest side, Fant area averaging from 420 up.
+fn word_resize<const C: usize>(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    if src_w.max(src_h) < LARGE_REGIME_MIN {
+        bilinear_resize::<C>(src, src_w, src_h, dst_w, dst_h)
+    } else {
+        fant_box_resize::<C>(src, src_w, src_h, dst_w, dst_h)
+    }
+}
+
+/// Downsample decoded RGBA pixels with Word's kernel for their size, in the
+/// premultiplied space Word resamples in (`r2x_fl` chain): half-up
+/// premultiply, resample colour and alpha apart, unpremultiply in 16.16.
+pub(super) fn resize_rgba(px: &[u8], src: (u32, u32), dst: (u32, u32)) -> Vec<u8> {
+    let mut pm = Vec::with_capacity(px.len() / 4 * 3);
+    let mut alpha = Vec::with_capacity(px.len() / 4);
+    for p in px.chunks_exact(4) {
+        let a = u16::from(p[3]);
+        pm.extend([p[0], p[1], p[2]].map(|v| ((u16::from(v) * a + 127) / 255) as u8));
+        alpha.push(p[3]);
+    }
+    let rgb = word_resize::<3>(&pm, src.0, src.1, dst.0, dst.1);
+    let alpha = word_resize::<1>(&alpha, src.0, src.1, dst.0, dst.1);
+    let mut out = Vec::with_capacity(alpha.len() * 4);
+    for (rgb, &a) in rgb.chunks_exact(3).zip(&alpha) {
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let inv_a = (255u32 << 16) / u32::from(a);
+            out.extend(rgb.iter().map(|&c| ((u32::from(c) * inv_a) >> 16).min(255) as u8));
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Decode a JPEG, downsample with Word's kernel for its size, and
 /// re-encode baseline quality 75 (4:2:0 for RGB, grayscale for L).
 pub(super) fn jpeg_resized(source: &[u8], dst: (u32, u32)) -> Option<Vec<u8>> {
     let decoder = Decoder::new(source).ok()?;
@@ -648,9 +768,9 @@ pub(super) fn jpeg_resized(source: &[u8], dst: (u32, u32)) -> Option<Vec<u8>> {
         return None;
     }
     let resized = if channels == 1 {
-        fant_box_resize::<1>(&image.data, image.width as u32, image.height as u32, dst.0, dst.1)
+        word_resize::<1>(&image.data, image.width as u32, image.height as u32, dst.0, dst.1)
     } else {
-        fant_box_resize::<3>(&image.data, image.width as u32, image.height as u32, dst.0, dst.1)
+        word_resize::<3>(&image.data, image.width as u32, image.height as u32, dst.0, dst.1)
     };
     compress(&resized, dst.0 as usize, dst.1 as usize, format, 75, subsampling).ok()
 }
@@ -675,7 +795,7 @@ pub(super) fn jpeg_cropped(source: &[u8], rect: CropRect) -> Option<Vec<u8>> {
     compress(&sliced, rect.w as usize, rect.h as usize, format, 75, subsampling).ok()
 }
 
-/// Decode a PNG, downsample with Word's large-regime Fant box filter, and return
+/// Decode a PNG, downsample with Word's kernel for its size, and return
 /// a `WordLossless` ready for PDF export (black-matte floor-premultiplied when
 /// alpha is present).
 ///
@@ -708,14 +828,14 @@ fn png_resized_samples(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Optio
 
     match frame.color_type {
         ColorType::Rgb => {
-            Ok((fant_box_resize::<3>(data, src_w, src_h, dst.0, dst.1), None))
+            Ok((word_resize::<3>(data, src_w, src_h, dst.0, dst.1), None))
         }
         ColorType::Grayscale => {
             let mut rgb = Vec::with_capacity(data.len() * 3);
             for &g in data {
                 rgb.extend_from_slice(&[g, g, g]);
             }
-            Ok((fant_box_resize::<3>(&rgb, src_w, src_h, dst.0, dst.1), None))
+            Ok((word_resize::<3>(&rgb, src_w, src_h, dst.0, dst.1), None))
         }
         ColorType::Rgba | ColorType::GrayscaleAlpha => {
             let comps = if frame.color_type == ColorType::Rgba { 4 } else { 2 };
@@ -730,7 +850,7 @@ fn png_resized_samples(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Optio
                         rgb.extend_from_slice(&[p[0], p[1], p[2]]);
                     }
                 }
-                return Ok((fant_box_resize::<3>(&rgb, src_w, src_h, dst.0, dst.1), None));
+                return Ok((word_resize::<3>(&rgb, src_w, src_h, dst.0, dst.1), None));
             }
             let mut pm_rgb = Vec::with_capacity(px_count * 3);
             let mut src_alpha = Vec::with_capacity(px_count);
@@ -740,8 +860,8 @@ fn png_resized_samples(source: &[u8], dst: (u32, u32)) -> Result<(Vec<u8>, Optio
                 pm_rgb.extend(c.map(|v| ((u16::from(v) * a + 127) / 255) as u8));
                 src_alpha.push(p[comps - 1]);
             }
-            let mut q = fant_box_resize::<3>(&pm_rgb, src_w, src_h, dst.0, dst.1);
-            let smask = fant_box_resize::<1>(&src_alpha, src_w, src_h, dst.0, dst.1);
+            let mut q = word_resize::<3>(&pm_rgb, src_w, src_h, dst.0, dst.1);
+            let smask = word_resize::<1>(&src_alpha, src_w, src_h, dst.0, dst.1);
             if smask.iter().all(|&a| a == 255) {
                 return Ok((q, None));
             }
@@ -1108,6 +1228,33 @@ mod tests {
         assert_eq!(&alpha[2 * 333 + 223..2 * 333 + 229], &[91, 115, 142, 166, 193, 218]);
         assert_eq!(&rgb[(9 * 333 + 93) * 3..(9 * 333 + 94) * 3], &[179, 148, 37]);
         assert_eq!(&rgb[(2 * 333 + 226) * 3..(2 * 333 + 227) * 3], &[32, 142, 57]);
+    }
+
+    #[test]
+    fn adjusted_palette_png_is_not_downsampled() {
+        // Word keeps a 2244x300 palette PNG at full size drawn 538 pt wide
+        // when it carries adjustments; the plain rule would give 1495x199.
+        let mut png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png, 2244, 300);
+            enc.set_color(ColorType::Indexed);
+            enc.set_depth(BitDepth::Eight);
+            enc.set_palette(vec![0, 0, 0, 255, 255, 255]);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![0u8; 2244 * 300]).unwrap();
+        }
+        assert_eq!(adjusted_shrink_size(&png), None);
+    }
+
+    #[test]
+    fn small_pictures_shrink_to_words_size() {
+        // Word's PDF sizes for pictures under the 420-px Fant regime.
+        assert_eq!(target_size((200, 142), 37.2, 26.3), (103, 73));
+        assert_eq!(target_size((236, 283), 61.0, 73.1), (169, 203));
+        assert_eq!(target_size((193, 164), 49.5, 42.1), (137, 116));
+        // Point bilinear at pixel centres: 2x2 -> 1x1 averages the four.
+        assert_eq!(bilinear_resize::<1>(&[0, 100, 200, 255], 2, 2, 1, 1), [139]);
+        assert_eq!(bilinear_resize::<1>(&[7, 9], 2, 1, 2, 1), [7, 9]);
     }
 
     #[test]
