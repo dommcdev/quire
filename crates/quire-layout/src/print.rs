@@ -382,8 +382,8 @@ pub struct RuleGrid {
     /// column and tblpX by one twip).
     pub absolute: bool,
     /// A table inside a cell: its anchor (the cell's content edge)
-    /// rounds to the nearest dot, the lower one from halfway
-    /// (`lrnested15n11`).
+    /// rounds to the nearest dot, to the even dot from halfway
+    /// (`lrnested15n11`, `1d566de30c17`).
     pub nested: bool,
 }
 
@@ -409,7 +409,7 @@ impl RuleGrid {
                 let fine = |pt| snap(twips(pt) / quire_place::TWIPS);
                 (dots(fine(origin - relative) + fine(relative)), inset)
             }
-            None if self.nested => (((twips(origin) * 5.0 / 12.0) - 0.5).ceil() as i32, 0.0),
+            None if self.nested => ((twips(origin) * 5.0 / 12.0).round_ties_even() as i32, 0.0),
             None => (dot(origin), 0.0),
         };
         anchor + grid(self.offset + delta + inset)
