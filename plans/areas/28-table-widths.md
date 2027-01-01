@@ -31,7 +31,7 @@ Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:no
 - [30](30-cell-margins.md) cell margins and spacing are part of the minimum; [32](32-table-borders.md) border thickness moves edges and takes width; [31](31-merged-cells.md) merged cells spread their needs over columns; [36](36-nested-tables.md) the inner table sets the outer's minimum; [38](38-turned-text.md) turned text swaps width and height; [37](37-floating-tables.md).
 - 3: `layoutRawTableWidth`, `doNotAutofitConstrainedTables`, `autofitToFirstFixedWidthCell`, `growAutofit`, `alignTablesRowByRow`, `doNotBreakConstrainedForcedTable`, `useWord2002TableStyleRules`. 2: every mode.
 - 48, 49: pictures in cells, and tables beside floating objects. 42: column as the available width. 64: right-to-left. 19: a single decimal tab aligns cell text by itself. 15: break opportunities.
-- 4 widths of letters, on paper or exact, in a column's minimum; 27 the label in a column's minimum; 6 kerning in a column's minimum; 26 bullets in a column's minimum. Also 16, 29, 34, 45, 50, 58, 60, 61, 63, 65, 66, 70, as their entries say.
+- 4 widths of letters, on paper or exact, in a column's minimum; 27 the label in a column's minimum; 6 kerning in a column's minimum; 26 bullets in a column's minimum. Also 16, 24, 29, 34, 45, 50, 58, 60, 61, 63, 65, 66, 70, as their entries say.
 
 ## Extremes
 - Column of 0, 1 twip, narrower than its margins, narrower than one letter; table of 1 twip, 22 in, wider than the paper; percent of 0, 1, 100, 600; percent cells that add up to less or more than 100%.
@@ -48,12 +48,12 @@ Direct on table, row exception, cell. Table style: `w:jc`, `w:tblInd`, and `w:no
 4. Does the indent count with `center` and `right`, in each mode, for left-to-right and right-to-left tables?
 5. Which edge meets the margin (text, border, cell) in each mode, with and without borders, spacing and `w:tblInd`?
 6. Which row decides when rows have different `w:jc`, exceptions or first-cell margins? What does `alignTablesRowByRow` change?
-7. What does each of the other listed layout options do to widths?
+7. What does each of the other listed layout options do to widths, in fixed, autofit and percent tables, in cells and beside a floating object?
 8. What is done with missing, extra, zero or negative grid columns in fixed and autofit tables?
 9. What is 100% in a cell, a column, a text box, a header, beside a floating object, in old modes?
 10. How are left-over twips given out, and is the rule the same for growing, shrinking, percent and merged columns?
-11. Where do the constants in the minimum for merged cells come from (our notes have fitted weights, not a reason)?
+11. A merged cell over auto, twip and percent columns needs more room: how much of it does each column get? (Our notes have fitted weights, not a reason.)
 12. What limits do 0 width, 22 in and 32767 run into, and what does Word print for values past them?
 13. Does a tracked change of grid or widths ([61](61-tracked-changes-comments.md)) print the old or new widths?
 14. Does `w:noWrap` differ between fixed and autofit tables, and with each kind of `w:tcW`?
-15. Two tables with nothing between them: when does Word join them, and what then of widths, borders, headers, bands and position?
+15. Two tables with nothing between them, or only a hidden paragraph: when does Word join them, and what then of widths, borders, headers, bands and position?

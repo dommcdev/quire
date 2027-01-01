@@ -32,11 +32,11 @@ Page lower than one line; paragraph of 1, 2, 3 and 300 lines; 100 paragraphs all
 ## Questions for step 2
 1. Exactly what part of a line must fit, in each mode and for each line-spacing rule?
 2. In which order are widow control, keep lines and keep with next given up, and when?
-3. How does keep with next work before a table, in rows, before a frame, a hidden paragraph, an empty one, and in columns?
+3. How does keep with next work before a table, in rows, before a frame, a hidden paragraph, an empty one, one with `w:pageBreakBefore`, and in columns?
 4. What does a page break do by its place in the paragraph, with each mode and `w:splitPgBreakAndParaMark`?
-5. When do two breaks, or `w:pageBreakBefore` after a break, give an empty page?
+5. When do two breaks, or `w:pageBreakBefore` after a break, give an empty page? What does it do on the first paragraph of the document or a section, and in the first of two columns?
 6. What do breaks do in cells, notes, headers, boxes and frames?
 7. How do the rules work on a page with footnotes or objects anchored lower down?
 8. Does widow control count lines of two, and what about three-line paragraphs, pictures, and lines beside objects?
-9. Does the last page or column of a section follow other rules?
+9. Do widow control, keep lines, keep with next and what may hang into the margin work the same on the last page or column: of the document, before a new page, before a continuous section?
 10. After a break in the middle of a paragraph, what acts again on the new page: first-line indent, number, space before, borders? And what do hidden text or an anchor there leave behind?

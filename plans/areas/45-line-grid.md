@@ -5,7 +5,7 @@ Snapping lines, and East Asian letters, to a grid on the page. Normal line spaci
 Shared types: `w:CT_TwipsMeasure/`, `w:CT_UnsignedInt7/` (both `w:val`).
 - **Grid of a section**, `w:docGrid`:
   - `w:type`: `default` (no grid), `lines`, `linesAndChars`, `snapToChars`; a grid is on in 7% of documents. Absent: none.
-  - `w:linePitch`: twips from line to line. Often written without a type and then without effect. Absent: to measure.
+  - `w:linePitch`: twips from line to line. Often written without a type, then without effect in earlier notes, also on spacing in lines. Absent: to measure.
   - `w:charSpace`: letter pitch minus the Normal style's size, in 1/4096 pt; may be negative. Absent: 0.
 - **Follow the grid**, `w:snapToGrid`, on paragraph, run and style: on, off. Absent: on.
 - **Adjust the right indent to the grid**, `w:adjustRightInd`, paragraph and style: on, off. Absent: on.

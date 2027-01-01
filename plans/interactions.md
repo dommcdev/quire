@@ -1,6 +1,6 @@
 # Which areas change each other
 
-Step 2 uses this to choose which combinations to print. 767 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
+Step 2 uses this to choose which combinations to print. 773 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
 
 **Bold** pairs are also in the [list of combinations to print first](#combinations-to-print-first): common in documents, or wrong in our earlier measurements. Areas 71 to 74 are missing until their entries are written.
 
@@ -23,8 +23,8 @@ Print each of these with every other area, not only with the pairs its entry nam
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Basics** | 1 | 7 | 3 | 1 | 2 | 2 | 4 | 2 | 7 | 6 |
 | **Text** |  | 29 | 35 | 4 | 9 | 8 | 9 | 8 | 20 | 4 |
-| **Paragraphs** |  |  | 26 | 14 | 37 | 41 | 26 | 9 | 18 | 8 |
-| **Lists** |  |  |  | 1 | 3 | 1 | 3 | 4 | 4 | 0 |
+| **Paragraphs** |  |  | 26 | 15 | 39 | 41 | 26 | 9 | 18 | 8 |
+| **Lists** |  |  |  | 1 | 6 | 1 | 3 | 4 | 4 | 0 |
 | **Tables** |  |  |  |  | 43 | 21 | 20 | 7 | 10 | 2 |
 | **Pages** |  |  |  |  |  | 33 | 28 | 9 | 7 | 4 |
 | **Pictures and shapes** |  |  |  |  |  |  | 35 | 6 | 8 | 25 |
@@ -65,32 +65,32 @@ Print each of these with every other area, not only with the pairs its entry nam
 | [18](areas/18-indents.md) Indents | 15 · **17** · **19** · **22** · 24 | 7 · 26 · **27** · 30 · 34 · 37 · 38 · 39 · 42 · 44 · 45 · 48 · **50** · 55 · 63 · 64 · 66 | 1 · 25 |
 | [19](areas/19-tabs.md) Tabs and leaders | **15** · **17** · **18** · 22 · 24 | 6 · 7 · 10 · **11** · 12 · 26 · **27** · 28 · 30 · 38 · 41 · 42 · 48 · 50 · **58** · **59** · 63 · **64** · 66 | 2 |
 | [20](areas/20-line-spacing.md) Line spacing | **21** · **22** · **23** · **24** | **4** · **5** · 7 · **8** · 9 · **10** · **11** · 12 · 13 · 14 · 26 · 27 · **29** · 30 · **34** · 35 · 38 · 40 · 42 · 44 · **45** · 47 · **48** · 50 · **55** · 58 · 60 · **63** · **65** · **66** · 69 | 1 · 70 |
-| [21](areas/21-space-before-after.md) Space before and after | **15** · **20** · **22** · **23** · 24 | **14** · **26** · **27** · **29** · 30 · 34 · 35 · 38 · **40** · 41 · 42 · 44 · **45** · 46 · 47 · **49** · **50** · **55** · **60** · **66** | 2 · 25 · 61 · 70 |
+| [21](areas/21-space-before-after.md) Space before and after | **15** · **20** · **22** · **23** · 24 | **14** · **26** · **27** · **29** · 30 · 34 · 35 · 37 · 38 · **40** · 41 · 42 · 44 · **45** · 46 · 47 · **49** · **50** · **55** · **60** · **66** | 2 · 25 · 61 · 70 |
 | [22](areas/22-paragraph-borders.md) Paragraph borders and shading | 17 · **18** · 19 · **20** · **21** · **23** · **24** | 11 · 12 · 26 · **27** · 29 · 30 · 32 · **33** · 35 · 37 · 38 · 39 · 42 · 43 · 45 · **49** · 50 · 64 | 61 |
 | [23](areas/23-page-breaks.md) Page-break rules: widows, keep together, keep with next | **16** · **17** · **20** · **21** · **22** · 24 | 11 · 12 · 14 · **27** · 29 · **35** · 37 · **40** · 41 · **42** · 45 · 46 · 47 · 48 · **49** · 50 · 55 · 58 · 60 · 66 | 2 · 61 |
-| [24](areas/24-frames-and-drop-caps.md) Frames and drop caps | 18 · 19 · **20** · 21 · **22** · 23 | 7 · 37 · 38 · 39 · 40 · 41 · 42 · 44 · 47 · 49 · 50 · 64 | 70 |
+| [24](areas/24-frames-and-drop-caps.md) Frames and drop caps | 18 · 19 · **20** · 21 · **22** · 23 | 7 · 27 · 28 · 37 · 38 · 39 · 40 · 41 · 42 · 44 · 47 · 49 · 50 · 64 | 70 |
 
 ### Lists
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
 | [26](areas/26-bullets.md) Bullets | **27** | 5 · 7 · 9 · 14 · 17 · 18 · 19 · 20 · **21** · 22 · 28 · 55 · 59 · 63 · 64 | 61 · 70 |
-| [27](areas/27-numbering.md) Numbering and multilevel lists | **26** | **14** · **15** · **17** · **18** · **19** · 20 · **21** · **22** · **23** · **28** · 31 · 40 · **50** · 55 · **58** · 59 · 60 · 63 · **64** | 2 · 25 · 61 · 70 |
+| [27](areas/27-numbering.md) Numbering and multilevel lists | **26** | **14** · **15** · **17** · **18** · **19** · 20 · **21** · **22** · **23** · 24 · **28** · 31 · 34 · 35 · 37 · 40 · **50** · 55 · **58** · 59 · 60 · 63 · **64** | 2 · 25 · 61 · 70 |
 
 ### Tables
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [28](areas/28-table-widths.md) Table and column widths, indent, alignment | **29** · **30** · **31** · **32** · 34 · **36** · **37** · **38** | 4 · 6 · **15** · 16 · 19 · 26 · **27** · 42 · 45 · **48** · 49 · **50** · 58 · 60 · 63 · **64** · 65 · **66** | 1 · 2 · 3 · 61 · 70 |
+| [28](areas/28-table-widths.md) Table and column widths, indent, alignment | **29** · **30** · **31** · **32** · 34 · **36** · **37** · **38** | 4 · 6 · **15** · 16 · 19 · 24 · 26 · **27** · 42 · 45 · **48** · 49 · **50** · 58 · 60 · 63 · **64** · 65 · **66** | 1 · 2 · 3 · 61 · 70 |
 | [29](areas/29-row-heights.md) Row heights | **28** · **30** · **31** · **32** · 33 · **35** · 36 · **38** | 14 · **20** · **21** · 22 · 23 · **45** · 47 · 48 · **49** · 50 · 58 | 3 |
 | [30](areas/30-cell-margins.md) Cell margins and vertical alignment | **28** · **29** · 31 · **32** · 33 · 34 · **35** · 36 · 38 | 10 · 18 · 19 · 20 · 21 · 22 · 49 · 64 · 66 | 3 · 70 |
 | [31](areas/31-merged-cells.md) Merged cells and uneven rows | **28** · **29** · 30 · 32 · **33** · **34** · **35** · 38 | 27 · 49 · 60 · 64 | 61 |
 | [32](areas/32-table-borders.md) Borders and where they join | **28** · **29** · **30** · 31 · **33** · 34 · **35** · 36 · 37 · 38 | 22 · 43 · 49 · **64** | 2 · 3 · 25 · 61 · 70 |
 | [33](areas/33-cell-shading.md) Cell shading | 29 · 30 · **31** · **32** · **34** · **35** · 36 | 11 · 12 · **22** · 43 · **49** · 57 | 25 · 61 |
-| [34](areas/34-table-styles.md) Table styles | 28 · 30 · **31** · 32 · **33** · 35 · 36 | 6 · 7 · **11** · 18 · **20** · 21 · 49 · 64 | 2 · 3 · 25 · 61 |
-| [35](areas/35-tables-across-pages.md) Tables across pages: split rows, repeated headers | **29** · **30** · **31** · **32** · **33** · 34 · 36 · **37** · 38 | 16 · 20 · 21 · 22 · **23** · 40 · 41 · **42** · 44 · 45 · **46** · **47** · 48 · **49** · 50 · 58 · 59 · 60 | 2 · 3 |
+| [34](areas/34-table-styles.md) Table styles | 28 · 30 · **31** · 32 · **33** · 35 · 36 | 6 · 7 · **11** · 18 · **20** · 21 · 27 · 49 · 64 | 2 · 3 · 25 · 61 |
+| [35](areas/35-tables-across-pages.md) Tables across pages: split rows, repeated headers | **29** · **30** · **31** · **32** · **33** · 34 · 36 · **37** · 38 | 16 · 20 · 21 · 22 · **23** · 27 · 40 · 41 · **42** · 44 · 45 · **46** · **47** · 48 · **49** · 50 · 58 · 59 · 60 | 2 · 3 |
 | [36](areas/36-nested-tables.md) Nested tables | **28** · 29 · 30 · 32 · 33 · 34 · 35 · 37 · 38 | 45 · 49 | 2 · 3 · 70 |
-| [37](areas/37-floating-tables.md) Floating tables | **28** · 32 · **35** · 36 | 15 · 17 · 18 · 22 · 23 · 24 · 39 · 40 · 41 · 42 · 46 · 47 · 49 · **50** · 64 | 3 · 70 |
+| [37](areas/37-floating-tables.md) Floating tables | **28** · 32 · **35** · 36 | 15 · 17 · 18 · 21 · 22 · 23 · 24 · 27 · 39 · 40 · 41 · 42 · 46 · 47 · 49 · **50** · 64 | 3 · 70 |
 | [38](areas/38-turned-text.md) Turned text in cells | **28** · **29** · 30 · 31 · 32 · 35 · 36 | 4 · 14 · 15 · 16 · 17 · 18 · 19 · 20 · 21 · 22 · 24 · 45 · 48 · 49 · 63 · 64 |  |
 
 ### Pages

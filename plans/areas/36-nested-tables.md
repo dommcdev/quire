@@ -33,4 +33,4 @@ As for any table. Whether the outer table style's text settings, margins and con
 6. What reaches the inner table from the outer style, conditions, defaults and row exceptions?
 7. How do inner and outer borders and shading overlap when margins are 0?
 8. Does vertical alignment treat the inner table as one block?
-9. Is there a depth after which Word prints something else?
+9. At which depth does Word refuse the file, leave tables out or lay them out another way?

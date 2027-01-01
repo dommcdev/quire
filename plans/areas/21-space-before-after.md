@@ -33,5 +33,5 @@ Neighbour's style (contextual), lists (automatic spacing vanishes between items)
 4. When are two styles the same for `w:contextualSpacing`: linked, based on, none given, hidden paragraph or table between? And when only one side has it?
 5. What is a line in `w:beforeLines`, with and without grid? What does zero do to an inherited value?
 6. Does the space before or after stay at tables' and frames' edges?
-7. Do the three old options still work?
+7. What does each of the three old options change, in each mode: automatic spacing, contextual spacing in cells, space before and after a page break?
 8. Is space outside or inside borders and shading, and between two shaded paragraphs?

@@ -3,10 +3,10 @@ Which number a paragraph gets, how it's written, and where it and the text stand
 
 ## Settings
 - **On the paragraph** `w:numPr`: `w:numId` (0: no list), `w:ilvl` 0 to 8 (255 allowed).
-- **List** `w:num` `w:numId` with `w:abstractNumId` and `w:lvlOverride` (`w:ilvl`, `w:startOverride` or a whole `w:lvl`).
+- **List** `w:num` `w:numId` with `w:abstractNumId` and `w:lvlOverride` (`w:ilvl`, `w:startOverride`, a whole `w:lvl`, or both; Microsoft: `w:start` in that `w:lvl` is ignored).
 - **Definition** in `w:numbering`: `w:abstractNum` `w:abstractNumId`, `w:nsid` (may join definitions), `w:multiLevelType` `singleLevel`, `multilevel`, `hybridMultilevel`, `w:name`, `w:styleLink`, `w:numStyleLink`, and `w15:restartNumberingAfterBreak` (0 in 325 of 613 files, 1 in none, missing from our list of items): restart in each section.
 - **Level** `w:lvl` `w:ilvl`:
-  - `w:start` 0 to 2^31; absent: 0
+  - `w:start` 0 or more, upper limit unknown; absent: 0
   - `w:lvlRestart` 0 to 7: 0 never; absent: after any higher level
   - `w:numFmt` `w:val`: `decimal`, `upperRoman`, `lowerRoman`, `upperLetter`, `lowerLetter`, `ordinal`, `cardinalText`, `ordinalText`, `hex`, `chicago`, `ideographDigital`, `japaneseCounting`, `aiueo`, `iroha`, `decimalFullWidth`, `decimalHalfWidth`, `japaneseLegal`, `japaneseDigitalTenThousand`, `decimalEnclosedCircle`, `decimalFullWidth2`, `aiueoFullWidth`, `irohaFullWidth`, `decimalZero`, `bullet`, `ganada`, `chosung`, `decimalEnclosedFullstop`, `decimalEnclosedParen`, `decimalEnclosedCircleChinese`, `ideographEnclosedCircle`, `ideographTraditional`, `ideographZodiac`, `ideographZodiacTraditional`, `taiwaneseCounting`, `ideographLegalTraditional`, `taiwaneseCountingThousand`, `taiwaneseDigital`, `chineseCounting`, `chineseLegalSimplified`, `chineseCountingThousand`, `koreanDigital`, `koreanCounting`, `koreanLegal`, `koreanDigital2`, `vietnameseCounting`, `russianLower`, `russianUpper`, `none`, `numberInDash`, `hebrew1`, `hebrew2`, `arabicAlpha`, `arabicAbjad`, `hindiVowels`, `hindiConsonants`, `hindiNumbers`, `hindiCounting`, `thaiLetters`, `thaiNumbers`, `thaiCounting`, `bahtText`, `dollarText`, `custom`; `w:format` with `custom`. In documents: `bullet` 290, `decimal` 238, `lowerLetter` 60, `upperRoman` 18, `upperLetter` 16, `lowerRoman` 13, `none` 13, `taiwaneseCountingThousand` 4, others 1 or 2. `custom` strings that Word knows: `001, 002, 003, ...` and its longer forms, Turkish, Bulgarian and Greek alphabets in both cases, and one for each named format.
   - `w:lvlText` `w:val` with `%1` to `%9`, 31 characters once filled in; `w:null`. `%` with a deeper level: whole text ignored
@@ -33,7 +33,7 @@ Direct, paragraph style, numbering style, table style (?), defaults. Order betwe
 ## Works together with
 Indents (18), tabs (19), alignment (17), line height (20), contextual spacing (21), borders (22), page breaks, text direction (64), Asian digits and the grid (63), headings in contents lists and references (59), tracked changes (61), hidden text and style separators (14), merged and split cells.
 
-Also 02, 15, 25, 26, 28, 40, 50, 55, 58, 60, 70, as their entries say.
+Also 02, 15, 24, 25, 26, 28, 34, 35, 37, 40, 50, 55, 58, 60, 70, as their entries say.
 
 ## Extremes
 Numbers 0, 9, 10, 99, 100, 3999, 4000, 9999, 10000, 32767, 65535, 999999, 2^31; `w:start` absent; levels 0 to 8 in any order; 200 lists; a `w:numId` that doesn't exist, points to nothing or to itself; a definition without levels; all nine numbers in one text; 32 characters; a number wider than the line; centred and right-aligned numbers in an indent of 0; two styles on one level; 10,000 items.
@@ -46,9 +46,10 @@ Numbers 0, 9, 10, 99, 100, 3999, 4000, 9999, 10000, 32767, 65535, 999999, 2^31; 
 5. Which indent wins: level, style, direct, for each attribute, and for `w:numId` 0?
 6. Where do font, size, colour, bold, underline, capitals, raised position, hidden and effects of a number come from?
 7. Which settings of a level's `w:pPr` and `w:rPr` count besides those Microsoft names?
-8. How do `w:numStyleLink`, `w:styleLink`, `w:pStyle` and styles with `w:numPr` find the level? And two definitions with one `w:nsid`?
-9. What do `w:legacy` and the three old options do today?
+8. How do `w:numStyleLink`, `w:styleLink`, `w:pStyle` and styles with `w:numPr` find the level? And two definitions with one `w:nsid`? What if `w:numPr` has only `w:ilvl` or only `w:numId`, with and without a list in the style?
+9. Where do number and text stand with `w:legacy`, `w:legacySpace` and `w:legacyIndent`?
 10. What do `w:isLgl`, `w:format` and broken `w:lvlText` give?
 11. Does `w:underlineTabInNumList` or the tab's own formatting show between number and text?
 12. Which spaces does a `space` suffix use, from which font?
 13. Do `w:multiLevelType`, `w:name`, `w:tmpl`, `w:tentative` or `w:start` left out change counting, indents or looks?
+14. What do `w:doNotUseIndentAsNumberingTabStop` and `w:useNormalStyleForList` change, in each mode?

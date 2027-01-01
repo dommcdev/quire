@@ -7,7 +7,7 @@ Cell text that runs up, down or from right to left. Turned text in shapes is 55,
   - `tbRl` (also `rl`): lines run down, the next one to the left.
   - `btLr` (also `lr`): lines run up, the next one to the right.
   - `lrTbV` (also `tbV`): normal, East Asian letters turned 270°.
-  - `tbRlV` (also `rlV`), `tbLrV` (also `lrV`): lines run down, all letters turned 90°.
+  - `tbRlV` (also `rlV`), `tbLrV` (also `lrV`): lines run down, all letters turned 90°. The next line stands to the right, by Microsoft's note; the standard says to the left for `tbRlV`.
 - Dialog: three directions, five with East Asian languages on.
 
 ## Not in the file

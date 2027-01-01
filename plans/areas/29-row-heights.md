@@ -3,7 +3,7 @@ How tall a row is and where its text starts. Splitting over pages is [35](35-tab
 
 ## Settings
 - **Row height**, `w:trHeight`: `w:val` in twips, 0 to 31680 (22 in); `w:hRule` `auto` (content decides), `atLeast` (35% of documents), `exact` (4%). Rule absent: read as `atLeast`. Value absent or 0: automatic; Microsoft says `exact` must not have 0.
-- **Hidden row**, `w:hidden` in `w:trPr`: the row isn't shown. Ignored in table styles.
+- **Hidden row**, `w:hidden` in `w:trPr`: the standard says it hides the mark at the row's end, and the row only goes when all its text is hidden too. Ignored in table styles.
 - **Ignore the end-of-cell mark**, `w:hideMark`: an empty cell doesn't hold the row open, so a row can become very thin. Counts only when every cell in the row is empty or set so; not allowed in styles.
 - **Row**, `w:tr` with `w:trPr`.
 
@@ -37,7 +37,7 @@ Direct on the row only. Table styles may not hold `w:trHeight`. The content's sp
 4. What exactly is clipped in an exact row: text, pictures, floating objects, underlines, borders, nested tables? When is no text printed?
 5. Is space before the first and after the last paragraph kept in every mode, and for automatic and contextual spacing?
 6. How high is a row with `w:hideMark` in one cell, in all, with borders, margins, a row height?
-7. Does a hidden row vanish with its borders, its merged cells and its place in banding? Does "print hidden text" bring it back? What if only its text is hidden?
+7. Does a hidden row vanish with its borders, its merged cells and its place in banding? Does "print hidden text" bring it back? What if only its text is hidden, or only the row and not the text?
 8. → [45](45-line-grid.md), question 8.
 9. How do floating objects and wrapped text inside a cell change the row height?
 10. What is the largest row Word lays out, per mode?
