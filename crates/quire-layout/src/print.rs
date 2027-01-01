@@ -428,10 +428,27 @@ impl CutJoin {
     }
 }
 
+/// The junction square at a horizontal bar's left end, where it meets the
+/// piece before it. Where a vertical stroke touches the strip from above
+/// or below, the square stands where that stroke stands, centred on the
+/// boundary, and the bars end and start at its edges; the stroke's own
+/// join usually paints it. Where no vertical touches, Word paints the
+/// square as its own piece starting at the boundary, and the bar after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Junction {
+    None,
+    AtBoundary,
+    Centred,
+    /// The centred square, and the piece's own square after it: a cell's
+    /// own top border begins with a square of its own where a vertical
+    /// meets it, after the junction square.
+    CentredAndExtra,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, junction_left: Junction, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
     Join { columns: RuleGrid, corner: bool },
     /// The end of a side stroke where it meets the bar closing a page: the
     /// bar's top is `dot(y + h) - ink(h)`, a dot below where the side stroke
@@ -457,13 +474,16 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, open_left, top_corners, cut_joins } => {
+            Self::Across { columns, left, right, bottom, open_left, junction_left, top_corners, cut_joins } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
                 let (left, right) = (ink(left), ink(right));
-                // A closing bar with no left side begins six dots before the grid.
-                // This is independent of the bar's thickness (open-bottom probes).
+                // A bottom or closing bar whose left side is not given at
+                // all (absent, not `nil`) begins six dots before the
+                // boundary, square first where a bar meets it. This is
+                // independent of the bar's thickness (open-bottom probes,
+                // and bottom strips in f98a9b568f62 and tdf131561).
                 let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;
@@ -476,7 +496,19 @@ impl Rule {
                 // At an outside top corner of unequal single strokes, Word
                 // uses the horizontal ink. When a layout dot remains unpainted,
                 // it emits the left piece separately (ordinary-joins-024).
-                let start = if top_corners[0] && dot(h) == ink(h) {
+                let start = if junction_left == Junction::AtBoundary {
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if junction_left == Junction::Centred {
+                    // The square the vertical stroke's join would paint,
+                    // where that join is not painted (unequal strokes).
+                    bar(inner_left - left, inner_left, t, b, color);
+                    inner_left
+                } else if junction_left == Junction::CentredAndExtra {
+                    bar(inner_left - left, inner_left, t, b, color);
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if top_corners[0] && dot(h) == ink(h) {
                     outer_left
                 } else {
                     if top_corners[0] {
