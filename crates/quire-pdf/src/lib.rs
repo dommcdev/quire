@@ -400,6 +400,29 @@ impl Ctx<'_> {
         let Some(src) = picture_pixels::probe_raster_size(bytes) else {
             return self.image(media);
         };
+        // A very dense 1-bit picture has its own rule (kept whole below
+        // 750 dpi, shrunk to about 600 dpi above it) and ignores the plain
+        // dominant size.
+        if let Some((src, grey)) = picture_pixels::onebit_png_info(bytes) {
+            let Some(target) = picture_pixels::dense_onebit_target(src, w, h) else {
+                return self.image(media);
+            };
+            let key: Arc<str> = format!("{media}\u{1f}1bit{}x{}", target.0, target.1).into();
+            if let Some(i) = self.images.get(&key) {
+                return i.clone();
+            }
+            let data: krilla::Data = bytes.to_vec().into();
+            let cs = if grey {
+                krilla::image::ImageColorspace::Luma
+            } else {
+                krilla::image::ImageColorspace::Rgb
+            };
+            let img = Image::from_word_lossless(data, target, cs, false, 1, move |src| {
+                picture_pixels::png_onebit_resized(src, target)
+            });
+            self.images.insert(key, Some(img.clone()));
+            return Some(img);
+        }
         let target = self
             .dominant_targets
             .get(media)

@@ -457,9 +457,7 @@ pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Header check for JPEG downsampling: skips CMYK/YCCK (Word's CMYK-to-RGB
-/// conversion is unknown, and passing CMYK through unchanged is closer to
-/// Word's colours than the decoder's formula conversion), non-8-bit and
+/// Header check for JPEG downsampling: skips CMYK/YCCK, non-8-bit and
 /// EXIF-rotated JPEGs.
 pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColorspace)> {
     let info = probe(source).ok()?;
@@ -504,12 +502,130 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
 /// wide stays 2244x300 in Word's PDF, where the plain rule would shrink it to
 /// 1495x199. That also keeps CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures at
 /// full size when adjusted, as the plain path does.
+/// A black-and-white palette (either order), which Word prints as
+/// `/DeviceGray` 1 bpc rather than `/Indexed` (12 such pictures in Word's
+/// stored PDFs, and flat prints at 200 and 850 dpi; a red/blue palette
+/// stays `/Indexed`).
+fn black_white_palette(palette: &[u8]) -> bool {
+    palette == [255, 255, 255, 0, 0, 0] || palette == [0, 0, 0, 255, 255, 255]
+}
+
+/// Header check for a 1-bit PNG (greyscale or palette, no `tRNS`): its size
+/// and whether Word prints it as grey rather than indexed.
+pub(super) fn onebit_png_info(source: &[u8]) -> Option<((u32, u32), bool)> {
+    let mut decoder = png::Decoder::new(Cursor::new(source));
+    decoder.set_transformations(Transformations::IDENTITY);
+    let reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if info.width == 0
+        || info.height == 0
+        || info.animation_control.is_some()
+        || info.bit_depth != BitDepth::One
+        || info.trns.is_some()
+    {
+        return None;
+    }
+    match info.color_type {
+        ColorType::Grayscale => Some(((info.width, info.height), true)),
+        ColorType::Indexed => {
+            let palette = info.palette.as_deref()?;
+            (palette.len() == 6).then_some(((info.width, info.height), black_white_palette(palette)))
+        }
+        _ => None,
+    }
+}
+
+/// Target size for a very dense 1-bit picture, or `None` to keep it whole.
+/// Word keeps 1-bit pictures at full size below 750 dpi on each axis; an
+/// axis at 750 dpi or more shrinks to about 600 dpi, by one scale for the
+/// whole picture: `floor(src * 600 / max(dpi_x, dpi_y))` on each dense
+/// axis, the other axis whole (measured in Word: 745 dpi whole, 750 dpi
+/// shrunk, 1661x1017 at about 850 dpi to 1181x726, and axes at 850/400,
+/// 400/850, 850/700 and 700/850 dpi shrinking only on the dense axis).
+pub(super) fn dense_onebit_target(src: (u32, u32), w_pt: f32, h_pt: f32) -> Option<(u32, u32)> {
+    let tw_x = (f64::from(w_pt) * 20.0).round().max(1.0);
+    let tw_y = (f64::from(h_pt) * 20.0).round().max(1.0);
+    let dpi_x = f64::from(src.0) * 1440.0 / tw_x;
+    let dpi_y = f64::from(src.1) * 1440.0 / tw_y;
+    if dpi_x < 750.0 && dpi_y < 750.0 {
+        return None;
+    }
+    let scale = 600.0 / dpi_x.max(dpi_y);
+    let axis = |src: u32, dpi: f64| {
+        if dpi >= 750.0 {
+            ((f64::from(src) * scale) + 1e-9).floor().max(1.0) as u32
+        } else {
+            src
+        }
+    };
+    Some((axis(src.0, dpi_x), axis(src.1, dpi_y)))
+}
+
+/// Pack 0/1 values MSB-first, rows padded to a byte boundary.
+fn pack_bits(values: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let stride = (w as usize).div_ceil(8);
+    let mut out = vec![0u8; stride * h as usize];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            if values[y * w as usize + x] != 0 {
+                out[y * stride + x / 8] |= 0x80 >> (x % 8);
+            }
+        }
+    }
+    out
+}
+
+/// Shrink a dense 1-bit PNG to `dst`: Word area-averages it with the large
+/// regime's Fant kernel on 0/255 and thresholds at 128, staying 1-bit
+/// (exact on all twelve shrunk pictures in a Word print, 800x200 to
+/// 1600x256 at 760-1000 dpi). A colour palette stays `/Indexed` on the
+/// thresholded index; black-and-white becomes `/DeviceGray`.
+pub(super) fn png_onebit_resized(source: &[u8], dst: (u32, u32)) -> Result<WordLossless, String> {
+    let mut decoder = png::Decoder::new(Cursor::new(source));
+    decoder.set_transformations(Transformations::IDENTITY);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let info = reader.info();
+    let (w, h) = (info.width, info.height);
+    let palette = info.palette.as_deref().map(<[u8]>::to_vec);
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+    let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let raw = &buf[..frame.buffer_size()];
+    let stride = (w as usize).div_ceil(8);
+    let mut values = Vec::with_capacity(w as usize * h as usize);
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let bit = (raw[y * stride + x / 8] >> (7 - x % 8)) & 1;
+            values.push(bit * 255);
+        }
+    }
+    let grey = fant_box_resize::<1>(&values, w, h, dst.0, dst.1);
+    let bits: Vec<u8> = grey.iter().map(|&v| u8::from(v >= 128)).collect();
+    let (color, palette) = match palette {
+        Some(palette) if !black_white_palette(&palette) => (pack_bits(&bits, dst.0, dst.1), Some(palette)),
+        Some(palette) => {
+            // Grey bit 1 is white, whichever index that is.
+            let invert = u8::from(palette[..3] == [255, 255, 255]);
+            let bits: Vec<u8> = bits.iter().map(|&b| b ^ invert).collect();
+            (pack_bits(&bits, dst.0, dst.1), None)
+        }
+        None => (pack_bits(&bits, dst.0, dst.1), None),
+    };
+    Ok(WordLossless {
+        color,
+        bpc: 1,
+        palette,
+        alpha: None,
+        alpha_bpc: 8,
+        black_matte: false,
+    })
+}
+
 pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
     if source.starts_with(&[0xFF, 0xD8]) {
         return jpeg_resample_info(source).map(|(size, _)| size);
     }
     if source.starts_with(b"\x89PNG") {
-        let mut decoder = png::Decoder::new(Cursor::new(source));
+        let decoder = png::Decoder::new(Cursor::new(source));
         let reader = decoder.read_info().ok()?;
         if reader.info().color_type == ColorType::Indexed {
             return None;
@@ -900,6 +1016,14 @@ pub(super) fn png_lossless_info(source: &[u8]) -> Option<((u32, u32), ImageColor
     if info.color_type == ColorType::Grayscale && info.bit_depth == BitDepth::One && !has_trns {
         return Some(((info.width, info.height), ImageColorspace::Luma, false));
     }
+    if info.color_type == ColorType::Indexed
+        && info.bit_depth == BitDepth::One
+        && !has_trns
+        && info.palette.as_deref().is_some_and(black_white_palette)
+        && u64::from(info.width) * u64::from(info.height) > TINY_INDEXED_MAX_PIXELS
+    {
+        return Some(((info.width, info.height), ImageColorspace::Luma, false));
+    }
     let has_alpha = matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) || has_trns;
     Some(((info.width, info.height), ImageColorspace::Rgb, has_alpha))
 }
@@ -955,6 +1079,41 @@ pub(super) fn png_lossless(source: &[u8], crop: Option<CropRect>) -> Result<Word
             Some(r) if !r.is_full((w, h)) => slice_packed_bits(raw, w as usize, r, 1),
             _ => raw.to_vec(),
         };
+        return Ok(WordLossless {
+            color,
+            bpc: 1,
+            palette: None,
+            alpha: None,
+            alpha_bpc: 8,
+            black_matte: false,
+        });
+    }
+
+    if raw_ct == ColorType::Indexed
+        && raw_bd == BitDepth::One
+        && !has_trns
+        && pixels > TINY_INDEXED_MAX_PIXELS
+        && info.palette.as_deref().is_some_and(black_white_palette)
+    {
+        // Word prints a black-and-white palette as grey, bit 1 white.
+        let invert = info.palette.as_deref().is_some_and(|p| p[..3] == [255, 255, 255]);
+        let mut buf = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
+        let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        let raw = &buf[..frame.buffer_size()];
+        let mut color = match crop {
+            Some(r) if !r.is_full((w, h)) => slice_packed_bits(raw, w as usize, r, 1),
+            _ => raw.to_vec(),
+        };
+        if invert {
+            color.iter_mut().for_each(|b| *b = !*b);
+            let stride = (out_dim.0 as usize).div_ceil(8);
+            let used = out_dim.0 % 8;
+            if used != 0 {
+                for row in color.chunks_exact_mut(stride) {
+                    row[stride - 1] &= 0xFFu8 << (8 - used);
+                }
+            }
+        }
         return Ok(WordLossless {
             color,
             bpc: 1,
@@ -1227,6 +1386,19 @@ mod tests {
         assert_eq!(&alpha[2 * 333 + 223..2 * 333 + 229], &[91, 115, 142, 166, 193, 218]);
         assert_eq!(&rgb[(9 * 333 + 93) * 3..(9 * 333 + 94) * 3], &[179, 148, 37]);
         assert_eq!(&rgb[(2 * 333 + 226) * 3..(2 * 333 + 227) * 3], &[32, 142, 57]);
+    }
+
+
+    #[test]
+    fn dense_onebit_pictures_shrink_to_words_size() {
+        // Word prints (onebit-dense.docx, onebit2.docx, onebit4.docx):
+        // whole at 745 and 749 dpi, shrunk at 750 dpi and above.
+        assert_eq!(dense_onebit_target((1498, 600), 144.0, 108.0), None);
+        assert_eq!(dense_onebit_target((1500, 600), 144.0, 108.0), Some((1200, 600)));
+        assert_eq!(dense_onebit_target((1700, 1020), 144.0, 86.4), Some((1200, 720)));
+        // Only the dense axis shrinks, by the one scale.
+        assert_eq!(dense_onebit_target((1700, 400), 144.0, 72.0), Some((1200, 400)));
+        assert_eq!(dense_onebit_target((800, 1700), 144.0, 144.0), Some((800, 1200)));
     }
 
     #[test]
