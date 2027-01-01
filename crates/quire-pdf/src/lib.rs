@@ -1684,7 +1684,9 @@ impl Ctx<'_> {
                                 draw_poly(s, pdf_h, [px, py], &strip, &[], true, Some(c.fill_mod.apply(col)), None);
                             }
                         } else if let Some(f) = part.fill {
-                            draw_poly(s, pdf_h, [px, py], &c.points, &c.curves, true, Some(c.fill_mod.apply(f)), None);
+                            // PDF fill closes an open contour implicitly. Word
+                            // only writes an explicit close if the path has one.
+                            draw_poly(s, pdf_h, [px, py], &c.points, &c.curves, c.closed, Some(c.fill_mod.apply(f)), None);
                         }
                     }
                 }
