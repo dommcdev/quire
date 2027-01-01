@@ -257,6 +257,10 @@ Independent hidden exams (predictions saved before Word printed them; never seen
 
 ---
 
+## Open solid page borders
+
+For a one-colour solid page frame, an omitted side contributes no stroke or spacing. With `offsetFrom="page"`, the perpendicular borders reach the paper edge; with `offsetFrom="text"`, they reach the corresponding text margin. Where two equal-width sides are present, Word still draws the corner piece twice. In the `page-sides` lab batch (32 cases, Letter/A4, modes 11 and 15), the bottom-only Letter frame at 19 pt from the paper edge and `sz=5` prints at x=0–5100, y=6437–6442 dots. The right endpoint can lie slightly past the PDF page edge after printer scaling. Partial shadowed frames were outside the measurements.
+
 ## Refused features and real-document counts
 
 Every feature `predict.py` refuses (exit code 2) rather than guessing, with the share of real documents affected (`quire-corpus/web`: 612 parsed DOCX; `quire-corpus/lo`: 1,667 parsed DOCX):

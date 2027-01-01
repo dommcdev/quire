@@ -188,25 +188,37 @@ fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], gri
 /// to dots, but snaps text-relative inner edges after applying the gap.
 fn solid_page_box(pb: &PageBorders, page: &mut Page) -> bool {
     let b = pb.borders;
-    let [Some(l), Some(t), Some(r), Some(bt)] = [b.left, b.top, b.right, b.bottom] else { return false };
-    let sides = [l, t, r, bt];
+    let sides = [b.left, b.top, b.right, b.bottom].map(|side| {
+        side.filter(|b| b.style != BorderStyle::None)
+    });
     let rgb = |b: Border| b.color.rgb().unwrap_or(Rgb::BLACK);
-    let color = rgb(l);
-    if !sides.iter().all(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && rgb(*b) == color) {
+    let Some(color) = sides.iter().flatten().copied().next().map(rgb) else { return true };
+    if !sides.iter().flatten().all(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && rgb(*b) == color)
+        || (b.shadow && sides.contains(&None))
+    {
         return false;
     }
-    let [lw, tw, rw, bw] = sides.map(border_ink_dots);
+    let [lw, tw, rw, bw] = sides.map(|b| b.map_or(0, border_ink_dots));
     let dot = |p: f32| (f64::from(p) * 25.0 / 3.0).round() as i32;
+    let [l, t, r, bt] = sides;
+    let text_edge = |margin: f32, side: Option<Border>, direction: f32| match side {
+        Some(side) => dot(margin + direction * f32::from(side.space)),
+        // An open side ends at the laid-out text margin, already in page units.
+        None => quire_place::dots(quire_place::from_points(margin)),
+    };
     let [left, top, right, bottom] = match pb.offset_from {
         PageBorderOffset::Page => {
-            let [l, t, r, bt] = sides.map(|b| border_gap_dots(b) + if pb.borders.shadow { border_ink_dots(b) } else { 0 });
+            // An open side contributes no gap: the adjoining rule goes to the paper edge.
+            let [l, t, r, bt] = sides.map(|side| side.map_or(0, |side| {
+                border_gap_dots(side) + if b.shadow { border_ink_dots(side) } else { 0 }
+            }));
             [l, t, dot(page.w) - r, dot(page.h) - bt]
         }
         PageBorderOffset::Text => [
-            dot(page.margin_left - f32::from(l.space)) - lw,
-            dot(page.margin_top - f32::from(t.space)) - tw,
-            dot(page.w - page.margin_right + f32::from(r.space)) + rw,
-            dot(page.h - page.margin_bottom + f32::from(bt.space)) + bw,
+            text_edge(page.margin_left, l, -1.0) - lw,
+            text_edge(page.margin_top, t, -1.0) - tw,
+            text_edge(page.w - page.margin_right, r, 1.0) + rw,
+            text_edge(page.h - page.margin_bottom, bt, 1.0) + bw,
         ],
     };
     let (inner_l, inner_t, inner_r, inner_b) = (left + lw, top + tw, right - rw, bottom - bw);

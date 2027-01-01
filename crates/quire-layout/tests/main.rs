@@ -10,6 +10,7 @@ mod numbering_tabs;
 mod old_kern_tables;
 mod own_width;
 mod page_ends;
+mod page_ink;
 mod paragraph_decor;
 mod placed_objects;
 mod tab_leaders;
@@ -22,7 +23,10 @@ fn every_file_is_listed() {
     for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests")).unwrap() {
         let name = file.unwrap().file_name().into_string().unwrap();
         if let Some(name) = name.strip_suffix(".rs").filter(|&n| n != "main") {
-            assert!(listed.lines().any(|l| l == format!("mod {name};")), "add `mod {name};` to tests/main.rs");
+            assert!(
+                listed.lines().any(|l| l == format!("mod {name};")),
+                "add `mod {name};` to tests/main.rs"
+            );
         }
     }
 }
