@@ -427,7 +427,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     // the number (measured in Word).
     if chars.highlight.is_none() && !style.shaded && chars.style.is_some() {
         let plain = CharProps { style: None, ..chars.clone() };
-        style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
+        style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| h.shown(&doc.settings));
     }
     style.underline = level.chars.underline.unwrap_or_default().drawn();
     // (A paragraph hidden down to its mark shows nothing.)
@@ -1400,6 +1400,11 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
             }
         }
     }
+    // (But for WordArt, one with nothing beyond its box is as large as the nearest whole pixels.)
+    if room == [0.0; 4] && !d.on_side() && part.effects.text_path.is_none() {
+        let more = |size: f32| (size / 0.75).round() * 0.75 - size;
+        (room[2], room[3]) = (more(sw).max(0.0), more(sh).max(0.0));
+    }
     if let Some(s) = part.effects.shadow.filter(|_| part.effects.text_path.is_none()) {
         room = std::array::from_fn(|i| room[i] + s.room()[i]);
     }
@@ -1930,6 +1935,10 @@ fn floating_images(
                 y = within(y, top + pad[1], bottom - h - pad[3]);
             }
         }
+        // Before Word 2013 a wrapped object is at a whole twip down the page (measured in Word).
+        if legacy && a.wrap != Wrap::None {
+            y = ((y * 20.0 + 0.5).floor()) / 20.0;
+        }
         // An object that may not overlap (`allowOverlap="0"`), or one meeting it, moves beside the
         // earlier one or below it. Text wraps around both or neither. Before Word 2013 their boxes are
         // a twip smaller for this (measured in Word).
@@ -1973,19 +1982,6 @@ fn floating_images(
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
         placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2] - less, y1: y + h + pad[3] - less, allow_overlap: a.allow_overlap, wrapped });
-        // Wrapping uses the raw offset, while the object is drawn at whole twips (measured in Word,
-        // as in header/footer banner pictures).
-        let raw_off_x = if a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
-            units::emu_to_pt(a.x) - ((a.x / 635) as f32) / 20.0
-        } else {
-            0.0
-        };
-        let raw_off_y = if a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
-            units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
-        } else {
-            0.0
-        };
-        let (wx, wy) = (x + raw_off_x, y + raw_off_y);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
@@ -2021,7 +2017,8 @@ fn floating_images(
                     (d[0], d[1]) = (0.0, 0.0);
                 }
                 let from = excl.len();
-                polygon_excls(wx, wy, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // It goes by whole twips (measured in Word).
+                polygon_excls(x, y, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
                 // Before Word 2013 nothing makes room for one all of whose polygon is in the page's side
                 // margins, however far it keeps text away (measured in Word).
                 let (x0, x1) = excl[from..].iter().fold((f32::MAX, f32::MIN), |(a, b), e| (a.min(e.x0 + d[2]), b.max(e.x1 - d[3])));
@@ -2035,9 +2032,17 @@ fn floating_images(
                     e.out = (y + h + pad[3] - e.y1).max(0.0);
                 }
             } else {
-                // Sideways it goes by whole twips (measured in Word).
-                let wide = units::twips_to_pt((w * 20.0 + 0.01).floor() as i32);
-                excl.push(Excl { x0: x - d[2], y0: wy - d[0], x1: x + wide + d[3], y1: wy + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true });
+                // It goes by whole twips, and text beside it goes on half a twip above its bottom
+                // (measured in Word). Not above that of a VML or DOC text box: one on a line's top still
+                // has the line beside it (`tdf173671`).
+                let [wide, high] = [w, h].map(|v| units::twips_to_pt((v * 20.0 + 0.01).floor() as i32));
+                let vml = match obj {
+                    Inline::Image(i) => i.adjust.vml,
+                    Inline::Shape(d) => d.is_vml() || d.parts.iter().any(|p| !p.text.is_empty() && p.effects.text_box.is_none()),
+                    _ => false,
+                };
+                let high = if vml { h } else if a.wrap == Wrap::TopBottom { high } else { high - 0.025 };
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + wide + d[3], y1: y + high + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true });
             }
         }
         if outside && let Some(list) = &mut eng.outside {

@@ -139,6 +139,7 @@ Every document ends with an empty paragraph, which the first two predictions lef
 21. **Highlights** cover the line's text height, the same for every run on the line, without space before, space after, the extra of multiple spacing or the space "at least" adds. With rule 14's `t`, `d`, `H` and `below`, `p = dots(before + added space)`, `a = dots(ascent + gap)`, `e = dots(top + H)` and the baseline `y`:
     - Top: `t` if `p = 0`, otherwise `min(t + p, y − a)`. If nothing is below and `t + dots(H) > e`, `t + p` is one less.
     - Bottom: `e` if nothing is below, otherwise `max(y + d, e − below)`. If the parts make more dots than `H`, `e − below` is one more.
+    - Colours: in modes 14 and 15 six of the names have the web's colours: dark blue 00008B, dark cyan 008B8B, dark green 006400, dark red 8B0000, dark grey A9A9A9, light grey D3D3D3; dark magenta and dark yellow keep the old ones. Modes 11 and 12, and DOC files, have the old ones for all. Body, DrawingML and VML boxes are alike (14 colours in 4 modes, 31 December).
 
 **Ends:** where the covered text starts and ends in print. Trailing spaces are never covered, on last lines either.
 

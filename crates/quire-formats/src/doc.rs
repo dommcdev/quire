@@ -2607,8 +2607,9 @@ impl Ctx<'_> {
             return Some(d);
         }
         let anchor = Pictures::anchor(&spa, shape);
-        if anchor.wrap != Wrap::None || shape.inline {
-            d.pad = crate::docx::outline_pad(&d.parts[0]);
+        if anchor.wrap != Wrap::None || anchor.align_x.is_some() || anchor.align_y.is_some() || shape.inline {
+            // (On the right as much as on the left here, in 7 shapes of 3 real documents.)
+            d.pad = crate::docx::outline_pad(&d.parts[0], 0, d.cy);
             let [l, t, r, b] = d.pad.map(units::pt_to_emu);
             x = x.replacen("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>", &format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>"), 1);
         }

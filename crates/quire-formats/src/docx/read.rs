@@ -4051,7 +4051,7 @@ impl Reader<'_> {
         };
         let anchor = vml_anchor(shape, &style, extra_x, extra_y);
         let mut part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
-        let mut pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part) } else { [0.0; 4] };
+        let mut pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part, cx, cy) } else { [0.0; 4] };
         let rot = part.rot;
         for (p, t) in pad.iter_mut().zip(vml_turned(&mut part, rot, cx, cy, anchor.is_none())) {
             *p += t;
@@ -4337,7 +4337,7 @@ impl Reader<'_> {
             // ("10cm"), instead of the offsets; an alignment still wins (measured in Word).
             let simple = container.child("wp:simplePos").filter(|_| container.attr("simplePos").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
             if let Some(p) = simple {
-                let at = |n: &str| p.int(n).or_else(|| Some(crate::xml::measure_twips(p.attr(n)?)? as i64 * 635)).unwrap_or(0);
+                let at = |n: &str| p.int(n).or_else(|| crate::xml::measure_emu(p.attr(n)?)).unwrap_or(0);
                 if align_x.is_none() && pct_x.is_none() {
                     (rel_x, x) = (AnchorRel::Page, at("x"));
                 }
@@ -5496,12 +5496,16 @@ fn vml_css(s: Option<&str>) -> Vec<(String, String)> {
     s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect()
 }
 
-/// The room Word gives a legacy floating shape's outline: the half of it outside the box, in whole
-/// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6), and its shadow's
-/// reach (measured in Word).
-pub(crate) fn outline_pad(part: &ShapePart) -> [f32; 4] {
-    let outline = if part.line.is_some() { (part.line_w / 1.5).ceil() * 0.75 } else { 0.0 };
-    part.effects.shadow.map_or([0.0; 4], |s| s.room()).map(|s| outline + s)
+/// The room Word gives the outline of a legacy floating shape `cx`×`cy` large: the half of it outside
+/// the box, up to whole pixels of 0.75pt from the box's top left corner (so 0.75pt above and on the
+/// left for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6), and its shadow's reach (measured in Word).
+pub(crate) fn outline_pad(part: &ShapePart, cx: units::Emu, cy: units::Emu) -> [f32; 4] {
+    // (A thinner line still takes a pixel.)
+    let half = (part.line_w / 2.0).max(0.375);
+    let up_to = |size: f32| if part.line.is_some() { ((size + half) / 0.75 - 0.01).ceil() * 0.75 - size } else { 0.0 };
+    let [near, right, below] = [0.0, units::emu_to_pt(cx), units::emu_to_pt(cy)].map(up_to);
+    let shadow = part.effects.shadow.map_or([0.0; 4], |s| s.room());
+    std::array::from_fn(|i| [near, near, right, below][i] + shadow[i])
 }
 
 /// The room Word leaves around an in-line group with text in it, `w`×`h` points: for outlines that

@@ -191,6 +191,9 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   - The edge text ends at (an object on its right, or the text's right edge) is rounded **from the column**: `dots(column) + dots(end)`. Before Word 2013, right of an object, the end is instead the start's dot plus `dots(end - start)`.
   - Between the two it is placed as a whole line of that width is (word-text.md rules 5 to 7), each part of a line by itself. A first-line indent counts in the first part with text only.
   - Not covered: lines with tabs, fields, labels or hyphens beside objects (only their start is right), justified lines in more than one part, and frames and floating tables, whose edge still rounds from the column (`tdf109316_dropCaps` is exact that way). An object from VML seems to end one twip further right (`b1ed4a6b0228`, `n592908-frame`, `n592908-picture`).
+- **Built: the first line below an object** (31 December). The object's bottom, distance included, becomes the line's top as it is, without cutting to twips, and rounds to a dot like any line's top (word-text.md rule 14). The push is no space before: that would round together with the ascent, and could put the line a dot too low. Exact documents of the 372 printed ones with wrapping: 229 → 249.
+- **Built: old modes, whole twips down the page** (31 December; §2.1 point 6). Before Word 2013 a wrapped object is at the nearest whole twip down the page, for drawing and wrapping: exact real documents 825 → 830, printed ones with wrapping 260 → 263 of 372.
+- **Built: where text goes on below an object** (31 December). A DrawingML object's offset down and height are cut to whole twips too. With top-and-bottom wrapping the next line starts right at the bottom that gives, with square wrapping half a twip above it. Found by moving the bottom in steps of 0.1 twips: of 0, 0.3 to 0.7 and 1, only 0.5 has every line right in all four real documents with square wrapping (`2b11f7849310`, `11a0a9caebda`, `e8d0ea34005c`, `tdf124600b`), and it has the most exact printed documents (253 of 372, 249 without). Why half a twip isn't known. A DOC text box doesn't have it: `tdf173671_textlineTop.doc` stands on a line's top, and the line still goes beside it. VML keeps its uncut height; neither is measured further.
 
 ### 3.2 Indents, alignments, and lists beside floats · *confirmed*
 - **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:parse_numbering`, `assign_lists_blocks`, `_label_pieces_for_out`
@@ -215,6 +218,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   4. Minimum lane width: **mode 15** requires `>= 360 twips` on the left and **`> 360 twips`** on the right (interior `<= 360` discarded); **modes 14/12/11** require `180 twips` and round available lane width to whole twips before packing.
   5. `largest`: **mode 15** chooses side once from the picture bounding box (tie left); **modes 14/12/11** choose band-wise from the projected span (tie right).
   6. When no lane fits, advance by one whole line height (not jumping to polygon bottom).
+- **Built: the object's place** (31 December). The outline starts from the object's place in whole twips, where it's drawn, not from the uncut offset.
 
 ### 3.5 Tables beside or below wrapped floats · *confirmed*
 - **Functions:** `predict.py:_layout_with_wrap`, `_layout_table_block`
@@ -283,13 +287,15 @@ Measured on 31 December 2026 in `wm_letters` (79 page-filling letters of 8 fonts
 - **Every edge is a curve**, a straight one too, with handles a third of its length. Each handle is then stretched by 50/49 up and down, in the box's final proportions before it's turned, and brought back to its length. So upright and level edges stay straight and slanted ones bend a little (576 edges and 800 curves within 0.1 unit).
 - **Open:** Word's points are about 0.006 pt further left than ours, with a spread of 0.008 pt either way. It looks like a grid of its own besides the PDF's two decimals.
 
-### 3.12 Aligned VML shapes · *built, but for outlines*
+### 3.12 Aligned VML and DOC shapes · *built, but for turned outlines*
 
 Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes, turns and alignments. The modes agree.
 
 - **What's drawn beyond the box counts**, with the handles of its curves. The near side goes out to a whole pixel (0.75 pt) from the box's corner. The far side does too, counted from that same corner, so the box and what's past it are rounded together.
 - **Centring** halves in 65536ths of a point (each edge and the size rounded to them, the half cut) and then rounds to whole twips. That decides 35 of 37 half twips; the two others are on their side.
-- **Not right yet:** turned shapes with an outline (up to 2 pt too little room), unturned shapes without one (up to 0.3 pt, as if their size were in whole pixels), and some on their side.
+- **Without an outline** a shape is as large as the nearest whole pixels, if that's more than its size (not WordArt). Ovals go a pixel further up, and sometimes to the left. Not built.
+- **Wrapped ones follow the far-side rule too** (31 December): `tdf173671_textlineTop.doc` has 0.45 pt below its box of 119.4 pixels, not 0.75. So do `e69af22b760a` (18 shapes), `n757890` and the row of `ole-in-text-box-in-table.doc`. DOC shapes take as much room on the right as on the left (5 of 6 within 0.05 pt, the line 0.1).
+- **Not right yet:** turned shapes with an outline (up to 2 pt too little room) and some on their side. Word's distances are whole pixels from the corner of the box *before* it's put on its side. Beyond the turned corners, an outline of 4 pixels always adds 4 to 5 and then rounds up, one of 1 or 2 pixels adds a pixel less on some sides. No rule for which yet.
 
 ## Rules discovered that are NOT about pictures (for other builders)
 
