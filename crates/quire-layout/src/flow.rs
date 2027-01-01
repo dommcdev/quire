@@ -1146,6 +1146,8 @@ pub(crate) struct Excl {
     drawn: bool,
     /// It's a text frame's (`w:framePr`).
     frame: bool,
+    /// The body block that placed it, or `u32::MAX` for a header, footer or cell.
+    block: u32,
 }
 
 /// A floating object anchored in a table cell but placed on the page (`layoutInCell="0"` before
@@ -2507,7 +2509,7 @@ fn floating_images(
                     _ => false,
                 };
                 let high = if vml { h } else if a.wrap == Wrap::TopBottom { high } else { high - 0.025 };
-                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + wide + d[3], y1: y + high + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true, frame: false });
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + wide + d[3], y1: y + high + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false, out: 0.0, drawn: true, frame: false, block: u32::MAX });
             }
         }
         if outside && let Some(list) = &mut eng.outside {
@@ -2519,7 +2521,7 @@ fn floating_images(
                 by_column: a.rel_x == AnchorRel::Column,
                 room: (matches!(a.wrap, Wrap::Tight | Wrap::Through) && a.wrap_polygon.is_some()).then(|| {
                     let [left, right] = [a.dist[2], a.dist[3]].map(units::emu_to_pt);
-                    Excl { x0: x - pad[0] - left, y0: y, x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true, out: 0.0, drawn: false, frame: false }
+                    Excl { x0: x - pad[0] - left, y0: y, x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true, out: 0.0, drawn: false, frame: false, block: u32::MAX }
                 }),
                 stays: (a.wrap != Wrap::None && a.align_y.is_none() && a.rel_y == AnchorRel::Paragraph).then_some([y - pad[1], y + h + pad[3]]),
                 opens: path.ends_with(&[0, 0]),
@@ -2527,6 +2529,9 @@ fn floating_images(
                 behind: a.behind,
             });
         }
+    }
+    for e in &mut excl[earlier..] {
+        e.block = path.first().copied().unwrap_or(u32::MAX);
     }
 }
 
@@ -2547,7 +2552,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
     let py_min = poly.iter().map(|p| p.1).fold(f32::MAX, f32::min);
     let py_max = poly.iter().map(|p| p.1).fold(f32::MIN, f32::max);
     if py_max <= py_min + 0.1 {
-        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true, out: 0.0, drawn: true, frame: false });
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true, out: 0.0, drawn: true, frame: false, block: u32::MAX });
         return;
     }
     let scanline = |sy: f32| -> Vec<(f32, f32)> {
@@ -2597,7 +2602,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                 {
                     prev.y1 = y1;
                 } else {
-                    excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true, out: 0.0, drawn: true, frame: false });
+                    excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true, out: 0.0, drawn: true, frame: false, block: u32::MAX });
                 }
             }
         } else {
@@ -2625,13 +2630,13 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                 let above = excl[start_len..].iter_mut().rev().find(|e| (e.x0 - x0).abs() < 0.5 && (e.x1 - x1).abs() < 0.5 && (e.y1 - d[1] - s0).abs() < EPS);
                 match above {
                     Some(e) => e.y1 = y1,
-                    None => excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true, out: 0.0, drawn: true, frame: false }),
+                    None => excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true, out: 0.0, drawn: true, frame: false, block: u32::MAX }),
                 }
             }
         }
     }
     if excl.len() == start_len {
-        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true, out: 0.0, drawn: true, frame: false });
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true, out: 0.0, drawn: true, frame: false, block: u32::MAX });
     }
 }
 
@@ -3459,7 +3464,7 @@ fn layout_unpaged_pass(
                             side: WrapSide::BothSides,
                             poly: false,
                             out: 0.0,
-                        drawn: false, frame: true,
+                            drawn: false, frame: true, block: u32::MAX,
                         };
                         // The body goes around it, but the header's or footer's own text only does
                         // from Word 2013 on (measured in Word).
@@ -3677,7 +3682,7 @@ fn layout_unpaged_pass(
                     ry += row.height;
                 }
                 let d = f.dist.map(pt);
-                let ex = Excl { x0: x - d[0], x1: x + tw + d[1], y0: y0 - d[2], y1: y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false };
+                let ex = Excl { x0: x - d[0], x1: x + tw + d[1], y0: y0 - d[2], y1: y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX };
                 // Before Word 2013 only the page's text goes around it, not the header's or footer's
                 // own (measured in Word).
                 if !legacy(doc) {
@@ -3734,7 +3739,7 @@ fn layout_unpaged_pass(
                     ry += row.height;
                 }
                 let d = f.dist.map(pt);
-                box_excl.push(Excl { x0: fr.ox + x - d[0], x1: fr.ox + x + tw + d[1], y0: fr.oy + y0 - d[2], y1: fr.oy + y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
+                box_excl.push(Excl { x0: fr.ox + x - d[0], x1: fr.ox + x + tw + d[1], y0: fr.oy + y0 - d[2], y1: fr.oy + y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX });
                 float_bottom = float_bottom.max(y0 + th);
                 prev = None;
             }
@@ -5218,7 +5223,7 @@ impl<'a> Paginator<'a> {
                 side: WrapSide::BothSides,
                 poly: false,
                 out: 0.0,
-                drawn: false, frame: true,
+                drawn: false, frame: true, block: u32::MAX,
             };
             if in_line {
                 self.excl.push(Excl { y0: y, y1: y + h, ..excl });
@@ -6149,6 +6154,34 @@ impl<'a> Paginator<'a> {
         let mut pl = base.clone();
         for _ in 0..64 {
             let mut bands = self.bands(before_up, pl.height + wrap_after, 0.0);
+            // Before Word 2013 a paragraph that anchors a wrapping object of its own does not
+            // start beside an earlier paragraph's object that its own objects clear: its first
+            // line goes below that object, as if it wrapped top and bottom. An earlier object
+            // its own objects meet closes the text's left side instead, so the paragraph's
+            // lines go only to the right of it while it lasts (measured in Word, random text
+            // beside one and two shapes in mode 14).
+            if legacy(self.doc) && self.excl.iter().any(|e| e.block == path[0] && e.drawn && !e.poly) {
+                let (y, cx, cw) = (self.y, self.col_x, self.col_w);
+                let own: Vec<Excl> = self.excl.iter().filter(|e| e.block == path[0]).copied().collect();
+                let mut kept = self.excl.iter().filter(|e| e.wrap_bottom() > y - before_up && e.y0 < y + pl.height + wrap_after && e.x1 > cx && e.x0 < cx + cw);
+                for band in &mut bands {
+                    let Some(e) = kept.next() else { break };
+                    if e.block >= path[0] || !e.drawn || e.poly || e.full {
+                        continue;
+                    }
+                    let meets = own.iter().any(|o| o.x0 < e.x1 - EPS && o.x1 > e.x0 + EPS && o.y0 < e.y1 - EPS && o.y1 > e.y0 + EPS);
+                    // Its own object starts in the paragraph's first line, below the earlier
+                    // object's bottom: the first line goes below the earlier object too.
+                    let first_bottom = y + base.lines.first().map_or(0.0, |l| l.height);
+                    let starts_in_first = own.iter().any(|o| o.x0 < e.x1 - EPS && o.x1 > e.x0 + EPS && o.y0 >= e.y1 - EPS && o.y0 <= first_bottom + EPS);
+                    if meets {
+                        band.left = -10_000.0;
+                    } else if starts_in_first && e.y1 > y + EPS {
+                        band.left = -10_000.0;
+                        band.right = 10_000.0;
+                    }
+                }
+            }
             if bands.is_empty() {
                 return pl;
             }
@@ -7394,7 +7427,7 @@ impl<'a> Paginator<'a> {
                         side: WrapSide::Right,
                        poly: false,
                        out: 0.0,
-                       drawn: false, frame: false,
+                       drawn: false, frame: false, block: u32::MAX,
                    });
                 }
                 return;
@@ -7626,7 +7659,7 @@ impl<'a> Paginator<'a> {
                     side: WrapSide::Right,
                    poly: false,
                    out: 0.0,
-                   drawn: false, frame: false,
+                   drawn: false, frame: false, block: u32::MAX,
                });
             }
         }
@@ -8413,7 +8446,7 @@ impl<'a> Paginator<'a> {
         let wrap = |s: &mut Self, top: f32| {
             let Some(f) = &floats else { return };
             let (x, y, d) = (s.col_x + own_x(s), s.y, f.dist.map(units::twips_to_pt));
-            s.wrap_around(path[0], (x, top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
+            s.wrap_around(path[0], (x, top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX });
             s.placed_others.push(PlacedFloat { x0: x, y0: top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         };
         let go_on = |s: &mut Self, eng: &mut Engine, top: f32| {
@@ -9846,7 +9879,7 @@ impl<'a> Paginator<'a> {
                 y += row.height;
             }
             over.into_iter().for_each(|it| self.push(it));
-            self.wrap_around(block, (x, y0), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
+            self.wrap_around(block, (x, y0), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX });
             self.placed_others.push(PlacedFloat { x0: x, y0, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
             let pg = self.page_no();
             self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
@@ -9871,7 +9904,7 @@ impl<'a> Paginator<'a> {
             };
             if split_here {
                 std::mem::take(&mut over).into_iter().for_each(|it| self.push(it));
-                self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
+                self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX });
                 self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
@@ -9924,7 +9957,7 @@ impl<'a> Paginator<'a> {
             placed_any = true;
         }
         over.into_iter().for_each(|it| self.push(it));
-        self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
+        self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false, block: u32::MAX });
         self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
