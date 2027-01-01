@@ -2232,7 +2232,10 @@ impl Ctx<'_> {
                             }
                             Some(w) if w == "PAGE" || w == "NUMPAGES" || w == "SECTIONPAGES" => {
                                 let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
-                                live_field = Some((kind, Arc::new(self.chp_at(fc, pap.istd))));
+                                // Like its instruction, or else its first result, as in DOCX.
+                                let own = codes.last().and_then(|c| c.1.clone()).filter(|_| crate::docx::formats_by_instr(&instr));
+                                let at = self.text.chars.get(cp + 1).filter(|c| c.0 != 0x15).map_or(fc, |c| c.1);
+                                live_field = Some((kind, Arc::new(own.unwrap_or_else(|| self.chp_at(at, pap.istd)))));
                             }
                             // (Worked out whatever its result says.)
                             Some(_) if EqField::is_one(&instr) => live_field = Some((FieldKind::Other, instr_props.clone())),
