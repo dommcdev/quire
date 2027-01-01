@@ -63,3 +63,54 @@ fn column_notes_balance_across_one_area() {
         .collect();
     assert_eq!(seps.len(), 1, "{seps:?}");
 }
+
+#[test]
+fn note_longer_than_the_page_keeps_its_reference_and_fills_the_area() {
+    // Measured in Word (1 January 2027): a 300-line note referred to after
+    // fifteen filler paragraphs in three columns keeps its reference on
+    // the first page, fills a 90-line area there, and runs over balanced
+    // on the following pages, five pages in all. Keeping room for it
+    // whole instead dribbled it a line to a column over twenty-odd pages.
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(20),
+        ..Default::default()
+    });
+    let para = |text: &str, note: Option<u32>| {
+        let mut p = Paragraph::new(text, style.clone());
+        p.props.space_before = Some(0);
+        p.props.space_after = Some(0);
+        p.props.line = Some(LineSpacing::Exact(300));
+        if let Some(id) = note {
+            p.insert_object(p.len(), Inline::FootnoteRef(id), &style);
+        }
+        Block::para(p)
+    };
+    let mut body: Vec<_> = (0..15).map(|_| para("filler", None)).collect();
+    body.push(para("reference", Some(1)));
+    body.extend((0..80).map(|_| para("filler", None)));
+    let note = (0..300).map(|_| para("note", None)).collect::<Vec<_>>();
+    let mut doc = Document {
+        body,
+        footnotes: Arc::new(vec![Note { id: 1, mark: None, blocks: note }]),
+        ..Default::default()
+    };
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let section = Arc::make_mut(&mut doc.final_section);
+    section.columns = 3;
+    section.column_space = 720;
+    let layout = Engine::new().layout(&doc);
+    let note_lines: Vec<usize> = layout
+        .pages
+        .iter()
+        .map(|page| {
+            page.items
+                .iter()
+                .filter(|item| matches!(item, Item::Para(pp) if pp.story == Story::Footnote(1)))
+                .count()
+        })
+        .collect();
+    assert_eq!(note_lines.iter().sum::<usize>(), 300, "{note_lines:?}");
+    assert!(note_lines[0] >= 60, "{note_lines:?}");
+    assert!(layout.pages.len() <= 6, "{} pages, {note_lines:?}", layout.pages.len());
+}

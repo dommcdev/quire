@@ -4337,6 +4337,12 @@ struct NotePage {
     split: bool,
     /// The notes that start on the page.
     ids: Vec<u32>,
+    /// The first note that makes the whole area taller than the page, when
+    /// there is one: that note splits, and `head` is then the smallest area
+    /// holding the notes before it whole and the head of it.
+    over_ref: Option<u32>,
+    /// The notes with at least one line in the area as drawn.
+    started: Vec<u32>,
 }
 
 /// A paragraph stopped at the top of a page, to go on from there once the
@@ -5404,7 +5410,29 @@ impl<'a> Paginator<'a> {
                         || fits && caps.get(k).copied().flatten().is_none() && !rejecting && !a.split && a.actual > reserves[k]
                             && !self.note_chain_used && !self.note_table_used
                 });
-                if settled_all && search.is_none() && !rejecting && unit_count == 1 && !final_page && attempt < 23
+                // Search caps stay on the 1/4096 pt grid heights are whole
+                // numbers of. A note too long for the page itself: keeping room for it
+                // whole is impossible, so Word keeps its reference and
+                // splits it, filling the largest area that keeps the
+                // reference, as when keeping it whole pushes the reference
+                // off. Search that area between the head and the page.
+                if search.is_none() && !rejecting && !final_page && attempt < 23
+                    && areas[0].split && areas[0].head > 0.0
+                    && let Some(ref_id) = areas[0].over_ref
+                {
+                    let room = areas[0].bottom - self.top;
+                    let lo = areas[0].head;
+                    let hi = areas[0].whole.min(room);
+                    if areas[0].whole > room + EPS && lo < hi - EPS {
+                        search = Some((lo, hi, None, ref_id, areas[0].actual));
+                        let mid = ((lo + hi) * 2048.0).round() / 4096.0;
+                        trial = vec![mid];
+                        caps = vec![Some(mid)];
+                        prev = Some((reserves, areas));
+                        continue;
+                    }
+                }
+                if settled_all && search.is_none() && !rejecting && !final_page && attempt < 23
                     && let Some(on) = &on_trial
                     && let Some(ref_id) = on.ids.iter().find(|id| !areas[0].ids.contains(id)).copied()
                 {
@@ -5414,9 +5442,10 @@ impl<'a> Paginator<'a> {
                     // to fill the largest area that keeps it, unless even
                     // the head does not fit there.
                     let lo = on.head.max(areas[0].actual.min(on.whole));
-                    if on.head > 0.0 && lo < on.whole - EPS {
-                        search = Some((lo, on.whole, None, ref_id, areas[0].actual));
-                        let mid = (lo + on.whole) / 2.0;
+                    let hi = if on.bottom > 0.0 { on.whole.min(on.bottom - self.top) } else { on.whole };
+                    if on.head > 0.0 && lo < hi - EPS {
+                        search = Some((lo, hi, None, ref_id, areas[0].actual));
+                        let mid = ((lo + hi) * 2048.0).round() / 4096.0;
                         trial = vec![mid];
                         caps = vec![Some(mid)];
                         prev = Some((reserves, areas));
@@ -5433,7 +5462,7 @@ impl<'a> Paginator<'a> {
                     // at least the head of the note in the area?
                     let cap = caps[0].unwrap_or(trial[0]);
                     let a = &areas[0];
-                    let ok = unit_count == 1 && a.ids.contains(&ref_id) && a.split && a.head <= cap + EPS
+                    let ok = a.ids.contains(&ref_id) && a.started.contains(&ref_id) && a.split
                         && a.text_end <= a.bottom - a.actual + EPS;
                     let (mut lo, mut hi, mut best) = (lo, hi, best);
                     if ok {
@@ -5472,7 +5501,7 @@ impl<'a> Paginator<'a> {
                             }
                         }
                     } else {
-                        let mid = (lo + hi) / 2.0;
+                        let mid = ((lo + hi) * 2048.0).round() / 4096.0;
                         search = Some((lo, hi, best, ref_id, reject_reserve));
                         trial = vec![mid];
                         caps = vec![Some(mid)];
@@ -5480,11 +5509,15 @@ impl<'a> Paginator<'a> {
                     prev = Some((reserves, areas));
                     continue;
                 }
-                let next_reserves: Vec<f32> = areas.iter().map(|a| a.whole).collect();
+                // No more room is kept than the page holds: a longer note
+                // runs over to the next page.
+                let next_reserves: Vec<f32> = areas.iter().map(|a| {
+                    if a.bottom > 0.0 { a.whole.min((a.bottom - self.top).max(0.0)) } else { a.whole }
+                }).collect();
                 let repeats = seen.iter().any(|old| {
                     old.len() == next_reserves.len() && old.iter().zip(&next_reserves).all(|(x, y)| (x - y).abs() <= EPS)
                 });
-                if repeats && unit_count == 1 && !final_page {
+                if repeats && !final_page {
                     // The area goes back and forth: keeping room for the last
                     // note whole pushes its reference off the page, and
                     // without that room the reference stays and the area
@@ -5503,9 +5536,10 @@ impl<'a> Paginator<'a> {
                     };
                     let ref_id = on.ids.iter().find(|id| !off.ids.contains(id)).copied();
                     let lo = on.head.max(off.actual.min(on.whole));
-                    if let Some(ref_id) = ref_id.filter(|_| on.head > 0.0 && lo < on.whole - EPS) {
-                        search = Some((lo, on.whole, None, ref_id, off.actual));
-                        let mid = (lo + on.whole) / 2.0;
+                    let hi = if on.bottom > 0.0 { on.whole.min(on.bottom - self.top) } else { on.whole };
+                    if let Some(ref_id) = ref_id.filter(|_| on.head > 0.0 && lo < hi - EPS) {
+                        search = Some((lo, hi, None, ref_id, off.actual));
+                        let mid = ((lo + hi) * 2048.0).round() / 4096.0;
                         trial = vec![mid];
                         caps = vec![Some(mid)];
                     } else {
@@ -5523,7 +5557,7 @@ impl<'a> Paginator<'a> {
                     prev = Some((reserves, areas));
                     continue;
                 }
-                if unit_count == 1 && on_trial.as_ref().is_none_or(|on| areas[0].ids.len() > on.ids.len()) {
+                if on_trial.as_ref().is_none_or(|on| areas[0].ids.len() > on.ids.len()) {
                     on_trial = Some(areas[0].clone());
                 }
                 seen.push(reserves.clone());
@@ -6678,7 +6712,24 @@ impl<'a> Paginator<'a> {
             }
             // The smallest area holding the head of the last note, worked out
             // only when the whole area may not fit and the note may split.
-            let head = if (over || whole > kept + EPS) && let Some(&last) = ids.last() {
+            // When the whole area is taller than the page, the note that
+            // first makes it so is the one that splits, however many notes
+            // after it a full page of text referred to: `head` is then the
+            // smallest area holding the notes before it whole and its head.
+            let room = self.bottom - self.top;
+            let mut over_ref = None;
+            let head = if whole > room + EPS && !ids.is_empty() {
+                let mut head = 0.0;
+                for k in 0..ids.len() {
+                    if self.note_area_h(eng, &cont, &ids[..=k], None).unwrap_or(0.0) > room + EPS {
+                        over_ref = Some(ids[k]);
+                        let head_h = self.footnote_heights(eng, ids[k], ids[..k].last().copied()).1;
+                        head = self.note_area_h(eng, &cont, &ids[..=k], Some(head_h)).unwrap_or(0.0);
+                        break;
+                    }
+                }
+                head
+            } else if (over || whole > kept + EPS) && let Some(&last) = ids.last() {
                 let head_h = self.footnote_heights(eng, last, ids[..ids.len() - 1].last().copied()).1;
                 self.note_area_h(eng, &cont, &ids, Some(head_h)).unwrap_or(0.0)
             } else {
@@ -6692,6 +6743,19 @@ impl<'a> Paginator<'a> {
                 bottom: self.bottom,
                 split: rest < stream.units.len(),
                 ids: ids.clone(),
+                over_ref,
+                started: {
+                    let mut started: Vec<u32> = Vec::new();
+                    for unit in &stream.units[..rest] {
+                        if let Item::Para(pp) = &stream.sources[unit.src]
+                            && let Story::Footnote(id) = pp.story
+                            && !started.contains(&id)
+                        {
+                            started.push(id);
+                        }
+                    }
+                    started
+                },
             };
         }
         if !next.is_empty() {
