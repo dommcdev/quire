@@ -7,7 +7,7 @@ All are on or off (`w:val`).
 - **Keep lines together** `w:keepLines` (9%); Microsoft: ignored in tables.
 - **Keep with next** `w:keepNext` (23%).
 - **Page break before** `w:pageBreakBefore` (1%).
-- **Page break** `w:br` `w:type` `page` (16%); `column` and `textWrapping` are 42 and 15. U+000C in text.
+- **Page break** `w:br` `w:type` `page` (16%); `column` and `textWrapping` are 42 and 15. U+000C in the text of old files.
 - **Mark goes to the next page** `w:splitPgBreakAndParaMark` (304 files).
 
 ## Not in the file

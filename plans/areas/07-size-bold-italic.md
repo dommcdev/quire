@@ -19,7 +19,7 @@ Direct, character and paragraph style, table style with its conditions, numberin
 ## Works together with
 Line height (4, 20), kerning limit (6), symbols, bullets (bold and italic aren't inherited by them), raised text, character grid (45), leaders, indents in characters (18), drop caps (24), pictures in line.
 
-Also 05, 09, 11, 13, 34, 65, as their entries say.
+Also 05, 09, 11, 13, 34, 64, 65, as their entries say.
 
 ## Extremes
 1, 1.5 and 1638 pt; 0, 1, 3276, 3277, 3278, 4000, empty; odd numbers with decimals or a unit; letters taller than the page or the cell; bold in a font with only a bold face; bold italic with one of the two missing; mixed sizes within a word.
@@ -30,5 +30,5 @@ Also 05, 09, 11, 13, 34, 65, as their entries say.
 3. Which digits, spaces and punctuation in a complex run take `w:bCs`, `w:iCs` and `w:szCs`?
 4. By how much do simulated bold and italic change outline, width, height and hinted widths, by size and font?
 5. Which face does `w:b` choose in families with many weights, and for a face named in `w:rFonts`?
-6. Does the paragraph mark's or a space's size and bold count, and where?
+6. Does a larger or bolder paragraph mark or space change the line's height: in an empty paragraph, a line of spaces, in the middle and at the end of a line? Does it change the list number?
 7. Does `w:truncateFontHeightsLikeWP6` still work?

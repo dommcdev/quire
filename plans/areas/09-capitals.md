@@ -16,7 +16,7 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Language (62), kerning at the join of large and small (6), underline thickness (11), line height (20), width fitting (15), hyphenating capitals (16), superscript (8), letter spacing (10), links and fields (`\* Caps`, `\* Upper`), contents lists that copy text (59), bullets.
 
-07 full size the small one is taken from. Also 14, as their entries say.
+07 full size the small one is taken from. Also 14, 64, as their entries say.
 
 ## Extremes
 1, 2 and 1638 pt; a run of spaces and digits only; the small letter as first or last of a line; mixed sizes; a run that starts in the middle of a word; letters whose capital the font lacks.

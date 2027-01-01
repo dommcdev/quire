@@ -1,6 +1,6 @@
 # Which areas change each other
 
-Step 2 uses this to choose which combinations to print. 755 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
+Step 2 uses this to choose which combinations to print. 767 pairs, taken from "Works together with" in [the entries](areas/), where the reasons are. Every pair stands in both entries.
 
 **Bold** pairs are also in the [list of combinations to print first](#combinations-to-print-first): common in documents, or wrong in our earlier measurements. Areas 71 to 74 are missing until their entries are written.
 
@@ -22,14 +22,14 @@ Print each of these with every other area, not only with the pairs its entry nam
 | | Basics | Text | Paragraphs | Lists | Tables | Pages | Pictures and shapes | Fields | Scripts | Special objects |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Basics** | 1 | 7 | 3 | 1 | 2 | 2 | 4 | 2 | 7 | 6 |
-| **Text** |  | 28 | 32 | 4 | 9 | 8 | 9 | 8 | 18 | 4 |
-| **Paragraphs** |  |  | 25 | 14 | 37 | 41 | 25 | 9 | 15 | 8 |
+| **Text** |  | 29 | 35 | 4 | 9 | 8 | 9 | 8 | 20 | 4 |
+| **Paragraphs** |  |  | 26 | 14 | 37 | 41 | 26 | 9 | 18 | 8 |
 | **Lists** |  |  |  | 1 | 3 | 1 | 3 | 4 | 4 | 0 |
 | **Tables** |  |  |  |  | 43 | 21 | 20 | 7 | 10 | 2 |
 | **Pages** |  |  |  |  |  | 33 | 28 | 9 | 7 | 4 |
 | **Pictures and shapes** |  |  |  |  |  |  | 35 | 6 | 8 | 25 |
 | **Fields** |  |  |  |  |  |  |  | 3 | 2 | 5 |
-| **Scripts** |  |  |  |  |  |  |  |  | 0 | 6 |
+| **Scripts** |  |  |  |  |  |  |  |  | 1 | 6 |
 | **Special objects** |  |  |  |  |  |  |  |  |  | 1 |
 
 ## Every pair
@@ -46,25 +46,25 @@ Print each of these with every other area, not only with the pairs its entry nam
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
 | [6](areas/06-letter-positions.md) Letter positions, kerning, ligatures and other font features | 7 · 8 · 9 · **10** · **11** · 12 · 13 · 14 | 4 · **5** · **15** · 16 · **17** · 19 · 28 · 34 · 62 · **63** · **64** · 65 | 1 · 2 |
-| [7](areas/07-size-bold-italic.md) Sizes, bold, italic | 6 · **8** · **9** · 11 · 13 · 14 | 4 · 5 · 18 · 19 · 20 · 24 · 26 · 34 · 45 · 48 · 65 |  |
+| [7](areas/07-size-bold-italic.md) Sizes, bold, italic | 6 · **8** · **9** · 11 · 13 · 14 | 4 · 5 · 18 · 19 · 20 · 24 · 26 · 34 · 45 · 48 · 64 · 65 |  |
 | [8](areas/08-superscript-and-raised.md) Superscript, subscript, raised and lowered text | 6 · **7** · **9** · 10 · 11 · 12 · 14 | 4 · **20** · 45 · 47 · **48** · 58 · 63 · 66 · 69 |  |
-| [9](areas/09-capitals.md) All caps and small caps | 6 · **7** · **8** · 10 · 11 · 14 | 15 · 16 · 20 · 26 · 58 · 59 · 62 |  |
+| [9](areas/09-capitals.md) All caps and small caps | 6 · **7** · **8** · 10 · 11 · 14 | 15 · 16 · 20 · 26 · 58 · 59 · 62 · 64 |  |
 | [10](areas/10-letter-spacing.md) Letter spacing and scaled width | **6** · 8 · 9 · **11** · 12 · 13 · 14 | 4 · 15 · 16 · 17 · 19 · **20** · 30 · 45 · 48 · 63 · 64 · **65** |  |
-| [11](areas/11-lines-and-colour.md) Underline, strikethrough, highlight, colour | **6** · 7 · 8 · 9 · **10** · 12 · 13 | 17 · **19** · **20** · 22 · 23 · 33 · **34** · 43 · 48 · 49 · 58 · **59** · 63 · 64 · 65 · 66 | 2 · 61 |
+| [11](areas/11-lines-and-colour.md) Underline, strikethrough, highlight, colour | **6** · 7 · 8 · 9 · **10** · 12 · 13 · 14 | 16 · 17 · **19** · **20** · 22 · 23 · 33 · **34** · 43 · 48 · 49 · 58 · **59** · 63 · 64 · 65 · 66 | 2 · 61 |
 | [12](areas/12-text-borders.md) Text borders and shading | 6 · 8 · 10 · 11 · 13 | **15** · **17** · 19 · 20 · 22 · 23 · 33 · 48 · 63 · 64 |  |
-| [13](areas/13-text-effects.md) Text effects: shadow, outline, glow, fills | 6 · 7 · 10 · 11 · 12 | 54 · 57 · 64 | 2 |
-| [14](areas/14-symbols.md) Symbols, special characters and hidden text | 6 · 7 · 8 · 9 · 10 | 5 · 15 · 20 · **21** · 23 · 26 · **27** · 29 · 38 · 40 · 44 · 47 · 49 · 58 · 59 · 60 · 62 · 64 · 66 |  |
+| [13](areas/13-text-effects.md) Text effects: shadow, outline, glow, fills | 6 · 7 · 10 · 11 · 12 | 20 · 54 · 57 · 64 | 2 |
+| [14](areas/14-symbols.md) Symbols, special characters and hidden text | 6 · 7 · 8 · 9 · 10 · 11 | 5 · 15 · 16 · 20 · **21** · 23 · 26 · **27** · 29 · 38 · 40 · 44 · 47 · 49 · 58 · 59 · 60 · 62 · 64 · 66 |  |
 
 ### Paragraphs
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [15](areas/15-line-breaks.md) Line breaks | **17** · 18 · **19** · **21** | 4 · **6** · 9 · 10 · **12** · 14 · **27** · **28** · 37 · 38 · 42 · 45 · 48 · 50 · 55 · **58** · **60** · 62 · 63 · **66** | 2 |
-| [16](areas/16-hyphenation.md) Hyphenation | **17** · **23** | 6 · 9 · 10 · 28 · 35 · 38 · 41 · 42 · 47 · 50 · 62 · 63 · 65 | 2 |
+| [15](areas/15-line-breaks.md) Line breaks | 16 · **17** · 18 · **19** · **21** | 4 · **6** · 9 · 10 · **12** · 14 · **27** · **28** · 37 · 38 · 42 · 45 · 48 · 50 · 55 · **58** · **60** · 62 · 63 · 64 · 65 · **66** | 2 |
+| [16](areas/16-hyphenation.md) Hyphenation | 15 · **17** · **23** | 6 · 9 · 10 · 11 · 14 · 28 · 35 · 38 · 41 · 42 · 47 · 50 · 55 · 62 · 63 · 65 | 2 |
 | [17](areas/17-alignment.md) Alignment | **15** · **16** · **18** · **19** · 22 · **23** | **6** · 10 · 11 · **12** · 26 · **27** · 37 · 38 · 42 · **45** · 48 · **50** · **63** · **64** · 65 · 66 | 1 · 2 |
-| [18](areas/18-indents.md) Indents | 15 · **17** · **19** · **22** · 24 | 7 · 26 · **27** · 30 · 34 · 37 · 38 · 39 · 42 · 44 · 45 · 48 · **50** · 55 · 64 · 66 | 1 · 25 |
+| [18](areas/18-indents.md) Indents | 15 · **17** · **19** · **22** · 24 | 7 · 26 · **27** · 30 · 34 · 37 · 38 · 39 · 42 · 44 · 45 · 48 · **50** · 55 · 63 · 64 · 66 | 1 · 25 |
 | [19](areas/19-tabs.md) Tabs and leaders | **15** · **17** · **18** · 22 · 24 | 6 · 7 · 10 · **11** · 12 · 26 · **27** · 28 · 30 · 38 · 41 · 42 · 48 · 50 · **58** · **59** · 63 · **64** · 66 | 2 |
-| [20](areas/20-line-spacing.md) Line spacing | **21** · **22** · **23** · **24** | **4** · **5** · 7 · **8** · 9 · **10** · **11** · 12 · 14 · 26 · 27 · **29** · 30 · **34** · 35 · 38 · 40 · 42 · 44 · **45** · 47 · **48** · 50 · **55** · 58 · 60 · **63** · **65** · **66** · 69 | 1 · 70 |
+| [20](areas/20-line-spacing.md) Line spacing | **21** · **22** · **23** · **24** | **4** · **5** · 7 · **8** · 9 · **10** · **11** · 12 · 13 · 14 · 26 · 27 · **29** · 30 · **34** · 35 · 38 · 40 · 42 · 44 · **45** · 47 · **48** · 50 · **55** · 58 · 60 · **63** · **65** · **66** · 69 | 1 · 70 |
 | [21](areas/21-space-before-after.md) Space before and after | **15** · **20** · **22** · **23** · 24 | **14** · **26** · **27** · **29** · 30 · 34 · 35 · 38 · **40** · 41 · 42 · 44 · **45** · 46 · 47 · **49** · **50** · **55** · **60** · **66** | 2 · 25 · 61 · 70 |
 | [22](areas/22-paragraph-borders.md) Paragraph borders and shading | 17 · **18** · 19 · **20** · **21** · **23** · **24** | 11 · 12 · 26 · **27** · 29 · 30 · 32 · **33** · 35 · 37 · 38 · 39 · 42 · 43 · 45 · **49** · 50 · 64 | 61 |
 | [23](areas/23-page-breaks.md) Page-break rules: widows, keep together, keep with next | **16** · **17** · **20** · **21** · **22** · 24 | 11 · 12 · 14 · **27** · 29 · **35** · 37 · **40** · 41 · **42** · 45 · 46 · 47 · 48 · **49** · 50 · 55 · 58 · 60 · 66 | 2 · 61 |
@@ -118,7 +118,7 @@ Print each of these with every other area, not only with the pairs its entry nam
 | [52](areas/52-picture-formats.md) Picture formats and compression | 48 · 49 · **51** · 54 · 56 · 57 | 4 · 5 · 41 · 58 · 67 · 68 · 69 | 25 · 70 |
 | [53](areas/53-shapes-lines-arrows.md) Shapes, lines and arrows | 48 · 49 · 50 · **51** · **54** · **55** · **56** · 57 | **67** · **68** | 2 · 3 · 25 · 70 |
 | [54](areas/54-fills-effects.md) Fills and effects of shapes | 48 · 49 · 50 · 51 · 52 · **53** · 55 · **56** · **57** | 13 · **41** · 43 · 67 · 68 | 3 · 70 |
-| [55](areas/55-text-boxes.md) Text boxes | 48 · **49** · 50 · **53** · 54 · **56** | 15 · 18 · **20** · **21** · 23 · 26 · 27 · 39 · 42 · 45 · 47 · 58 · 63 · 64 · 66 · **68** | 2 · 3 · 61 · 70 |
+| [55](areas/55-text-boxes.md) Text boxes | 48 · **49** · 50 · **53** · 54 · **56** | 15 · 16 · 18 · **20** · **21** · 23 · 26 · 27 · 39 · 42 · 45 · 47 · 58 · 63 · 64 · 66 · **68** | 2 · 3 · 61 · 70 |
 | [56](areas/56-groups-canvases.md) Groups | 48 · **49** · 50 · 51 · 52 · **53** · **54** · **55** | 67 · 68 · 69 | 2 · 3 |
 | [57](areas/57-vml-wordart-watermarks.md) Old drawings (VML), WordArt and watermarks | 49 · 51 · 52 · 53 · **54** | 4 · 5 · 13 · 33 · **41** · 43 · 58 · 63 · 64 · 67 · 69 | 2 · 70 |
 
@@ -134,10 +134,10 @@ Print each of these with every other area, not only with the pairs its entry nam
 
 | Area | In this group | In other groups | Reach all |
 | --- | --- | --- | --- |
-| [62](areas/62-cyrillic-and-greek.md) Cyrillic and Greek |  | 4 · 5 · 6 · 9 · 14 · 15 · 16 | 70 |
-| [63](areas/63-cjk.md) Chinese, Japanese and Korean |  | 4 · **5** · **6** · 8 · 10 · 11 · 12 · 15 · 16 · **17** · 19 · **20** · 26 · 27 · 28 · 38 · 39 · **45** · 47 · 50 · 55 · 57 · 59 · 66 · 67 · 68 | 2 |
-| [64](areas/64-arabic-and-hebrew.md) Arabic and Hebrew |  | 5 · **6** · 10 · 11 · 12 · 13 · 14 · **17** · 18 · **19** · 22 · 24 · 26 · **27** · **28** · 30 · 31 · **32** · 34 · 37 · 38 · 39 · 42 · 44 · 47 · 49 · 50 · 55 · 57 · 58 · 66 · 67 · 68 | 70 |
-| [65](areas/65-thai-indic-others.md) Thai, Indic and others |  | 4 · 5 · 6 · 7 · **10** · 11 · 16 · 17 · **20** · 28 · 50 |  |
+| [62](areas/62-cyrillic-and-greek.md) Cyrillic and Greek | 63 | 4 · 5 · 6 · 9 · 14 · 15 · 16 | 70 |
+| [63](areas/63-cjk.md) Chinese, Japanese and Korean | 62 | 4 · **5** · **6** · 8 · 10 · 11 · 12 · 15 · 16 · **17** · 18 · 19 · **20** · 26 · 27 · 28 · 38 · 39 · **45** · 47 · 50 · 55 · 57 · 59 · 66 · 67 · 68 | 2 |
+| [64](areas/64-arabic-and-hebrew.md) Arabic and Hebrew |  | 5 · **6** · 7 · 9 · 10 · 11 · 12 · 13 · 14 · 15 · **17** · 18 · **19** · 22 · 24 · 26 · **27** · **28** · 30 · 31 · **32** · 34 · 37 · 38 · 39 · 42 · 44 · 47 · 49 · 50 · 55 · 57 · 58 · 66 · 67 · 68 | 70 |
+| [65](areas/65-thai-indic-others.md) Thai, Indic and others |  | 4 · 5 · 6 · 7 · **10** · 11 · 15 · 16 · 17 · **20** · 28 · 50 |  |
 
 ### Special objects
 

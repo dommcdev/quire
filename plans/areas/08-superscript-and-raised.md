@@ -28,6 +28,6 @@ Also 04, 07, 14, 47, 69, as their entries say.
 3. How much taller does the line get, above and below, for each line-spacing rule and mode?
 4. What do `w:position` and `w:vertAlign` give together?
 5. Where are underline, strikethrough, highlight, border and shading on such text and its neighbours?
-6. Does a raised space, tab or paragraph mark change the line?
+6. Does a raised space, tab or paragraph mark change the line's height or baseline?
 7. What's cut off with exact heights and `w:noSpaceRaiseLower`, in print?
 8. Is `w:position` limited, and what happens past the limit?

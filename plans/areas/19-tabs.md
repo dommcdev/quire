@@ -34,10 +34,10 @@ Default of 0, 1, 32767; stops at 0, negative, at the margin, one twip past it, p
 3. How are centred, right and decimal pieces placed when they don't fit?
 4. Which character does a decimal stop take, in which Windows language, and when does a cell align without a tab?
 5. Where do leader signs stand, how many, in which font and style, and how does `heavy` look?
-6. What does `bar` draw, for which lines, and through spacing and borders?
-7. Where do the six kinds of `w:ptab` go, in indents, columns, cells, boxes and right-to-left text?
-8. Tabs in centred, right-aligned and justified lines?
+6. What does `bar` draw, in which colour, for which lines, and through spacing and borders? Do the default stops before it stay, unlike before other stops?
+7. Where do the six kinds of `w:ptab` go, in indents, columns, cells, boxes and right-to-left text? What if there are two in a line, own stops too, or the text is already past the place?
+8. In centred, right-aligned and justified paragraphs with tabs: where does the piece before and after each kind of stop stand?
 9. Where are default stops counted from: margin, indent, cell, column, box? Negative side too?
 10. Do stops add up between table style, defaults, style, level and paragraph?
 11. Which spaces before the next tab count when a piece is set at a right, centred or decimal stop: plain, em, no-break, hidden?
-12. What do `num` stops, default stops of 0 and 32767 and more than 64 stops do?
+12. What do `num` stops, default stops of 0 and 32767 and more than 64 stops do? Can `clear` take away a default stop?

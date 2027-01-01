@@ -37,10 +37,10 @@ No font at all; empty and blank names; 31, 32 and 200 characters; a name with a 
 2. Does a character without letters of its own (space, punctuation, digits, marks) go with its neighbour?
 3. For a missing font: in what order do `w:altName`, Windows, panose, `w:sig`, `w:notTrueType`, character set, family, pitch and the name itself count, and what is the result for each?
 4. For a missing character: which font, by block, language, font and position in a row?
-5. Which results depend on the session or the order of documents? What is the rule in a fresh session?
+5. Two documents in one session name the same missing or embedded font, with other entries in the font table: does the first settle it for the second? What is the result in a fresh session?
 6. Which names does Windows or Word treat as installed though no file has them?
 7. When is an embedded font used, by which of its names is it found, which are refused (licence, damaged, a part only), and what if the letter isn't in it?
 8. How is the theme's font chosen: script, `w:themeFontLang`, the run's language, Windows' language?
 9. Does `w:characterSet` count in strict files?
-10. When is emoji drawn in colour, and in which font?
+10. When is emoji drawn in colour, and in which font? In any colour font: which parts take the text's colour, also an automatic one, and is the letter lines or a picture in the PDF?
 11. Does `w:subFontBySize` do anything today?

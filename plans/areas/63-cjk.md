@@ -40,7 +40,7 @@ Given above. Signs for lines can also come from the program's own list ("Standar
 ## Works together with
 Mode (2): squeezing and hanging differ before 15. Grid (45), alignment (17), line breaks (15), fonts and hints (5), kerning (6), letter spacing and width (10), line spacing (20), lists, tabs, cells, text boxes, hyphenation of Latin words, footnotes, ruby in contents lists.
 
-Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 66, 67, 68, as their entries say.
+18 indents counted in characters. 62 the Asian hint on these letters, room beside Asian text. Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 66, 67, 68, as their entries say.
 
 ## Extremes
 A line of only signs; 20 opening brackets; a column one letter wide; a hanging sign at the paper's edge; ruby longer than its base, over a line's end, and in exact lines; two-in-one with an odd count, over 2 lines; `w:vert` of 1 and 20 letters, in horizontal text; marks on spaces and Latin; three languages in a line; Asian text with no Asian font; letter spacing of −5 pt; all these in vertical pages.
@@ -53,12 +53,13 @@ A line of only signs; 20 opening brackets; a column one letter wide; a hanging s
 5. Where and how wide is the room beside Latin and digits, for all signs and symbols, in the middle, at line ends, run ends and fields?
 6. How are justified and distributed lines stretched, in mixed text too?
 7. Korean: breaks with `w:wordWrap` on and off, signs, widths, `w:displayHangulFixedWidth`?
-8. How do size, place and line height of ruby follow from its settings, and can it break over lines?
+8. How do size, place and line height of ruby follow from its settings, and can it break over lines? Does ruby longer than its base widen it or reach over the neighbours, also at a line's start and end, for each `w:rubyAlign`?
 9. Vertical writing: which letters turn in which font, and where are baseline, underline and marks?
 10. What does `w:lang` change in glyphs, and which font does a missing letter get?
 11. Does each old option work, in which mode?
 12. Which of two lists counts when custom, strict and alternate signs are all set?
 13. What do `w:topLinePunct` and `compressPunctuationAndJapaneseKana` squeeze?
 14. Are the results different with Japanese or Chinese Office or Windows?
-15. The same for emphasis marks, by sign, font and direction?
-16. The same for two lines in one and for sideways text?
+15. Emphasis marks: which sign, how large and how far from the letter, by `w:em`, language, font and direction? Do spaces, punctuation and Latin get one, and does the line get taller?
+16. Two lines in one: size of the small lines, how an odd count is split, the brackets, width and line height? And which runs with the same `w:id` go together?
+17. Sideways text (`w:vert`): size, width and place, in horizontal and vertical text?

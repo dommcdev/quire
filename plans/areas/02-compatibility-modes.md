@@ -37,5 +37,6 @@ The same document in all five modes; 15 with every old option on; two `compatibi
 6. Do `w:uiCompat97To2003` and `w:forceUpgrade` change layout?
 7. What does `altChunk` become for each kind of content, whose styles win, and which mode applies to it?
 8. Which mode does a template's, .docm's, flat XML's or ODT's content get?
-9. What does Word do with unknown elements, `w:smartTag`, a wrong order, doubled elements and damaged parts it repairs without a word?
+9. Unknown elements, `w:smartTag`, a wrong order, a cell without a paragraph, missing parts: does Word open the file without a word, keep the text inside, or refuse?
 10. What does an old mode do with settings newer than itself: `w14:` effects, DrawingML shapes, charts, newer number formats?
+11. Which of two doubled elements or attributes counts, and what becomes of a value of the wrong type?

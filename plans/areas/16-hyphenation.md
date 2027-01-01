@@ -23,7 +23,7 @@ Document: first four. Paragraph: direct, style, defaults, table style. `w:lang` 
 ## Works together with
 Justified lines and squeezed spaces (17), narrow columns, cells and text beside objects, page ends and widows (23), footnotes, mode, letter spacing, languages (62), headers, captions, tables' autofit.
 
-Also 06, 09, 35, 38, 63, 65, as their entries say.
+14 hidden text and hyphens as characters inside a word. 11 underline and colour of the added hyphen. Also 06, 09, 35, 38, 55, 63, 65, as their entries say.
 
 ## Extremes
 Zone of 0, 1, the column's width and more; limits 1, 2, 65535; a column narrower than a syllable; many optional hyphens in one word, at its start and end, in a row; a word over two pages; a 60-letter word; a whole paragraph in the wrong language; capitals and small capitals; a last line of one syllable.
@@ -31,11 +31,11 @@ Zone of 0, 1, the column's width and more; limits 1, 2, 65535; a column narrower
 ## Questions for step 2
 1. Where does each language divide? Word can list points by command, so they can be collected, not guessed.
 2. When does Word divide, depending on zone, alignment, gaps and mode? Does the zone count in mode 15?
-3. Smallest parts, and which words are never divided?
+3. For each language: the shortest word and the fewest letters before and after the hyphen? Which words are never divided: with digits, apostrophes, typed hyphens or slashes, in capitals, alone in a line, last of a paragraph?
 4. How do lines in a row count: across paragraphs, pages, typed hyphens, optional ones?
 5. What happens at the end of a page, column, cell and text box for each pair of the two settings and for none?
 6. Which language applies when it's missing or has no tools, and does `w:noProof` really stop it?
 7. Does `w:doNotHyphenateCaps` also hold for `w:caps` and small capitals?
 8. How wide and where is the added hyphen, and is it kerned?
-9. Do words divide across runs, and in headers, notes, boxes, cells, last words of a paragraph?
-10. What does U+00AD at a line's end do, with automatic division on and off?
+9. Do words divide across runs, with hidden text or a hidden field inside or right behind them, and in headers, notes, boxes, cells, last words of a paragraph?
+10. What does U+00AD at a line's end do, with automatic division on and off? Does one in a word or at its start, or a U+2011, stop automatic division in the rest of it?

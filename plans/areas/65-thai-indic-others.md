@@ -30,7 +30,7 @@ A page of Thai without a space; a word longer than the line; a mark at a run's s
 1. Where does Thai, Lao, Khmer, Burmese and Tibetan text break, with and without U+200B? Is a dictionary of Windows or Office used, and can it be matched?
 2. Where may Indic text break, and how is a too long word cut?
 3. Which font, size and style does each script use, with and without `w:cs`?
-4. Are glyphs and places the same as an ordinary OpenType shaper's, for each script?
+4. Are glyphs and places the same as an ordinary OpenType shaper's, for each script? Above all Thai am with tone marks, vowels before or around the letter, reph, and U+200C and U+200D.
 5. Are widths hinted and rounded as for Latin?
 6. How does `thaiDistribute` share room, compared with `distribute` and `both`?
 7. What do letter spacing, width, runs' edges and effects do to clusters?
