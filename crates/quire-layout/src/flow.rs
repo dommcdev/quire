@@ -8921,13 +8921,38 @@ impl<'a> Paginator<'a> {
                         // (measured in Word; research word-row-splits rule 8): once every
                         // line is on this page, the empty rest of the least height does
                         // not carry on to further pages.
+                        // Merged text held from above does not stop the clamp when
+                        // all of it is on this page, or when its span still has rows
+                        // to come for what is left to go on with (measured in Word).
+                        // At the span's last row the rest needs its own page.
+                        let held_ok = held.iter().all(|h| h.end > ri + 1 || match &h.fit {
+                            Fit::Fill => true,
+                            Fit::Upright { dy, margins, .. } => {
+                                let raised: Vec<Item> = self.page().items[h.items.clone()].iter().map(|it| offset(it, 0.0, -*dy)).collect();
+                                lines_past(&raised, self.y + lead + inner_lead + slice_h - margins[1]).is_none()
+                            }
+                            Fit::Turned(_) => false,
+                        });
                         let clamped_end = slice_h < remaining_h - EPS
-                            && held.is_empty()
+                            && held_ok
                             && matches!(props.specified_height(), Some((_, HeightRule::AtLeast)))
-                            && !row.items.iter().any(|it| match it {
-                                Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize]
-                                    .iter()
-                                    .any(|l| pp.oy + l.top >= cut_y + slice_h - EPS),
+                            && !row.items.iter().enumerate().any(|(i, it)| match it {
+                                // Merged text is measured from the top of its cell,
+                                // not from where alignment in the whole span put it;
+                                // what of it is left goes on with the span's next row.
+                                Item::Para(pp) => {
+                                    let held = row.held.iter().find(|h| h.items.contains(&i));
+                                    if held.is_some_and(|h| h.rows > 1) {
+                                        return false;
+                                    }
+                                    let dy = held.and_then(|h| match &h.fit {
+                                        Fit::Upright { dy, .. } => Some(*dy),
+                                        _ => None,
+                                    }).unwrap_or(0.0);
+                                    pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize]
+                                        .iter()
+                                        .any(|l| pp.oy - dy + l.top >= cut_y + slice_h - EPS)
+                                }
                                 _ => false,
                             });
                         if clamped_end {
