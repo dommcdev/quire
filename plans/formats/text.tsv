@@ -1,0 +1,521 @@
+# Run, paragraph, style, numbering, font, language and compatibility settings (areas 1-27, 62-65), and what belongs to no area.
+# Document and containers
+w:CT_Document/w:document*	2
+w:ST_DocumentConformance=*	2
+w:CT_Body/w:body	2
+w:CT_Body/	2
+w:CT_Settings/w:settings	2
+w:CT_Compat/w:compat	3
+w:CT_Styles/w:styles	25
+w:CT_FontsList/w:fonts	5
+w:CT_Numbering/w:numbering	27
+w:CT_P/w:p	6,15,20
+w:CT_P/w:p@*	6
+w:CT_R/w:r*	6
+w:CT_P/w:p@w14:*	none: identifier or proofing mark of a paragraph that no layout reads
+w:CT_Text/@xml:space	14,15
+xml:ST_Space=*	14,15
+w:CT_Text/w:t	14,15
+w:CT_AltChunk/w:altChunk*	2,25
+w:CT_AltChunkPr/w:altChunkPr	25
+w:CT_OnOff/w:matchSrc	25
+
+# Paragraph settings
+w:CT_OnOff/@w:val	2,3,6,7,8,9,11,13,14,15,16,17,18,21,23,25,27,39,40,41,45,47,58,60,61,63,64,65
+w:CT_OnOff/	2,3,6,7,8,9,11,13,14,15,16,17,18,21,23,25,27,39,40,41,45,47,58,60,61,63,64,65
+w:CT_OnOff/w:keepNext	23
+w:CT_OnOff/w:keepLines	23
+w:CT_OnOff/w:pageBreakBefore	23
+w:CT_OnOff/w:widowControl	23
+w:CT_OnOff/w:suppressLineNumbers	44
+w:CT_OnOff/w:suppressAutoHyphens	16
+w:CT_OnOff/w:autoHyphenation	16
+w:CT_OnOff/w:doNotHyphenateCaps	16
+w:CT_OnOff/w:kinsoku	63
+w:CT_OnOff/w:overflowPunct	63
+w:CT_OnOff/w:topLinePunct	63
+w:CT_OnOff/w:autoSpaceDE	63
+w:CT_OnOff/w:autoSpaceDN	63
+w:CT_OnOff/w:strictFirstAndLastChars	63
+w:CT_OnOff/w:wordWrap	15,63
+w:CT_OnOff/w:bidi	17,18,64
+w:CT_OnOff/w:adjustRightInd	18,45
+w:CT_OnOff/w:snapToGrid	45,63
+w:CT_OnOff/w:contextualSpacing	21
+w:CT_OnOff/w:mirrorIndents	18
+w:CT_OnOff/w:suppressOverlap	24
+w:CT_PBdr/w:pBdr	22
+w:CT_Shd/w:shd*	12,22,33
+w:ST_Shd=*	12,22,33
+w:CT_Border/w:bdr*	12
+w:CT_Border/w:top	22,32
+w:CT_Border/w:left	22,32
+w:CT_Border/w:bottom	22,32
+w:CT_Border/w:right	22,32
+w:CT_Border/w:start	32
+w:CT_Border/w:end	32
+w:CT_Border/w:between	22
+w:CT_Border/w:bar	22
+w:CT_Border/@*	12,22,32
+w:ST_Border=*	12,22,32,43
+w:CT_Border/	12,22,32
+w:CT_Tabs/w:tabs	19
+w:CT_TabStop/w:tab*	19
+w:ST_TabJc=*	19
+w:ST_TabJc=num	19,27
+w:ST_TabTlc=*	19
+w:CT_NonNegativeShort/w:defaultTabStop	19
+w:CT_Spacing/w:spacing	20,21
+w:CT_Spacing/w:spacing@w:before*	21
+w:CT_Spacing/w:spacing@w:after*	21
+w:CT_Spacing/w:spacing@w:line*	20
+w:ST_LineSpacingRule=*	20
+w:CT_Ind/w:ind*	18
+w:CT_Ind/w:ind@w:*Chars	18,63
+w:CT_Jc/w:jc*	17
+w:ST_Jc=*	17
+w:ST_Jc=mediumKashida	17,64
+w:ST_Jc=highKashida	17,64
+w:ST_Jc=lowKashida	17,64
+w:ST_Jc=thaiDistribute	17,65
+w:ST_Jc=distribute	17,63
+w:ST_Jc=numTab	17,27
+w:CT_TextDirection/w:textDirection*	24,38,40,63
+w:ST_TextDirection=*	24,38,40,63
+w:CT_TextAlignment/w:textAlignment*	20
+w:ST_TextAlignment=*	20
+w:CT_TextboxTightWrap/w:textboxTightWrap*	50
+w:ST_TextboxTightWrap=*	50
+w:CT_FramePr/w:framePr*	24
+w:ST_XAlign=*	24,37
+w:ST_YAlign=*	24,37
+w:ST_HeightRule=*	24,29
+w:ST_Wrap=*	24
+w:ST_VAnchor=*	24,37
+w:ST_HAnchor=*	24,37
+w:ST_DropCap=*	24
+w:CT_DecimalNumber/w:outlineLvl	25,59
+
+# Divisions kept from web pages
+w:CT_NonZeroDecimalNumber/w:divId*	18,21,22
+w:CT_Divs/w:div*	18,21,22
+w:CT_Div/w:div*	18,21,22
+w:CT_Divs/	18,21,22
+w:CT_DivBdr/w:divBdr	22
+w:CT_OnOff/w:blockQuote	18,21,22
+w:CT_OnOff/w:bodyDiv	18,21,22
+w:CT_SignedTwipsMeasure/w:mar*	18,21,22
+w:CT_SignedTwipsMeasure/@w:val	18,21,22
+w:CT_SignedTwipsMeasure/	18,21,22
+w:CT_WebSettings/w:webSettings	18,21,22
+
+# Run settings
+w:CT_String253/w:rStyle	25
+w:CT_String253/w:pStyle	25,27
+w:CT_String/w:pStyle	25,27
+w:CT_Fonts/w:rFonts	5,25,62,63,64,65
+w:CT_Fonts/w:rFonts@*	5
+w:CT_Fonts/w:rFonts@w:eastAsia	5,62,63
+w:CT_Fonts/w:rFonts@w:cs	5,64,65
+w:CT_Fonts/w:rFonts@w:hint	5,62,63
+w:CT_Fonts/w:rFonts@w:*Theme	5,25
+w:CT_Fonts/w:rFonts@w:cstheme	5,25
+w:ST_Hint=*	5,62,63
+w:ST_Theme=*	5,25
+w:CT_OnOff/w:b	7
+w:CT_OnOff/w:bCs	7
+w:CT_OnOff/w:i	7
+w:CT_OnOff/w:iCs	7
+w:CT_OnOff/w:caps	9
+w:CT_OnOff/w:smallCaps	9
+w:CT_OnOff/w:strike	11
+w:CT_OnOff/w:dstrike	11
+w:CT_OnOff/w:outline	13
+w:CT_OnOff/w:shadow	13
+w:CT_OnOff/w:emboss	13
+w:CT_OnOff/w:imprint	13
+w:CT_OnOff/w:noProof	16
+w:CT_OnOff/w:vanish	14
+w:CT_OnOff/w:webHidden	14
+w:CT_OnOff/w:specVanish	14
+w:CT_OnOff/w:rtl	64
+w:CT_OnOff/w:cs	5,64,65
+w:CT_OnOff/w:oMath	66
+w:CT_Color/w:color*	11
+w:CT_Color/w:color@w:theme*	11,25
+w:ST_ThemeColor=*	11,25
+w:ST_HexColorAuto=*	11,12,22
+w:CT_ShortTwipsMeasure/w:spacing*	10
+w:CT_TextScale/w:w*	10
+w:CT_FitText/w:fitText*	10,63
+w:CT_HpsKern/w:kern*	6
+w:CT_SignedHpsMeasure/w:position*	8
+w:CT_VerticalAlignRun/w:vertAlign*	8
+w:ST_VerticalAlignRun=*	8
+w:CT_HpsMeasure/w:sz	7
+w:CT_HpsMeasure/w:szCs	7,64,65
+w:CT_HpsMeasure/@w:val	7,63
+w:CT_HpsMeasure/	7,63
+w:CT_Highlight/w:highlight*	11
+w:ST_HighlightColor=*	11
+w:CT_Underline/w:u*	11
+w:ST_Underline=*	11
+w:CT_TextEffect/w:effect*	13
+w:ST_TextEffect=*	13
+w:CT_Em/w:em*	63
+w:ST_Em=*	63
+w:CT_Language/w:lang	16,62,63,64,65
+w:CT_Language/w:themeFontLang	5,25
+w:CT_Language/@w:val	16,62
+w:CT_Language/@w:eastAsia	25,63
+w:CT_Language/@w:bidi	25,64,65
+w:CT_Language/	16,25
+w:CT_EastAsianLayout/w:eastAsianLayout*	63
+w:ST_CombineBrackets=*	63
+
+# Characters and breaks in a run
+w:CT_Br/w:br	14,15,23,42
+w:CT_Br/w:br@w:type	14,15,23,42
+w:CT_Br/w:br@w:clear	15,50
+w:ST_BrType=textWrapping	15
+w:ST_BrType=page	23
+w:ST_BrType=column	42
+w:ST_BrClear=*	15,50
+w:CT_Empty/w:noBreakHyphen	14,15
+w:CT_Empty/w:softHyphen	14,16
+w:CT_Empty/w:cr	14,15
+w:CT_Empty/w:tab	14,19
+w:CT_Empty/	14,15,16,19,60
+w:CT_Empty/w:lastRenderedPageBreak	none: notes where Word last ended a page; Word writes it and lays the page out afresh
+w:CT_Sym/w:sym*	14
+w:CT_PTab/w:ptab*	19
+w:ST_PTab*	19
+w:CT_Ruby/w:ruby	63
+w:CT_RubyPr/w:rubyPr	63
+w:CT_RubyAlign/w:rubyAlign*	63
+w:ST_RubyAlign=*	63
+w:CT_HpsRaise/w:hpsRaise*	63
+w:CT_RubyContent/*	63
+w:CT_Lang/w:lid*	63
+w:CT_HpsMeasure/w:hps	63
+w:CT_HpsMeasure/w:hpsBaseText	63
+w:CT_*Ruby/w:*	63
+w:CT_SimpleFieldRuby/w:fldSimple*	58,63
+w:CT_HyperlinkRuby/w:hyperlink*	58,63
+w:CT_SdtRunRuby/w:sdt	60,63
+w:CT_SdtContentRunRuby/w:sdtContent	60,63
+w:CT_BdoContentRun/w:bdo*	64
+w:CT_DirContentRun/w:dir*	64
+w:ST_Direction=*	64
+w:CT_ProofErr/w:proofErr*	none: marks a spelling or grammar mistake, drawn on screen only
+w:ST_ProofErr=*	none: kind of spelling or grammar mistake, drawn on screen only
+
+# Styles
+w:CT_RPr/w:rPr	25
+w:CT_RPrOriginal/w:rPr	25
+w:CT_RPrBaseStyleable/w:rPr	25
+w:CT_RPrStyle/w:rPr	25
+w:CT_ParaRPrOriginal/w:rPr	25
+w:CT_RPrList/w:rPr	26,27
+w:CT_ParaRPr/w:rPr	20,25,27
+w:CT_PPr/w:pPr	25
+w:CT_PPrExtended/w:pPr	25
+w:CT_PPrBaseStyleable/w:pPr	25
+w:CT_PPrStyle/w:pPr	25
+w:CT_PPrBase/w:pPr	25,27
+w:CT_DocDefaults/w:docDefaults	25
+w:CT_RPrDefault/w:rPrDefault	25
+w:CT_PPrDefault/w:pPrDefault	25
+w:CT_Style/w:style*	25
+w:ST_StyleType=*	25
+w:CT_StyleName/w:name*	25
+w:CT_String253/w:aliases	25,58
+w:CT_String253/w:basedOn	25
+w:CT_String253/w:link	25
+w:CT_String253/@w:val	25,27
+w:CT_String253/	25,27
+w:CT_String253/w:next	none: style of the paragraph that Enter makes while typing
+w:CT_String253/w:clickAndTypeStyle	none: style given to paragraphs made by double-clicking empty space
+w:CT_String253/w:defaultTableStyle	none: style given to tables inserted later; tables in the file name their own
+w:CT_OnOffOnly/w:hidden	none: whether, where or how the program lists the style; the formatting is the same
+w:CT_OnOffOnly/w:semiHidden	none: whether, where or how the program lists the style; the formatting is the same
+w:CT_OnOffOnly/w:unhideWhenUsed	none: whether, where or how the program lists the style; the formatting is the same
+w:CT_OnOffOnly/w:qFormat	none: whether, where or how the program lists the style; the formatting is the same
+w:CT_UiPriority/w:uiPriority*	none: whether, where or how the program lists the style; the formatting is the same
+w:CT_OnOffOnly/w:autoRedefine	none: makes later edits change the style; the saved formatting is complete
+w:CT_OnOffOnly/w:locked	none: forbids applying the style, and leaves text that has it alone
+w:CT_OnOffOnly/w:personal	none: tells the mail program which style to use for new messages
+w:CT_OnOffOnly/w:personalCompose	none: tells the mail program which style to use for new messages
+w:CT_OnOffOnly/w:personalReply	none: tells the mail program which style to use for new messages
+w:CT_LatentStyles/w:latentStyles*	none: how the program lists built-in styles the file does not define
+w:CT_LsdException/w:lsdException*	none: how the program lists one built-in style the file does not define
+w:CT_ColorSchemeMapping/w:clrSchemeMapping*	11,25
+w:ST_ColorSchemeIndex=*	11,25
+w:CT_Rel/w:attachedTemplate	25
+w:CT_OnOff/w:linkStyles	25
+
+# Lists
+w:CT_NumPr/w:numPr	26,27
+w:CT_NonNegativeDecimalNumber255/w:ilvl*	27
+w:CT_NonNegativeDecimalNumber/w:*	27
+w:CT_NonNegativeDecimalNumber/@w:val	27
+w:CT_NonNegativeDecimalNumber/	27
+w:CT_TrackChangeNumbering/w:numberingChange*	27,61
+w:CT_DecimalNumber/w:lvlRestart	27
+w:CT_DecimalNumber/w:startOverride	27
+w:CT_DecimalNumber/w:lvlPicBulletId	26
+w:CT_DecimalNumber/w:numIdMacAtCleanup	none: how far Word has cleaned up unused list definitions
+w:CT_LongHexNumber/w:tmpl	none: names the list gallery entry a list came from
+w:CT_LongHexNumber/w:nsid	27
+w:CT_OnOff/w:isLgl	27
+w:CT_LevelSuffix/w:suff*	26,27
+w:ST_LevelSuffix=*	26,27
+w:CT_LevelText/w:lvlText*	26,27
+w:CT_LvlLegacy/w:legacy*	27
+w:CT_LevelJustification/w:lvlJc*	26,27
+w:ST_LevelJustification=*	26,27
+w:CT_MultiLevelType/w:multiLevelType*	27
+w:ST_MultiLevelType=*	27
+w:CT_Lvl/w:lvl*	26,27
+w:CT_Lvl/w:lvl@w:tplc	none: identifies the level in the list gallery
+w:CT_Lvl/w:lvl@w:tentative	none: marks a level nobody has used yet; Word shows it all the same
+w:CT_NumPicBullet/w:numPicBullet*	26
+w:CT_PictureBulletBase/w:pict*	26
+w:CT_AbstractNum/w:abstractNum*	27
+w:CT_Num/w:num*	27
+w:CT_Num/w:num@w*:durableId	none: identifier that keeps a list apart when people edit together
+w:CT_NumLvl/w:lvlOverride*	27
+w:CT_String253/w:styleLink	27
+w:CT_String253/w:name	27,58
+w:CT_String253/w:numStyleLink	27
+w:CT_NumFmt/w:numFmt*	27,47
+w:ST_NumberFormat=*	27
+w:ST_NumberFormat=bullet	26
+
+# Fonts
+w:CT_Font/w:font*	5
+w:CT_String/w:altName	5
+w:CT_Panose/w:panose1*	5
+w:CT_CharacterSet/w:charset*	5
+w:CT_FontFamily/w:family*	5
+w:CT_Pitch/w:pitch*	5
+w:CT_FontSig/w:sig*	5
+w:CT_FontRel/*	5
+w:ST_FontFamily=*	5
+w:ST_Pitch=*	5
+w:ST_CharacterSet=*	5
+w:CT_OnOff/w:notTrueType	5
+w:CT_OnOff/w:embedTrueTypeFonts	5
+w:CT_OnOff/w:embedSystemFonts	5
+w:CT_OnOff/w:saveSubsetFonts	5
+
+# Options for old versions. Each also belongs to the area it changes.
+w:CT_OnOff/w:useSingleBorderforContiguousCells	3,32
+w:CT_OnOff/w:wpJustification	3,17
+w:CT_OnOff/w:noTabHangInd	3,19
+w:CT_OnOff/w:noLeading	3,4,20
+w:CT_OnOff/w:spaceForUL	3,11,20,63
+w:CT_OnOff/w:noColumnBalance	3,42
+w:CT_OnOff/w:balanceSingleByteDoubleByteWidth	3,63
+w:CT_OnOff/w:noExtraLineSpacing	3,20
+w:CT_OnOff/w:doNotLeaveBackslashAlone	3,14,63
+w:CT_OnOff/w:ulTrailSpace	3,11
+w:CT_OnOff/w:doNotExpandShiftReturn	3,17
+w:CT_OnOff/w:spacingInWholePoints	3,10
+w:CT_OnOff/w:lineWrapLikeWord6	3,63
+w:CT_OnOff/w:printBodyTextBeforeHeader	3,41
+w:CT_OnOff/w:printColBlack	3,11
+w:CT_OnOff/w:wpSpaceWidth	3,4
+w:CT_OnOff/w:showBreaksInFrames	3,24
+w:CT_OnOff/w:subFontBySize	3,5
+w:CT_OnOff/w:suppressBottomSpacing	3,20
+w:CT_OnOff/w:suppressTopSpacing	3,20
+w:CT_OnOff/w:suppressSpacingAtTopOfPage	3,20
+w:CT_OnOff/w:suppressTopSpacingWP	3,20
+w:CT_OnOff/w:suppressSpBfAfterPgBrk	3,21
+w:CT_OnOff/w:swapBordersFacingPages	3,22
+w:CT_OnOff/w:convMailMergeEsc	3,58
+w:CT_OnOff/w:truncateFontHeightsLikeWP6	3,7
+w:CT_OnOff/w:mwSmallCaps	3,9
+w:CT_OnOff/w:usePrinterMetrics	3,1,4
+w:CT_OnOff/w:doNotSuppressParagraphBorders	3,22,24
+w:CT_OnOff/w:wrapTrailSpaces	3,15
+w:CT_OnOff/w:footnoteLayoutLikeWW8	3,47
+w:CT_OnOff/w:shapeLayoutLikeWW8	3,50
+w:CT_OnOff/w:alignTablesRowByRow	3,28
+w:CT_OnOff/w:forgetLastTabAlignment	3,17,19
+w:CT_OnOff/w:adjustLineHeightInTable	3,45
+w:CT_OnOff/w:autoSpaceLikeWord95	3,63
+w:CT_OnOff/w:noSpaceRaiseLower	3,8,20
+w:CT_OnOff/w:doNotUseHTMLParagraphAutoSpacing	3,21
+w:CT_OnOff/w:layoutRawTableWidth	3,28,50
+w:CT_OnOff/w:layoutTableRowsApart	3,28,50
+w:CT_OnOff/w:useWord97LineBreakRules	3,63
+w:CT_OnOff/w:doNotBreakWrappedTables	3,37
+w:CT_OnOff/w:doNotSnapToGridInCell	3,45
+w:CT_OnOff/w:applyBreakingRules	3,15,65
+w:CT_OnOff/w:doNotWrapTextWithPunct	3,45,63
+w:CT_OnOff/w:doNotUseEastAsianBreakRules	3,45,63
+w:CT_OnOff/w:useWord2002TableStyleRules	3,34
+w:CT_OnOff/w:growAutofit	3,28
+w:CT_OnOff/w:useFELayout	3,63
+w:CT_OnOff/w:useNormalStyleForList	3,27
+w:CT_OnOff/w:doNotUseIndentAsNumberingTabStop	3,19,27
+w:CT_OnOff/w:useAltKinsokuLineBreakRules	3,63
+w:CT_OnOff/w:allowSpaceOfSameStyleInTable	3,21
+w:CT_OnOff/w:doNotSuppressIndentation	3,18,50
+w:CT_OnOff/w:doNotAutofitConstrainedTables	3,28,50
+w:CT_OnOff/w:autofitToFirstFixedWidthCell	3,28
+w:CT_OnOff/w:underlineTabInNumList	3,11,27
+w:CT_OnOff/w:displayHangulFixedWidth	3,63
+w:CT_OnOff/w:splitPgBreakAndParaMark	3,23
+w:CT_OnOff/w:doNotVertAlignCellWithSp	3,30
+w:CT_OnOff/w:doNotBreakConstrainedForcedTable	3,35,37
+w:CT_OnOff/w:doNotVertAlignInTxbx	3,55
+w:CT_OnOff/w:useAnsiKerningPairs	3,6
+w:CT_OnOff/w:cachedColBalance	3,42
+w:CT_OnOff/w:selectFldWithFirstOrLastChar	none: how a field is selected with the mouse or keys
+w:CT_CompatSetting/w:compatSetting*	2,3
+w:ST_CompatSettingName=compatibilityMode	2
+w:ST_CompatSettingName=overrideTableStyleFontSizeAndJustification	3,34
+w:ST_CompatSettingName=enableOpenTypeFeatures	3,6
+w:ST_CompatSettingName=doNotFlipMirrorIndents	3,18
+w:ST_CompatSettingName=differentiateMultirowTableHeaders	3,34
+w:ST_CompatSettingName=useWord2013TrackBottomHyphenation	3,16
+w:ST_CompatSettingName=allowHyphenationAtTrackBottom	3,16
+w:ST_CompatSettingName=allowTextAfterFloatingTableBreak	3,37
+
+# Other document settings
+w:CT_TwipsMeasure/w:hyphenationZone	16
+w:CT_TwipsMeasure/@w:val	16
+w:CT_TwipsMeasure/	16
+w:CT_UnsignedShortNumber/w:consecutiveHyphenLimit*	16
+w:CT_CharacterSpacing/w:characterSpacingControl*	63
+w:ST_CharacterSpacing=*	63
+w:CT_KinsokuAfter/w:noLineBreaksAfter*	63
+w:CT_KinsokuBefore/w:noLineBreaksBefore*	63
+w:CT_OnOff/w:noPunctuationKerning	6,63
+w:CT_OnOff/w:printFractionalCharacterWidth	4
+w:CT_OnOff/w:uiCompat97To2003	2
+w:CT_NonNegativeShort/@w:val	19,39
+w:CT_NonNegativeShort/	19,39
+w:CT_TwipsMeasure/w:drawingGridHorizontalSpacing	none: the grid that objects snap to while someone drags them
+w:CT_TwipsMeasure/w:drawingGridVerticalSpacing	none: the grid that objects snap to while someone drags them
+w:CT_TwipsMeasure/w:drawingGridHorizontalOrigin	none: the grid that objects snap to while someone drags them
+w:CT_TwipsMeasure/w:drawingGridVerticalOrigin	none: the grid that objects snap to while someone drags them
+w:CT_UnsignedInt7/*	none: the grid that objects snap to while someone drags them
+w:CT_OnOff/w:doNotUseMarginsForDrawingGridOrigin	none: the grid that objects snap to while someone drags them
+w:CT_View/w:view*	none: only how the program shows the document on screen
+w:ST_View=*	none: only how the program shows the document on screen
+w:CT_Zoom/w:zoom*	none: only how the program shows the document on screen
+w:ST_Zoom=*	none: only how the program shows the document on screen
+w:CT_OnOff/w:doNotDisplayPageBoundaries	none: only how the program shows the document on screen
+w:CT_OnOff/w:hideSpellingErrors	none: only how the program shows the document on screen
+w:CT_OnOff/w:hideGrammaticalErrors	none: only how the program shows the document on screen
+w:CT_OnOff/w:showEnvelope	none: only how the program shows the document on screen
+w:CT_ReadingModeInkLockDown/w:readModeInkLockDown*	none: only how the program shows the document on screen
+w:CT_WritingStyle/w:activeWritingStyle*	none: state or choice of the spelling and grammar check
+w:CT_Proof/w:proofState*	none: state or choice of the spelling and grammar check
+w:ST_Proof=*	none: state or choice of the spelling and grammar check
+w:CT_StylePane*	none: what the style lists in the program show
+w:ST_StylePaneSortMethods*	none: what the style lists in the program show
+w:CT_OnOff/w:styleLockTheme	none: forbids changing theme or style set in the program
+w:CT_OnOff/w:styleLockQFSet	none: forbids changing theme or style set in the program
+w:CT_OnOff/w:autoFormatOverride	none: a permission for automatic formatting while editing; Word ignores it
+w:CT_DocType/w:documentType*	none: how AutoFormat treats the document when someone runs it
+w:ST_DocType=*	none: how AutoFormat treats the document when someone runs it
+w:CT_UnsignedInt100/w:summaryLength*	none: size of a summary that only old versions make on request
+w:CT_OnOff/w:removePersonalInformation	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:removeDateAndTime	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:saveFormsData	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:savePreviewPicture	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:doNotValidateAgainstSchema	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:saveInvalidXml	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:ignoreMixedContent	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:doNotDemarcateInvalidXml	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:saveXmlDataOnly	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:useXSLTWhenSaving	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:alwaysMergeEmptyNamespace	none: what is written when the file is saved, not how this one looks
+w:CT_SaveThroughXslt/w:saveThroughXslt*	none: what is written when the file is saved, not how this one looks
+w:CT_OnOff/w:alwaysShowPlaceholderText	60
+w:CT_OnOff/w:showXMLTags	60
+w:CT_OnOff/w:formsDesign	60
+w:CT_String/w:attachedSchema	none: names a schema to check custom XML against
+w:CT_OnOff/w:optimizeForBrowser	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:relyOnVML	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:allowPNG	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:doNotRelyOnCSS	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:doNotSaveAsSingleFile	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:doNotOrganizeInFolder	none: used only when Word saves the document as a web page
+w:CT_OnOff/w:doNotUseLongFileNames	none: used only when Word saves the document as a web page
+w:CT_TargetScreenSz/w:targetScreenSz*	none: used only when Word saves the document as a web page
+w:ST_TargetScreenSz=*	none: used only when Word saves the document as a web page
+w:CT_DecimalNumber/w:pixelsPerInch	none: used only when Word saves the document as a web page
+w:CT_String/w:encoding	none: used only when Word saves the document as a web page
+w:CT_DocRsids/w:rsids	none: lists the editing sessions; only the numbers on runs and paragraphs cut text
+w:CT_LongHexNumber/w:rsidRoot	none: lists the editing sessions; only the numbers on runs and paragraphs cut text
+w:CT_LongHexNumber/w:rsid	none: lists the editing sessions; only the numbers on runs and paragraphs cut text
+w:CT_LongHexNumber/@w:val	27
+w:CT_LongHexNumber/	27
+w:CT_String/w:decimalSymbol	none: Word ignores it and asks Windows instead
+w:CT_String/w:listSeparator	none: Word ignores it and asks Windows instead
+w:CT_AutoCaption/w:*	none: how captions are made when someone inserts one; read only from the default template
+w:CT_AutoCaptions/w:*	none: how captions are made when someone inserts one; read only from the default template
+w:CT_Caption/w:*	none: how captions are made when someone inserts one; read only from the default template
+w:CT_Captions/w:*	none: how captions are made when someone inserts one; read only from the default template
+w:ST_CaptionPos=*	none: how captions are made when someone inserts one; read only from the default template
+w:CT_OnOff/w:doNotIncludeSubdocsInStats	58
+w:CT_OnOff/w:doNotAutoCompressPictures	52
+w:CT_WriteProtection/w:writeProtection*	none: password and advice to open the file for reading only
+w:CT_Frameset/w:frameset	24
+w:CT_Frame/w:frame	24
+w:CT_FramesetSplitbar/w:framesetSplitbar	24
+w:CT_FrameLayout/w:frameLayout*	24
+w:CT_FrameScrollbar/w:scrollbar*	24
+w:CT_PixelsMeasure/*	24
+w:ST_FrameLayout=*	24
+w:ST_FrameScrollbar=*	24
+w:CT_TwipsMeasure/w:w	24
+w:CT_OnOffOnly/w:noResizeAllowed	24
+w:CT_OnOffOnly/w:linkedToFile	24
+w:CT_OnOffOnly/w:noBorder	24
+w:CT_OnOffOnly/w:flatBorders	24
+w:CT_Rel/w:sourceFileName	24
+
+# Word 2010 and later
+w14:*	13
+w14:CT_Ligatures/w14:ligatures*	6
+w14:CT_NumForm/w14:numForm*	6
+w14:CT_NumSpacing/w14:numSpacing*	6
+w14:CT_StylisticSets/w14:stylisticSets*	6
+w14:CT_StyleSet/w14:styleSet*	6
+w14:CT_OnOff/w14:cntxtAlts	6
+w14:ST_Ligatures=*	6
+w14:ST_NumForm=*	6
+w14:ST_NumSpacing=*	6
+w14:CT_OnOff/	6,13,52,60,61
+w14:CT_OnOff/@w14:val	6,13,52,60,61
+w14:ST_OnOff=*	6,13,52,60,61
+w14:CT_OnOff/w14:checked	60
+w14:CT_SdtCheckbox*	60
+w14:CT_OnOff/w14:conflictMode	61
+w14:CT_OnOff/w14:discardImageEditingData	51,52
+w14:CT_DefaultImageDpi/w14:defaultImageDpi*	52
+w14:CT_WordContentPart*	69
+w14:CT_LongHexNumber/w14:docId*	none: identifies the document among copies
+w:CT_Empty/w14:noFill	13
+w:CT_Empty/w14:round	13
+w:CT_Empty/w14:bevel	13
+w:CT_Empty/w14:entityPicker	60
+w15:CT_Guid/w15:docId*	none: identifies the document among copies
+w:CT_OnOff/w15:collapsed*	14
+w:CT_OnOff/w15:chartTrackingRefBased	67
+w:CT_OnOff/w15:webExtension*	60
+w16se:CT_SymEx/w16se:symEx*	14
+wne:*	none: keys, menus, toolbars and macros of a template
+wne:CT_HashedRecipient*	none: remembers which recipients of a mail merge are left out
+wne:CT_LongHexNumber/*	none: keys, menus, toolbars and macros of a template
+xsd:string/wne:*	none: names a macro that runs on an event; macros are not run here
+thm15:*	none: names the family and variant a theme came from; its fonts and colours are elsewhere
+a:CT_OfficeArtExtensionList/thm15:extLst	none: names the family and variant a theme came from; its fonts and colours are elsewhere
+ds:*	none: identifies stored custom XML data
