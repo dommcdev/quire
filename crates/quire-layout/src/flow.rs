@@ -708,14 +708,21 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let top = quire_place::from_points(top - before);
         parts.highlight(top, parts.baseline(top, after), after).0
     };
-    // The border box's top rounds with the line's baseline parts, border room
-    // included; shading's top does not (measured in Word).
-    let box_text_top = if !first || join.joined || join.gap_above != 0.0 {
-        text_top
-    } else {
-        let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
-        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last && lines.len() == 1 { before_after[1] } else { 0.0 }));
-        base - quire_place::dots(parts.ascent - parts.lead)
+    // A top border is inset from the first line's printed box top by the space
+    // above the text (space before and the border's room), less its gap and
+    // thickness in whole dots, and a dot higher when the line's parts in whole
+    // dots exceed its height in whole dots. It does not simply follow the
+    // printed baseline (measured in Word: single, multi-line, joined, shaded
+    // and Calibri paragraphs, line spacing 240/259/276, space before and a
+    // preceding paragraph's space after each stepped by one twip; the top
+    // border was exact in all of them).
+    let box_text_top = {
+        let before = quire_place::from_points(before_after[0]);
+        let height = before + parts.ascent + parts.descent + parts.extra;
+        let over = quire_place::dots(before + parts.lead) + quire_place::dots(parts.ascent - parts.lead)
+            + quire_place::dots(parts.descent) > quire_place::dots(height);
+        let t = dot(top - before_after[0]);
+        (f64::from(t) + before - f64::from(over as i32) + 0.5).floor() as i32
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
     let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
