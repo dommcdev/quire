@@ -1339,10 +1339,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         break;
                     }
                     // Word 2013+ justification space compression keeps an overflowing word on the
-                    // line when shrinking the spaces after the last tab absorbs the overflow.
+                    // line when shrinking the spaces after the last tab absorbs the overflow. Each
+                    // part of a line beside an object squeezes by itself, not only the last part
+                    // (measured in Word: justified text beside frames, where the part left of a
+                    // frame takes one word more than it holds).
                     if geom.align == Align::Justify
                         && geom.compress_justify
-                        && !has_more_segs
                         && j > seg_start
                         && last_break.is_some_and(|b| b > seg_start)
                     {
@@ -1506,7 +1508,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 && range.end > range.start
                 && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
             // A paragraph's last line is packed as the others are (measured in Word).
-            let packed = free < -FIT && geom.compress_justify && seg_ranges.len() == 1 && hung.is_none();
+            let packed = free < -FIT && geom.compress_justify && hung.is_none();
             // Where the drawn advances exceed the fitted ones, Word takes the
             // excess out of spaces even on a left-aligned line.
             let tighten = free < -FIT && align == Align::Left && !shaped.wrap_kerns.is_empty()
