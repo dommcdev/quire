@@ -154,7 +154,7 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
 /// Shares `free` dots among a justified line's spaces in whole 1/4096 pt (rule 7). From mode 15 on they
 /// grow in proportion to their widths, up to half, then equally; the running total is cut to whole
 /// units. Before, all grow equally, and the first spaces take the units left over.
-fn widen(spaces: Vec<&mut Glyph>, free: f64, mode15: bool) {
+pub fn widen(spaces: Vec<&mut Glyph>, free: f64, mode15: bool) {
     let (units, count) = (fine(free), spaces.len() as i32);
     let total = spaces.iter().fold(0.0, |t, g| t + g.exact);
     let in_proportion = f64::from(units).min(total * FINE / 2.0);

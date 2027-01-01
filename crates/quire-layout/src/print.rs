@@ -1000,6 +1000,21 @@ impl<'a> Printer<'a> {
             };
             Some((left_dot, Line { width: end - start, end: end_dot - left_dot, align, last: !stretched, mode15: !geom.legacy }))
         };
+        // The spaces after the last tab share the line's room as those of a whole line do, across notes.
+        let more = |k: usize| if k < cl.len() { from_points(pl.advs[k] - cl[k].adv) } else { 0.0 };
+        let wider = |k: usize| more(k).abs() > 0.001;
+        let shared = (stretched && !whole && geom.align == Align::Justify && line.beside.is_empty()).then(|| {
+            let mut glyphs: Vec<Vec<Glyph>> = pieces.iter().map(|p| p.glyphs.clone()).collect();
+            let spaces: Vec<_> = glyphs.iter_mut().zip(&pieces).flat_map(|(g, p)| g.iter_mut().zip(&p.clusters)).filter(|(g, k)| g.space && wider(**k)).collect();
+            let of_spaces: std::collections::BTreeSet<usize> = spaces.iter().map(|(_, k)| **k).collect();
+            // (Not where letters are moved apart too.)
+            if of_spaces.len() != spaces.len() || range.clone().any(|k| wider(k) && cl[k].kind != Kind::Tab && !of_spaces.contains(&k)) {
+                return None;
+            }
+            let free = of_spaces.iter().map(|&k| more(k)).sum();
+            quire_place::widen(spaces.into_iter().map(|(g, _)| g).collect(), free, !geom.legacy);
+            Some(glyphs)
+        }).flatten();
         let mut note_delta = 0i32;
         let mut note_pending: Option<(i32, usize)> = None;
         let mut last_end: Option<i32> = None;
@@ -1038,10 +1053,12 @@ impl<'a> Printer<'a> {
                 left + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else {
                 // Spaces are as wide as they were made for the line.
-                let glyphs: Vec<Glyph> = piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
-                    let more = if g.space && k < cl.len() { from_points(pl.advs[k] - cl[k].adv) } else { 0.0 };
-                    Glyph { exact: g.exact + more, native: g.native + quire_place::stretch(more), space: g.space }
-                }).collect();
+                let glyphs: Vec<Glyph> = if let Some(shared) = &shared { shared[i].clone() } else {
+                    piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
+                        let more = if g.space { more(k) } else { 0.0 };
+                        Glyph { exact: g.exact + more, native: g.native + quire_place::stretch(more), space: g.space }
+                    }).collect()
+                };
                 let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
                 // (A tab stop counts from the column, not from the object's edge.)
