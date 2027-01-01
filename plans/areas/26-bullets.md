@@ -20,7 +20,7 @@ Numbering level, `w:lvlOverride`, numbering style, paragraph style through `w:nu
 ## Works together with
 Fonts (5), symbols (14), line height: a tall bullet makes its line taller (20), indents and tabs (18, 19), alignment (17), right-to-left (64), Asian fonts and the grid, hidden and deleted paragraphs, tracked changes, contents lists, borders around the item (22).
 
-27 one list with both kinds of level. Also 07, 09, 21, 28, 55, 70, as their entries say.
+27 one list with both kinds of level. Also 07, 09, 21, 28, 52, 55, 70, as their entries say.
 
 ## Extremes
 31 and 32 characters; a word, emoji, letter in another script, a mark without a base; 1 and 1638 pt; a picture 1 and 5,000 pixels wide, damaged, missing, EMF, animated; id of a picture that isn't there; `%1` in the text; an empty item; bullet wider than its indent; level 9.

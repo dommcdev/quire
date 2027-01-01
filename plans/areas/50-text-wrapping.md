@@ -43,7 +43,7 @@ Directly on the object. Insert and paste defaults in Word's options only decide 
 - Page-break rules (23): widows beside objects, keep with next.
 - Turned objects (51, 53), effects (54), groups (56): which box counts.
 - Right-to-left text (64), vertical text (63). Compatibility modes (2): five or more known differences before 15.
-- Also 29, 35, 43, 46, 49, 55, 65, 66, 68, 69, 70, as their entries say.
+- Also 29, 35, 43, 46, 49, 55, 57, 65, 66, 67, 68, 69, 70, as their entries say.
 
 ## Extremes
 - Gap of 359, 360, 361, 1439, 1440 twips and narrower than one letter; object as wide as, wider than, or outside the column; object half in the margin.
@@ -63,14 +63,14 @@ Directly on the object. Insert and paste defaults in Word's options only decide 
 4. How does Word pick the side for `largest` and when `left` or `right` has no room?
 5. How is an outline cut by a line, and when do tight and through differ?
 6. When does Word use the saved outline, and when its own? What about a missing one or a turned object?
-7. Where exactly do the parts of a line begin and end, and how is each aligned, justified and tabbed?
+7. Where exactly do the parts of a line begin and end, and how is each aligned, justified and tabbed? In right-to-left text, which part comes first? Do underline, highlight and borders cross the gap?
 8. How do several objects work together, and in which order are they placed?
 9. What is the first line below an object, and does space before or after count there?
 10. How do lists, hanging indents, borders, shading, line numbers and drop caps behave beside an object?
-11. How do tables, nested tables and floating tables react?
+11. When an object overlaps a table, a nested one or a floating one: does the table move aside or below, does text in its cells wrap, or do they overlap, in each mode?
 12. What happens if wrapping moves the anchor to another line, column or page?
-13. Does a header or footer object, or one in another column, a footnote or a text box push body text?
-14. What does `w:clear` do with each kind of object?
+13. Does a header or footer object, or one in another column, a footnote or a text box push body text? Does a body object push footnotes and their separator?
+14. Where does the next line start after each `w:clear`, beside objects left, right and centred, with each kind of wrapping, floating tables and frames?
 15. Which distances win when anchor and wrap element disagree, and what are they when absent?
 16. Does `wp:effectExtent` inside the wrap element count?
 17. Do widow and keep rules look at lines before or after wrapping?

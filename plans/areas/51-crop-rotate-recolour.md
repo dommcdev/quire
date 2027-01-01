@@ -49,7 +49,7 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 - 53 and 54: outline follows the crop shape; shadow of a transparent picture; 3-D turning; soft edges.
 - 56: turns and flips of groups add up, odd scales. 57: VML of the same picture. 69: preview of an embedded object.
 - Theme (25) for duotone; page background (43) seen through transparency.
-- Also 68, 70, as their entries say.
+- Also 67, 68, 70, as their entries say.
 
 ## Extremes
 - Crops of 0, 1 thousandth, under a pixel, 99.999%, 100%, over 100%, negative, mixed signs, one side only; of a picture 1 pixel wide.
@@ -77,4 +77,4 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 14. Which changes stop Word from keeping palettes, 1-bit or JPEG data?
 15. What do `a:tint`, `a:hsl`, `a:blur` and `a:fillOverlay` do inside `a:blip`, if anything?
 16. The same for `a:clrChange`, `a:clrRepl`, `a:alphaModFix` and the other `a:alpha…` changes?
-17. What do two or more changes give together, and where is each rounded?
+17. What do two changes give together, in both orders in the file (`a:lum` with `a:grayscl` or `a:duotone`, `a:clrChange` with `a:alphaModFix`, `a:grayscl` with `a:biLevel`), and is each result rounded to 8 bits?

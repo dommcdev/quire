@@ -5,7 +5,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 
 ## Settings
 **Shapes:** `v:shape` `type`, `v:shapetype` (`o:master`), `v:rect`, `v:roundrect` `arcsize` (absent 0.2), `v:oval`, `v:line` `from` `to`, `v:polyline` `points`, `v:curve` `from` `control1` `control2` `to`, `v:arc` `startangle` (0) `endangle` (90), `v:image` `src`, `v:group`, `v:background` `fill` `fillcolor` `o:targetscreensize` (page background, 43).
-- Each: `id`, `o:spid`, `o:spt` (built-in kind, 0 to 203: 1 rectangle, 2 rounded, 3 ellipse, 20 line, 75 picture, 136 to 175 WordArt, 202 text box), `class`, `coordsize`, `coordorigin`, `path`, `adj` (up to 8 numbers, some may be empty), `style` (49, 55), `print` (absent = true), `o:connectortype` (none, straight, elbow, curved), `o:bwmode`, `o:bwpure`, `o:bwnormal` (color, auto, grayScale, lightGrayScale, inverseGray, grayOutline, highContrast, black, white, undrawn, blackTextAndLines), `o:clip`, `o:cliptowrap`, `o:preferrelative`, `o:bullet`, `o:userdrawn`, `o:userhidden`, `o:oned`, `o:gfxdata`, `equationxml` (an equation saved for older versions, 66).
+- Each: `id`, `o:spid`, `o:spt` (built-in kind, 0 to 202: 1 rectangle, 2 rounded, 3 ellipse, 20 line, 75 picture, 136 to 175 WordArt, 202 text box), `class`, `coordsize`, `coordorigin`, `path`, `adj` (up to 8 numbers, some may be empty), `style` (49, 55), `print` (absent = true), `o:connectortype` (none, straight, elbow, curved), `o:bwmode`, `o:bwpure`, `o:bwnormal` (color, auto, grayScale, lightGrayScale, inverseGray, grayOutline, highContrast, black, white, undrawn, blackTextAndLines), `o:clip`, `o:cliptowrap`, `o:preferrelative`, `o:bullet`, `o:userdrawn`, `o:userhidden`, `o:oned`, `o:gfxdata`, `equationxml` (an equation saved for older versions, 66).
 - `o:insetmode`: auto, custom. Older diagrams: `o:dgmlayout`, `o:dgmnodekind`, `o:dgmlayoutmru`, `editas` (68).
 
 **Path**, `v:path` `v`, or the shape's `path`: commands m, l, c, x, e, t, r, v, nf, ns, ae, al, at, ar, wa, wr, qx, qy, qb, and Office's editing commands ha to hi; numbers, `@n` and empty values. `limo` (stretch point), `textboxrect`, `fillok`, `strokeok`, `shadowok`, `arrowok`, `gradientshapeok`, `textpathok`, `insetpenok`, `o:extrusionok`, `o:connecttype`, `o:connectlocs`, `o:connectangles`. `o:clippath` `o:v`.
@@ -61,7 +61,7 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 - Shadow and transparency in the PDF (54); pictures washed out (51); picture compression (52).
 - Modes (2): in mode 15 text effects and old WordArt coexist. `mc:AlternateContent` (53).
 - Rules: paragraph indents, cells, columns, line spacing.
-- Also 13, 58, 67, 69, 70, as their entries say.
+- 48 old pictures and rules in the line. 50 the old form's own wrap settings and outline. 22 shading hides the watermark; borders and indents beside a rule. Also 13, 55, 56, 58, 66, 67, 69, 70, as their entries say.
 
 ## Extremes
 - Every old WordArt kind with 1 letter, a long line, several lines, empty `string`, letters without outline (bitmap fonts, emoji), a missing font.
@@ -89,7 +89,7 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 12. Which pages and sections show the watermark, over what, and how is half transparency written?
 13. How wide, high, and where is a rule for each `o:hr*` setting; what line height does it take, and which colours does its shaded form use?
 14. What do `v:background` and `print` do on paper? For `o:bwmode` and `o:bwpure` see [51](51-crop-rotate-recolour.md), question 11.
-15. What wins when attributes and child elements disagree?
+15. Which value wins when they disagree: `filled`, `fillcolor`, `stroked`, `strokecolor`, `strokeweight`, `path` on the shape or those of `v:fill`, `v:stroke`, `v:path`; `style` or `w10:wrap` `anchorx` `anchory`?
 16. Does `o:callout` change a callout's shape on opening?
 17. When are `o:shapedefaults` used for shapes in the file?
 18. Does `o:diagram`, `o:rules` or `o:tableproperties` change the saved shapes?
@@ -97,3 +97,4 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 20. What do `fitpath`, `fitshape`, `trim`, `xscale`, reversed, turned and same-height letters change in old WordArt?
 21. Which twin is printed when `o:spid`, `com14:compatSp` or `comp:legacyDrawing` tie two copies together, and what do two shapes with one `o:spid` give?
 22. Do `o:lock` `text` and `shapetype` change how WordArt is drawn?
+23. Do underline, strikethrough, highlight and shading follow the bend of warped text?

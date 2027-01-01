@@ -61,21 +61,21 @@ Directly on the object; VML shape type (`v:shapetype`); document defaults for VM
 - Both `wp:align` and `wp:posOffset`; neither; `simplePos` true with other values; `wp14:` percentages without fallback; the same object in VML and DrawingML at different places.
 
 ## Questions for step 2
-1. For every reference and mode: where does it begin, how long is it, and how do column, indent, gutter, direction and mirrored margins change it?
+1. For every reference and mode: where does it begin, how long is it, and how do column, indent, gutter, direction and mirrored margins change it? Whose margins and columns count when two sections share the page?
 2. How are offsets, alignments and percentages rounded, across and down, in DrawingML, VML and `.doc`?
 3. Which box is placed: `wp:extent`, with `wp:effectExtent`, or the turned or outlined one?
 4. What are `character` and `line` when the anchor is first, last, after a picture, in a hidden or empty paragraph, or in right-to-left text?
 5. How do inside and outside work on odd and even pages, with and without mirrored margins, down the page too?
 6. How are relative sizes worked out and rounded, do they keep proportions, and do turned objects swap them?
 7. Does `simplePos` ever count?
-8. In a cell, what does each reference mean with `layoutInCell` on and off, per mode, and does the row grow?
-9. How does Word separate objects with `allowOverlap` off: who moves, where to, by how much, when there's no room, against objects of another kind or floating tables?
+8. In a cell, what does each reference mean with `layoutInCell` on and off, per mode, and in right-to-left tables, and does the row grow?
+9. How does Word separate objects with `allowOverlap` off: who moves, where to, by how much, when there's no room, against objects of another kind or floating tables? Also one in the body against one in the header, or one in front of the text against one behind it?
 10. Which objects does Word push back onto the page, and in which modes?
 11. Which page gets an object whose anchor line moves because of the object itself?
 12. In which order are all objects, text, shading, borders, headers and page borders painted, and how are ties settled?
 13. What does `hidden` on `wp:anchor`, `wp:docPr` and VML `visibility` do to drawing, wrapping and room?
 14. When DrawingML, its VML fallback and `o:gfxdata` disagree, which one is used?
-15. Are objects in headers, notes, comments and text boxes placed by the same rules?
+15. Where do objects anchored in headers, footers, notes, comments and text boxes stand for each reference? Does Word drop or move any of them?
 16. What does `w:printBodyTextBeforeHeader` change?
 17. Which objects beyond the page are left out of the PDF, and which are cut?
 18. What place does an object get when its paragraph lies in a split row, a repeated header row, or a continued footnote?

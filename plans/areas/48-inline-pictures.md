@@ -9,13 +9,13 @@ Documents: 27.6% have an inline picture, 1.1% an inline group, 0.9% an inline sh
 - Size of the picture itself, `a:xfrm` > `a:ext` `cx` `cy` in `pic:spPr`: may differ from `wp:extent`, or be absent.
 - Room for effects, `wp:effectExtent` `l` `t` `r` `b`: EMU, may be negative; absent = 0. Added to the size (MS-OI29500).
 - Distance from text, `wp:inline` `distT` `distB` `distL` `distR`: EMU, absent = 0. Written by Word for inline objects although the dialog greys them out.
-- Kind of object, `a:graphicData` `uri`: picture, chart, chartex, diagram, lockedCanvas, wordprocessingShape, wordprocessingGroup, wordprocessingCanvas, ink, table, or one Word doesn't know.
+- Kind of object, `a:graphicData` `uri`: picture, chart, chartex, diagram, lockedCanvas, wordprocessingShape, wordprocessingGroup, wordprocessingCanvas, ink, 3-D model, table, or one Word doesn't know.
 - Picture data, `a:blip` `r:embed`, `r:link`, `cstate` (see 52). Both, one, neither, or a broken link.
 - `pic:blipFill` `rotWithShape`; `pic:nvPicPr`, `pic:cNvPr`, `wp:docPr`: `id` (0 or above 2147483646: Word doesn't open the file), `hidden` (true, false).
 - An `mc:AlternateContent` around it: Word takes the first `mc:Choice` it understands, else `mc:Fallback`.
 
 **VML** (`w:pict` or `w:object` > `v:shape`, `v:rect`, `v:image` …, `v:imagedata`)
-- `style`: `width`, `height` in pt, in, cm, mm, pc, px or EMU (no unit); `position:static` or none means inline; `mso-position-horizontal-relative:char` with `mso-position-vertical-relative:line` is how Word writes an inline group or canvas. Percent, em, ex and `auto` are not supported.
+- `style`: `width`, `height` in pt, in, cm, mm, pc, px or EMU; without a unit pixels in the standard, and in a group the group's own units; `position:static` or none means inline; `mso-position-horizontal-relative:char` with `mso-position-vertical-relative:line` is how Word writes an inline group or canvas. Percent, em, ex and `auto` are not supported.
 - Own size for objects: `w:dxaOrig`, `w:dyaOrig` in twips (69).
 - Border around an inline picture: `w10:bordertop`, `w10:borderleft`, `w10:borderbottom`, `w10:borderright` (type `w10:CT_Border/`) with `type`, `width` (eighths of a point), `shadow`, and the colours `o:bordertopcolor`, `o:borderleftcolor`, `o:borderbottomcolor`, `o:borderrightcolor`. Types: none, single, thick, double, hairline, dot, dash, dotDash, dashDotDot, triple, thinThickSmall, thickThinSmall, thickBetweenThinSmall, thinThick, thickThin, thickBetweenThin, thinThickLarge, thickThinLarge, thickBetweenThinLarge, wave, doubleWave, dashedSmall, dashDotStroked, threeDEmboss, threeDEngrave, HTMLOutset, HTMLInset.
 - `w10:anchorlock`: Word writes it on inline groups, canvases and some objects.
@@ -44,7 +44,7 @@ Directly, or as old VML. Table cells, text boxes, headers, footers, footnotes, e
 - Text boxes (55): cut at the sides. Columns (42): cut or not at the next column. Keep together and page ends (23): a picture taller than the page.
 - Tracked changes (61): an inserted or deleted picture, and its outline in the margin view.
 - Compatibility modes (2): the height rule changed in 15. Layout options (3).
-- Also 07, 35, 52, 56, 58, 60, 67, 68, 69, 70, as their entries say.
+- 64 pictures in right-to-left lines. Also 07, 14, 35, 41, 47, 52, 56, 57, 58, 60, 67, 68, 69, 70, as their entries say.
 
 ## Extremes
 - Size 0 in one or both directions, 1 EMU, just under and over a whole twip and a half dot, larger than 22 in, over 32767 and 65535 twips.
@@ -66,10 +66,10 @@ Directly, or as old VML. Table cells, text boxes, headers, footers, footnotes, e
 6. How much of a picture shows in a line of exact height, and over what does it lie?
 7. Where may a line break next to a picture, and what happens to spaces there?
 8. What does a picture wider or higher than its room do in the body, a column, a cell, a text box, a header and a note? Which of them cut it, and where exactly?
-9. How do `w:position`, `w:vertAlign`, run borders, shading, highlight and underline treat a picture?
+9. How do `w:position`, `w:vertAlign`, run borders, shading, highlight and underline treat a picture? Does a link around it underline it?
 10. How are `w10:` and run borders around a picture drawn: inside or outside its size, and do they take room?
 11. What is printed for a missing, damaged, blocked or unknown picture, in which size, with which text?
-12. Do inline charts, groups, canvases, text boxes, ink and objects follow the same rules?
+12. Do inline charts, groups, canvases, text boxes, ink, objects and 3-D models take the same room and line height as a picture of the same `wp:extent` and `wp:effectExtent`, for every spacing rule?
 13. Which copy does Word take ([02](02-compatibility-modes.md), question 5), and when is `a:graphicData` with an unknown `uri` skipped?
 14. Does a hidden picture (`hidden`, `w:vanish`) keep any room?
 15. How does a picture count in a justified line, after each kind of tab, and in character-grid lines?

@@ -47,7 +47,7 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 - Size, place, wrapping (48, 49, 50); groups (56). Theme fonts and colours (25). Fonts missing (4).
 - Pictures in points (51, 52); effects and 3-D on many shapes (54).
 - Right-to-left and East Asian text (63, 64). Modes (2): 11 saves a picture instead.
-- 53 shapes and their text room. 55 the same insets and places for text. Also 05, as their entries say.
+- 53 shapes and their text room. 55 the same insets and places for text. Also 05, 66, as their entries say.
 
 ## Extremes
 - No points, one, hundreds; empty text, very long words, many levels; deeper than the layout shows.
@@ -68,7 +68,7 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 7. How are bullets, numbers, tabs, indents and levels placed, and how is every `a:buAutoNum` kind written?
 8. Which settings of drawing text does Word ignore (columns, overflow, `kumimoji`, `normalizeH`, `hangingPunct`, `eaLnBrk`)?
 9. How does text size fit its shape, and is it saved or worked out?
-10. For each of the ten methods: how do constraints, rules and parameters give places and sizes?
+10. For each of the ten methods, without `dsp:drawing`: which places, sizes and common letter size come from its parameters, and how do constraints and rules change them?
 11. How do colour and style parts give each shape its look when laid out again?
 12. Do `dgm:bg` and `dgm:whole` print?
 13. Is placeholder text or an empty picture point ever printed?

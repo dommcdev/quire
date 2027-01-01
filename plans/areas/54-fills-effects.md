@@ -52,7 +52,7 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 - Lines (53): gradients along lines; dash and arrowheads under shadows; path `lighten`, `darken`.
 - Size and place (49): is the frame enlarged? Wrapping (50). Objects cut at cells or page.
 - High dpi, page size, and everything below that shows through.
-- 41 half-transparent watermarks in headers. Also 13, 43, 48, 67, 68, 70, as their entries say.
+- 41 half-transparent watermarks in headers. Also 13, 43, 48, 67, 68, 69, 70, as their entries say.
 
 ## Extremes
 - Alpha 0%, 50%, 100% on fill, line, stops, shadow; many layers.
@@ -61,18 +61,18 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 - Lines and pictures without area; empty text; free forms with holes; shape of 1 pt and of a whole page.
 - Every effect together; group effect and child effect; effect on inline object, in a cell, at the page edge, in the header behind text.
 - Unknown scheme colour, `phClr` without style, missing theme, system colours other than saved.
-- 3-D with turning only, no depth; text in it; fov 0 and 180°.
+- 3-D with turning only, no depth; text in it; fov 0 and 180°; parts of a turned group at different `z`; a bevel wider than half the shape; `a:backdrop`.
 - Modes 15 to 11; DrawingML against VML fallback, which has fewer effects.
 
 ## Questions for step 2
 1. What colour does Word print for every kind of colour, and for each change alone, at all values?
 2. How do pairs and chains of changes combine and round, and does their order matter?
 3. Does `sysClr` use `val` or `lastClr`? What do unknown names give?
-4. How is a linear gradient drawn: ends, angle with `scaled` on and off, stops, number of steps, colour space?
+4. How is a linear gradient drawn: ends, angle with `scaled` on and off, stops, number of steps, colour space, and in turned and mirrored shapes with each `rotWithShape`?
 5. And `circle`, `rect` and `shape` gradients, with each `a:fillToRect`, `a:tileRect`, `flip` and `rotWithShape`?
 6. What is the picture, size, origin and resolution of every pattern?
 7. Where do tiles start and how large are they, for each alignment, mirror, offset, scale and resolution?
-8. How is transparency written for fills, lines, gradients, patterns and pictures?
+8. How is transparency written for fills, lines, gradients, patterns and pictures? Does the fill show through the inner half of a half-transparent line?
 9. What exactly is drawn for an outer shadow: shape, offset, blur, resolution, colour, clip under the shape?
 10. The same for inner shadow and each `a:prstShdw`?
 11. When does an effect turn vectors or text into pixels, at which resolution, and which area?
@@ -83,10 +83,10 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 16. Which effect lands on text, and when?
 17. How do theme fills and effects work with `phClr`, and which `idx` values are allowed?
 18. How does a fill run across a group with `a:grpFill`?
-19. Does `a14:shadowObscured` matter?
+19. Does the shadow show through a shape without fill or with a half-transparent one, for `a14:shadowObscured` on, off and absent?
 20. Does export to PDF/A or printing change any of this?
 21. What is drawn for glow, soft edge and blur, with which falloff?
 22. What is drawn for a reflection, and for `a:fillOverlay`?
-23. How do light and material colour a surface?
+23. Which colours do front, bevel and sides of a shape get, for each light, direction and material?
 24. How do bevel, contour and depth look, for each kind and size?
 25. Does a switched-off line, fill or effect still take room, move text or wrapping, or show in older modes?

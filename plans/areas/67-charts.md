@@ -12,8 +12,8 @@ True or false settings: absent element = often false, element without `val` = tr
 - Link: `c:chart` `r:id` or `cx:chart` `r:id` in `a:graphicData`; `c:chartSpace` > `c:chart` > `c:plotArea`.
 - `c:style` 1 to 48 (absent 2), `c14:style` 101 to 148; style and colour parts (O). `c:roundedCorners` (absent: the schema says true, Office writes it), `c:date1904`, `c:lang`, `c:clrMapOvr` (`bg1`, `tx1`, `bg2`, `tx2`, `accent1` to `accent6`: accent1, accent2, accent3, accent4, accent5, accent6, `hlink`, `folHlink`).
 - `c:spPr` on the chart, `c:plotArea`, walls, axes and each part (also `c14:spPr`, `c15:spPr`, `c16:spPr` in extensions) with `bwMode`: fill, line, effects.
-- `c:plotVisOnly`, `c:dispBlanksAs` (span, gap, zero; absent = zero), `c16r3:dispNaAsBlank` in `c16r3:dataDisplayOptions16`, `c:autoTitleDeleted`, `c:showDLblsOverMax`.
-- Layout, `c:layout` (also `c15:layout`) > `c:manualLayout`: `c:layoutTarget` (inner, outer), `c:xMode`, `c:yMode`, `c:wMode`, `c:hMode` (edge, factor), `c:x`, `c:y`, `c:w`, `c:h`. Over 1 or below 0: Office ignores the whole `c:manualLayout`. `c:w` and `c:h` don't count for titles and labels.
+- `c:plotVisOnly`, `c:dispBlanksAs` (span, gap, zero; absent = zero in the standard; a kind that can't do what's asked uses its own default: zero for 3-D areas and for stacked areas and lines, else gap), `c16r3:dispNaAsBlank` in `c16r3:dataDisplayOptions16`, `c:autoTitleDeleted`, `c:showDLblsOverMax`.
+- Layout, `c:layout` (also `c15:layout`) > `c:manualLayout`: `c:layoutTarget` (inner, outer), `c:xMode`, `c:yMode`, `c:wMode`, `c:hMode` (edge, factor), `c:x`, `c:y`, `c:w`, `c:h`. `c:x` or `c:y` over 1, below 0 with `edge`, or below −1 with `factor`: Office ignores the whole `c:manualLayout`. `c:w` and `c:h` don't count for titles and labels.
 - `c:printSettings` (`c:headerFooter` `alignWithMargins` `differentOddEven` `differentFirst` with `c:oddHeader` and the like, `c:pageMargins`, `c:pageSetup` `paperSize` `paperHeight` `paperWidth` `orientation` `blackAndWhite` `draft` …) is Excel's. `c:protection`, `c14:sketchOptions`, (`c14:inSketchMode`, `c14:showSketchBtn`), pivot buttons (`c14:pivotOptions` with `c14:dropZoneFilter`, `c14:dropZoneCategories`, `c14:dropZoneData`, `c14:dropZoneSeries`, `c14:dropZonesVisible`; `c16:pivotOptions16` with `c16:showExpandCollapseFieldButtons`) are shown only while editing in Excel: do pivot charts pasted into Word show field buttons?
 - `c:pivotSource` > `c:name`, `c:fmtId` and `c:pivotFmts` > `c:pivotFmt`: formats for pivot charts; also `c15:pivotSource`.
 - `c:externalData` `r:id` > `c:autoUpdate`; `c:userShapes` (P).
@@ -129,12 +129,12 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 - Fills, effects, lines (53, 54), pictures in bars (52), WordArt in titles (57).
 - Embedded workbook (69): never read? Preview picture of old chart objects.
 - Modes (2): a file without `mc:AlternateContent`, charts of `.doc` (OLE objects).
-- Also 05, as their entries say.
+- 50 text around a chart. 51 cropped and recoloured pictures in bars and shapes. Also 05, 66, as their entries say.
 
 ## Extremes
 - No series, no values, one point, one category, 255 series, 32000 points, all equal, all 0, all negative, very large and tiny, missing in the middle, `#N/A`, text as number.
 - Chart of 1 cm, of a page; labels longer than the chart; 100 categories; multi-level categories of 3 to 4 levels.
-- Min above max, steps larger than the range or thousands of steps, log axis with 0 or negative values, reversed, axes crossing outside.
+- Min above max, steps larger than the range or thousands of steps, log axis with 0 or negative values, a date axis with days 0 to 61 (Excel counts a 29 February 1900) and with `c:date1904`, reversed, axes crossing outside.
 - Combined kinds on two axes: each pair that Word allows. Stacked with negative values. 100% with a sum of 0.
 - Pie with one slice, zero slices, negative values, hundreds; doughnut with ten rings.
 - Every element deleted; manual layout partly given, overlapping, outside.
@@ -158,7 +158,7 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 
 **Series (B, D, G to L)**
 10. Which colours, lines and markers do series and points get, for each style, number of series and `c:varyColors`?
-11. What do blanks, `#N/A`, hidden and filtered data do in every kind?
+11. What do blanks, `#N/A`, hidden and filtered data do in every kind, for each `c:dispBlanksAs` and without it?
 12. How are bars spaced and stacked, with gap, overlap, secondary axes, and negative values?
 13. How are smoothed lines, areas, drop lines, high-low lines and up/down bars drawn?
 14. How large is a pie, how do slices move, where do labels and leader lines go?
@@ -174,7 +174,7 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 22. What projection, size, light and colours do 3-D charts use, and is the result vector or pixels?
 
 **Newer kinds (N)**
-23. Does the reference Word draw all eight? How are histogram, Pareto, box and whisker laid out?
+23. Does the reference Word draw all eight? Histogram and Pareto: how many bins, how wide, which end is closed, where is the total line? Box and whisker: quartiles for each `quartileMethod`, whisker ends, outliers, mean?
 24. What is printed for a map without a network, and when is `fallbackImg` or the fallback used?
 
 **Styles and shapes (O, P)**
@@ -185,5 +185,6 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 29. What does Word do with extensions it doesn't know, and with a fallback ([02](02-compatibility-modes.md), question 5)?
 30. How are error bars computed and drawn?
 31. How are picture fills stretched and stacked?
-32. How are treemap and sunburst laid out and labelled?
-33. How are waterfall, funnel and map laid out?
+32. Where are the tiles of a treemap and the rings of a sunburst, in which order, with zero, negative and missing values? Which labels are cut or dropped, for each `cx:parentLabelLayout`?
+33. Where do bars, connecting lines and labels of waterfall and funnel stand, with subtotals and negative values? Which shapes and colours does a map get for each projection, region and colour scale?
+34. What does `c:showDLblsOverMax` do with the label of a point above `c:max` or below `c:min`?

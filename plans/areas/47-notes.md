@@ -40,7 +40,7 @@ Document settings and sections. Look comes from the styles "footnote text", "foo
 ## Works together with
 - [40](40-sections-breaks.md) shared pages; `w:type` continuous. [42](42-columns.md) note columns. [41](41-headers-footers.md) footers above which notes stand. [46](46-page-vertical-alignment.md). [45](45-line-grid.md). [35](35-tables-across-pages.md) references in cells, header rows. [37](37-floating-tables.md), 24, 49, 50 objects near the bottom and inside notes. 20, 21, 23 spacing and keeping together in notes. 8 raised marks. [43](43-page-borders-background.md). [44](44-line-numbers.md). [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md) `NOTEREF`, `FTNREF`. [61](61-tracked-changes-comments.md). 64.
 - 2, 3: `footnoteLayoutLikeWW8` (6%), `uiCompat97To2003`, `layoutTableRowsApart`, modes.
-- Also 14, 16, 25, 29, 39, 55, 63, 66, 70, as their entries say.
+- 48 a picture taller than the room for notes. Also 14, 16, 25, 29, 39, 55, 63, 66, 70, as their entries say.
 
 ## Extremes
 - Reference on the last line; ten notes on one line; one note longer than a page, than three pages; notes longer than the text; note with a table, a picture taller than the page, an equation, a list.

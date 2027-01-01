@@ -30,7 +30,7 @@ Direct, paragraph style, defaults, table style with conditions. Each side is inh
 ## Works together with
 Indents, first line and hanging (18), space before and after (21), line height (20), neighbours, lists (27), tabs (19), alignment (17), page ends and keeping together (23), columns (42), frames and drop caps (24), floating objects beside the box (50), cells (30), right-to-left (64), mirrored pages, grid (45), automatic colour of text (11).
 
-Also 12, 26, 29, 32, 33, 35, 37, 38, 43, 46, 49, 61, as their entries say.
+Also 12, 26, 29, 32, 33, 35, 37, 38, 43, 46, 49, 57, 61, as their entries say.
 
 ## Extremes
 Box taller than a page; widest line with largest distance; sizes 0, 1, 97, 255 and distances 32, 100; narrower than a word; past the paper's edge; left and right indent crossed; only `w:between`; `nil` with size and space; an empty `w:pBdr`; between equal boxes: page, column and section breaks, a table, a hidden paragraph, a content control; exact lines of 1 pt; in cell, rows of exact height, turned cell, box, frame, header, footer, note, comment, column, with line numbers; text of 2 and 72 pt.
