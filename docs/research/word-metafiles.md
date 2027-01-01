@@ -43,3 +43,36 @@ statefulness is not reproduced. Those documents still stay pictures for other re
 width and other faults remain), so this rule is checked against Word's numbers, not by documents
 turning exact.
 
+## WMF: the box and the grid, measured so far (issue #6, third part)
+
+Not built. This is what Word's stored PDFs of the six named documents show, written down before
+building, as the issue asks. `cc41c632d154` has no WMF in it (its previews are EMF), so the
+evidence is five documents: three of equations (`038d2bfec4fc`, `5085b43d990e`,
+`tdf138465min`) and two of form controls (`b456d9ec71b8`, `activex_checkbox`).
+
+- **The form is a form**, as with EMF: a `Meta` XObject whose matrix maps its box to 72 pt
+  square, placed on the page by a matrix in inches of the picture's box in the document
+  (174 × 35.25 pt of style is `2.4167 … 0.49028 cm`). Text inside is text (`Tf`/`Tm`/`TJ`), lines
+  are strokes, and a bitmap inside is an image.
+- **The box is a little larger than the placeable header's size.** An equation of 5568 × 1120
+  units at 2304 to the inch (174 × 35 pt) gets a box of 174.92 × 36.057 pt; the checkbox of
+  163 × 68 at 96 to the inch (122.25 × 51 pt) gets 122.89 × 51.706 pt; the controls of 71 × 24
+  at 96 (53.25 × 18 pt) get 54.053 × 18.78 pt. The excess is 0.6–1.1 pt each way and is not yet
+  a formula: it is not one logical unit (0.03125 pt in the equations, 0.75 pt in the controls),
+  and not a constant either.
+- **Places scale by the placeable inch, then some.** In the checkbox, text at logical x = 18 is
+  at 13.563 pt in the form, which is 18 × 122.89/163: the form's width over the placeable width,
+  not 72/96. Its font of height 15 is 11.39 pt, which is 15 × 51.706/68, the same with the
+  heights. In an equation, a line from logical (64, 552) to (615, 552) of a 5568 × 1120 window
+  is `2.01 18.125 m 19.35 18.125 l` in a form 174.92 × 36.057 pt: across, 64 and 615 scale by
+  about 174.92/5568 with a small offset; down, 552 from the top lands 17.93 pt from the top,
+  a little more than 552 × 36.057/1120 = 17.77 pt. So there is an offset or a different window
+  than the placeable box, not yet pinned down.
+- **Pens and fonts don't scale plainly.** The equations' pen is 0.50856 pt wide in form after
+  form, whatever the picture's size on the page; a font of height 470 logical units is 15.257 pt
+  with its text squeezed to 0.73759 across, where 470 units at 2304 to the inch is 14.69 pt.
+  Which records set these (the window and viewport extents, the map mode, the font's width) is
+  the next thing to measure, with prints made for the purpose rather than fitted to these.
+
+Until the box and the offset are rules, WMF previews stay pictures: a drawing that's only partly
+right is worse than a picture.
