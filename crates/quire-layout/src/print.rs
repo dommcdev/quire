@@ -353,9 +353,26 @@ impl RuleGrid {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum CutJoin {
+    None,
+    Inside,
+    Outside(Rgb),
+}
+
+impl CutJoin {
+    fn colors(self, across: Rgb) -> impl Iterator<Item = Rgb> {
+        match self {
+            Self::None => [None, None],
+            Self::Inside => [Some(across), None],
+            Self::Outside(side) => [Some(side), Some(across)],
+        }.into_iter().flatten()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
     Join { columns: RuleGrid, corner: bool },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
@@ -367,14 +384,14 @@ impl Rule {
     pub fn bars(self, x: f32, y: f32, w: f32, h: f32, color: Rgb, mut draw: impl FnMut(Bar)) {
         // Like text indents, grid offsets round separately from the column
         // margin (1417 + 5 twips prints at 590 + 2, not 593).
-        let mut bar = |l, r, t, b| {
+        let mut bar = |l, r, t, b, color| {
             if l < r && t < b {
                 draw(Bar { edges: [l, r, t, b], color });
             }
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, open_left, top_corners } => {
+            Self::Across { columns, left, right, bottom, open_left, top_corners, cut_joins } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
@@ -384,6 +401,12 @@ impl Rule {
                 let inner_left = l + left / 2 - if open_left { 6 } else { 0 };
                 let outer_left = inner_left - left;
                 let inner_right = r - (right + 1) / 2;
+                // At a page cut, equal single strokes use the same junction
+                // as a table edge: horizontal across the inside seam, and
+                // side then horizontal in each outside corner.
+                for c in cut_joins[0].colors(color) {
+                    bar(outer_left, inner_left, t, b, c);
+                }
                 // At an outside top corner of unequal single strokes, Word
                 // uses the horizontal ink. When a layout dot remains unpainted,
                 // it emits the left piece separately (ordinary-joins-024).
@@ -391,30 +414,33 @@ impl Rule {
                     outer_left
                 } else {
                     if top_corners[0] {
-                        bar(outer_left, inner_left, t, b);
+                        bar(outer_left, inner_left, t, b, color);
                     }
                     inner_left
                 };
-                bar(start, inner_right, t, b);
+                bar(start, inner_right, t, b, color);
                 if top_corners[1] {
-                    bar(inner_right, inner_right + right, t, b);
+                    bar(inner_right, inner_right + right, t, b, color);
+                }
+                for c in cut_joins[1].colors(color) {
+                    bar(inner_right, inner_right + right, t, b, c);
                 }
             }
             Self::Join { columns, corner } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let t = dot(y);
-                bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h));
-                bar(l, l + ink(w), t, t + ink(h));
+                bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h), color);
+                bar(l, l + ink(w), t, t + ink(h), color);
             }
             Self::Down { columns, top, bottom, corner } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
                 let r = l + ink(w);
                 let (t, b) = (dot(y), dot(y + h));
                 let start = t + dot(top);
-                bar(l, r, start, b - ink(bottom));
-                bar(l, r, b - ink(bottom), b);
+                bar(l, r, start, b - ink(bottom), color);
+                bar(l, r, b - ink(bottom), b, color);
                 if corner {
-                    bar(l, r, b - ink(bottom), b);
+                    bar(l, r, b - ink(bottom), b, color);
                 }
             }
             Self::Bands { offset, stroke, count, horizontal } => {
@@ -426,14 +452,14 @@ impl Rule {
                     let (l, r) = (origin + grid(offset), origin + grid(offset + w));
                     for i in 0..count {
                         let t = dot(y) + 2 * stroke * i;
-                        bar(l, r, t, t + stroke);
+                        bar(l, r, t, t + stroke, color);
                     }
                 } else {
                     let centre = dot(x + w / 2.0 - offset) + grid(offset);
                     let left = centre - ((2 * count - 1) * stroke + 1) / 2;
                     for i in (0..count).rev() {
                         let l = left + 2 * stroke * i;
-                        bar(l, l + stroke, dot(y), dot(y + h));
+                        bar(l, l + stroke, dot(y), dot(y + h), color);
                     }
                 }
             }

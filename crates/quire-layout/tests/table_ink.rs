@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use quire_layout::print::{Rule, RuleGrid};
+use quire_layout::print::{CutJoin, Rule, RuleGrid};
 use quire_layout::{Engine, Item};
 use quire_model::*;
 use quire_place::pdf::Page;
@@ -39,6 +39,7 @@ fn single_borders_on_letter() {
             bottom: false,
             open_left: false,
             top_corners: [false; 2],
+            cut_joins: [CutJoin::None; 2],
         },
         72.25,
         120.0,
@@ -292,6 +293,73 @@ fn continued_cell_joins_the_neighbours_top_stroke() {
         }
     }
     assert_eq!(row_top, [[600, 1598, 4], [1598, 1602, 4]]);
+}
+
+#[test]
+fn cut_table_restarts_with_joined_corners() {
+    // Word page-cut-15-between-4-4-2, page 2. The opening border
+    // covers the inner seam once and the two outside corners twice.
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).compat_mode = 15;
+    let section = Arc::make_mut(&mut doc.final_section);
+    section.margin_top = 1417;
+    section.margin_bottom = 12430;
+    let mut table = Table::new(4, 2, 6000, Arc::default());
+    table.grid = vec![3000, 3000];
+    table.props.fixed_layout = true;
+    table.props.width = TblWidth {
+        w: 6000,
+        kind: WidthType::Dxa,
+    };
+    let red = Rgb(0xAA0000);
+    let blue = Rgb(0x0000AA);
+    let side = Some(Border::single(4, blue));
+    let across = Some(Border::single(4, red));
+    table.props.borders = Some(Borders {
+        top: across,
+        bottom: across,
+        left: side,
+        right: side,
+        between: Some(Border::single(8, Rgb(0x00AA00))),
+        inside_v: side,
+        ..Default::default()
+    });
+    for row in &mut table.rows {
+        row.props.height = Some((801, HeightRule::Exact));
+    }
+    doc.body = vec![Block::Table(Arc::new(table))];
+    let layout = Engine::new().layout(&doc);
+    let mut opening = Vec::new();
+    for it in &layout.pages[1].items {
+        if let Item::Line {
+            x,
+            y,
+            w,
+            h,
+            style: rule @ Rule::Across { .. },
+            color,
+            ..
+        } = it
+        {
+            rule.bars(*x, *y, *w, *h, *color, |bar| {
+                if bar.edges[2] == 590 {
+                    opening.push((bar.edges, bar.color));
+                }
+            });
+        }
+    }
+    assert_eq!(
+        opening,
+        [
+            ([600, 604, 590, 594], blue),
+            ([600, 604, 590, 594], red),
+            ([604, 1850, 590, 594], red),
+            ([1850, 1854, 590, 594], red),
+            ([1854, 3100, 590, 594], red),
+            ([3100, 3104, 590, 594], blue),
+            ([3100, 3104, 590, 594], red),
+        ]
+    );
 }
 
 #[test]

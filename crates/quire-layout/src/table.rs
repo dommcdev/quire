@@ -8,7 +8,7 @@ use quire_place::snap_points;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label, content_widths};
-use crate::print::{CellShade, Rule, RuleFloat, RuleGrid};
+use crate::print::{CellShade, CutJoin, Rule, RuleFloat, RuleGrid};
 use crate::{Engine, Item};
 
 #[derive(Clone)]
@@ -1802,6 +1802,27 @@ fn layout_table_inner(
                             Rule::Plain(style)
                         } else if horizontal {
                             let (l, r) = if rtl { (right, left) } else { (left, right) };
+                            let mut cut_joins = [CutJoin::None; 2];
+                            if !rtl && k >= own_tops + 3 && b.style == BorderStyle::Single && b.size > 0 {
+                                let matching = |side: Option<Border>| side.filter(|s| s.style == b.style && s.size == b.size);
+                                if let Some(side) = matching(l) {
+                                    if let Some(prev) = left_cell {
+                                        let prev_edge = if k == own_tops + 3 {
+                                            prev.borders.top.or(borders.top)
+                                        } else {
+                                            prev.borders.bottom.or(borders.bottom)
+                                        };
+                                        if matching(prev_edge).is_some_and(|p| rgb(p.color) == color) {
+                                            cut_joins[0] = CutJoin::Inside;
+                                        }
+                                    } else {
+                                        cut_joins[0] = CutJoin::Outside(rgb(side.color));
+                                    }
+                                }
+                                if right_cell.is_none() && let Some(side) = matching(r) {
+                                    cut_joins[1] = CutJoin::Outside(rgb(side.color));
+                                }
+                            }
                             Rule::Across {
                                 columns: columns(from),
                                 left: if from == x0 { edge_w(l) } else { 0.0 },
@@ -1809,6 +1830,7 @@ fn layout_table_inner(
                                 bottom: k == own_tops || k == own_tops + 4,
                                 open_left: k == own_tops && c.col == 0 && !rtl && open_left,
                                 top_corners: [left_top == Some(k), right_top == Some(k)],
+                                cut_joins,
                             }
                         } else {
                             Rule::Down {
