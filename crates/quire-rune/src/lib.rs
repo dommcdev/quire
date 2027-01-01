@@ -881,7 +881,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 if c.stroke
                     && let Some(l) = part.line
                 {
-                    let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, k, &part.effects, part.flip_h ^ part.flip_v) };
+                    let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, k, &part.effects, !part.effects.pen.old && part.flip_h != part.flip_v) };
                     match quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw) {
                         None => sh = sh.stroke_with(points, c.closed, lw, rune::LineCap::Butt, rgba(l)),
                         Some(dashes) => {

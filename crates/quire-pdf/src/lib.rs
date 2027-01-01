@@ -1704,7 +1704,7 @@ impl Ctx<'_> {
                         continue;
                     }
                     for c in contours.iter().filter(|c| c.stroke) {
-                        let mirrored = part.flip_h ^ part.flip_v;
+                        let mirrored = !part.effects.pen.old && part.flip_h != part.flip_v;
                         let (points, heads) = if c.closed { (c.points.clone(), Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects, mirrored) };
                         if !heads.is_empty()
                             && let Some(shaft) = shaft(quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw).as_deref().unwrap_or(std::slice::from_ref(&points)), lw, mirrored)

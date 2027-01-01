@@ -1316,8 +1316,8 @@ fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: A
     let from = line.iter().find(|p| (p[0] - tip[0]).hypot(p[1] - tip[1]) > 1e-4)?;
     let d = (from[0] - tip[0]).hypot(from[1] - tip[1]);
     let (ux, uy) = ((from[0] - tip[0]) / d, (from[1] - tip[1]) / d);
-    // Word reflects the outline with the line, including which side of the
-    // arrow it starts on. One flip changes handedness; two preserve it.
+    // Word reflects the outline with a DrawingML line flipped one way, so it starts on the other side. It
+    // doesn't with lines of DOC files (five in one real document).
     let at = |x: f32, y: f32| {
         let y = if mirrored { -y } else { y };
         [tip[0] + ux * x - uy * y, tip[1] + uy * x + ux * y]
