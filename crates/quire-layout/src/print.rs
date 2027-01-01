@@ -371,6 +371,12 @@ impl CellShade {
 pub struct RuleGrid {
     pub offset: f32,
     pub float: Option<RuleFloat>,
+    /// A nested table, or a floating one with no measured float rule: its
+    /// column boundaries round where they fall on the page, not from the
+    /// table's own left edge, so a horizontal bar ends at the side stroke
+    /// below it instead of a dot short of it (`table-style-conf-nested`,
+    /// `fdo76741`).
+    pub absolute: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -381,6 +387,9 @@ pub enum RuleFloat {
 
 impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
+        if self.absolute {
+            return dot(x + delta);
+        }
         let origin = x - self.offset;
         let (anchor, inset) = match self.float {
             // Explicit page positions round to the nearest dot, the lower one
@@ -420,6 +429,13 @@ pub enum Rule {
     Plain(BorderStyle),
     Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
     Join { columns: RuleGrid, corner: bool },
+    /// The end of a side stroke where it meets the bar closing a page: the
+    /// bar's top is `dot(y + h) - ink(h)`, a dot below where the side stroke
+    /// itself ends whenever the row's bottom falls in the third of a dot
+    /// below a half, and Word runs the side stroke down to the bar (the
+    /// closing junctions of `Cool16066`, `tdf58944`, `815fbb9a3680`,
+    /// `4bd3aed0e4a7` and `8a928112d82e`, 16 side strokes, all single).
+    Meet { columns: RuleGrid },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
 }
@@ -477,6 +493,10 @@ impl Rule {
                 let t = dot(y);
                 bar(l, l + ink(w), if corner { t } else { t + ink(h) }, t + dot(h), color);
                 bar(l, l + ink(w), t, t + ink(h), color);
+            }
+            Self::Meet { columns } => {
+                let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;
+                bar(l, l + ink(w), dot(y), dot(y + h) - ink(h), color);
             }
             Self::Down { columns, top, bottom, corner } => {
                 let l = columns.column(x + w / 2.0, 0.0) - (ink(w) + 1) / 2;

@@ -394,15 +394,12 @@ impl Ctx<'_> {
     }
 
     /// A picture for an uncropped, unadjusted drawing at `(w, h)` points,
-    /// downsampled with Word's large-regime Fant box rule when triggered.
+    /// downsampled with Word's rule for its size when triggered.
     fn image_for_size(&mut self, media: &Arc<str>, w: f32, h: f32) -> Option<Image> {
         let bytes = &self.doc.media(media)?.data;
         let Some(src) = picture_pixels::probe_raster_size(bytes) else {
             return self.image(media);
         };
-        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
-            return self.image(media);
-        }
         let target = self
             .dominant_targets
             .get(media)
@@ -441,19 +438,33 @@ impl Ctx<'_> {
         img
     }
 
-    /// A picture with colour adjustments: decoded, adjusted and kept under its own key.
-    fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust) -> Option<Image> {
+    /// A picture with colour adjustments, drawn at `(drawn_w, drawn_h)` points:
+    /// decoded, adjusted, shrunk as Word shrinks a plain picture where that is
+    /// measured (a 512x512 JPEG filling a 122.9 pt shape with transparency is
+    /// 341x341 in Word's PDF; palette PNGs stay full size), and kept under its
+    /// own key.
+    fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, drawn_w: f32, drawn_h: f32) -> Option<Image> {
         if adjust.is_identity() {
             return self.image(media);
         }
-        let key: Arc<str> = format!("{media}#{}", adjust.key()).into();
+        let target = if adjust.cut.is_none() && adjust.layer.is_none() {
+            self.doc.media(media).and_then(|m| picture_pixels::adjusted_shrink_size(&m.data)).map(|src| picture_pixels::target_size(src, drawn_w, drawn_h))
+        } else {
+            None
+        };
+        let key: Arc<str> = format!("{media}#{}|{:?}", adjust.key(), target).into();
         if let Some(i) = self.images.get(&key) {
             return i.clone();
         }
         let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
             let (w, h, px) = quire_layout::geom::picture_pixels(adjust, w, h, px);
-            Image::from_rgba8(px, w, h)
+            match target {
+                Some(dst) if dst != (w, h) && px.len() == (w * h * 4) as usize => {
+                    Image::from_rgba8(picture_pixels::resize_rgba(&px, (w, h), dst), dst.0, dst.1)
+                }
+                _ => Image::from_rgba8(px, w, h),
+            }
         });
         self.images.insert(key, img.clone());
         img
@@ -1196,7 +1207,7 @@ impl Ctx<'_> {
 
     /// One layer of the effects of a picture at `(x, y)`.
     fn draw_layer(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, (adjust, [dx, dy, w, h]): &(quire_model::ImageAdjust, [f32; 4])) {
-        let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(*w, *h)) else { return };
+        let (Some(img), Some(size)) = (self.adjusted(media, adjust, *w, *h), Size::from_wh(*w, *h)) else { return };
         s.push_transform(&Transform::from_translate(x + dx, y + dy));
         s.draw_image(img, size);
         s.pop();
@@ -1204,8 +1215,8 @@ impl Ctx<'_> {
 
     /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`,
     /// preserving Word's data format (Q75 JPEG, lossless/black-matted PNG, `/Indexed` GIF)
-    /// and downsampling large-regime (`max(vis_w, vis_h) >= 420`) pictures via Word's
-    /// 2-pass Fant + sub-pixel crop rule when triggered.
+    /// and downsampling pictures via Word's 2-pass Fant + sub-pixel crop rule
+    /// (large) or point bilinear (small) when triggered.
     fn cropped_raster(
         &mut self,
         media: &Arc<str>,
@@ -1237,7 +1248,7 @@ impl Ctx<'_> {
                 picture_pixels::jpeg_resample_info(bytes).and_then(|(src, cs)| {
                     let rect = picture_pixels::crop_rect(src, crop)?;
                     let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
-                    if dst != rect.size() && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN {
+                    if dst != rect.size() {
                         let data: krilla::Data = bytes.to_vec().into();
                         let tag = rect.hash_tag() ^ ((u64::from(dst.0) << 32) | u64::from(dst.1)) ^ 0x4344_534A;
                         return Some(Some(Image::from_word_jpeg(
@@ -1267,7 +1278,6 @@ impl Ctx<'_> {
                     let rect = picture_pixels::crop_rect(src, crop)?;
                     let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
                     if dst != rect.size()
-                        && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN
                         && let Some((_, rs_alpha)) = picture_pixels::png_resample_info(bytes)
                     {
                         let data: krilla::Data = bytes.to_vec().into();
@@ -1390,7 +1400,9 @@ impl Ctx<'_> {
             let Some(img) = (if !cropped && adjust.is_identity() {
                 self.image_for_size(media, w, h)
             } else {
-                self.adjusted(media, adjust)
+                // A cropped picture is drawn whole in its uncropped frame.
+                let (fw, fh) = if sx > 1e-4 && sy > 1e-4 { (w / sx, h / sy) } else { (w, h) };
+                self.adjusted(media, adjust, fw, fh)
             }) else { return };
             let pixels = raster;
             let crop = if cropped && pixels { quire_layout::picture::whole_pixels(crop, img.size()) } else { crop };
@@ -1760,7 +1772,7 @@ pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<
 }
 
 /// Collects target `(w, h)` across all uncropped, unadjusted drawings of each
-/// large-regime raster so repeated uses share a single dominant XObject when
+/// raster so repeated uses share a single dominant XObject when
 /// one occurrence's target dominates all others on both axes (Word P8 rule).
 fn compute_dominant_targets(doc: &Doc, layout: &DocLayout, indices: &[usize]) -> HashMap<Arc<str>, (u32, u32)> {
     let mut uses: HashMap<Arc<str>, Vec<(u32, u32)>> = HashMap::new();
@@ -1770,9 +1782,6 @@ fn compute_dominant_targets(doc: &Doc, layout: &DocLayout, indices: &[usize]) ->
         }
         let Some(m) = doc.media(media) else { return };
         let Some(src) = picture_pixels::probe_raster_size(&m.data) else { return };
-        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
-            return;
-        }
         let target = picture_pixels::target_size(src, w, h);
         uses.entry(media.clone()).or_default().push(target);
     };
