@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 927 of 2,235 real documents match Word's PDF exactly.
+As of 1 January 2027 (v0.9.0), 934 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -35,7 +35,9 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 - `testPageref`, `fdo69649`, `style-inheritance` (3,374 → 4,025 pt) and `tdf118361_RTLfootnoteSeparator` count as worse since 31 December 2026, when fields and leaders began to be written in text order: the comparison pairs them differently, no letter moved.
 - Got worse at the end of 31 December 2026, none exact before: `web/0cffafc4bf08`, `2461adfcf9b9` and `30b4a39caa7d` (Arabic letters have no places yet), `25e5dc979925`, `b87bc47ac054` and `f53cb4246b61` (squeezed lines of East Asian text with other letters), and `53524a1fa8f1` (widths of quotes and some signs).
 - Saving a `.doc` as `.docx` drops what doesn't show, such as the text's language. 21 `.doc` files also print slightly differently afterwards, because Word starts new PDF strings where that changes and where its file has a new page of text, and the `.docx` has neither.
-- A damaged `.doc` with nonsense page sizes makes a table add pages without end (`Paginator::start_page` from `place_table`): `../quire-corpus/sweep/damaged/{1410,3749}.doc`. `docfuzz.py` and `emffuzz.py` there make damaged files and export them.
+- `docfuzz.py` and `emffuzz.py` in `../quire-corpus/sweep/damaged/` make damaged files and export them: no crash or hang in 6,000 since 1 January 2027.
+- White shading read from `.doc` files since 1 January 2027 gives a few documents one or two fills Word doesn't draw, such as `web/12f8c775bf6a.doc` and `web/ace4ab267dd8.doc`. `web/5b456f86d1d8.doc` has 283, but also 409 fewer missing. Cause not looked at.
+- Junction squares where table lines meet: of 1,989 added on 1 January 2027, 1,487 are exactly where Word has one. 90 in `web/8bda297131c9.docx` have another colour in Word; most of the others weren't looked at.
 - `lo/ooxmlexport__tdf49073.docx` counts as worse since 31 December 2026 (51 → 141 pt) though its letters are nearer: Word writes furigana within the line, Quire after it, and the comparison goes by that order.
 - Eight East Asian `.doc` files print up to 0.1 pt differently once saved as `.docx`, because saving joins runs that look the same and the PDF starts a new string at each run.
 - Got worse on the evening of 31 December 2026, none of them exact before: `web/75f7dba55aff.docx` (581 → 636 pt, its empty first line seems 0.3 pt too short, which old rounding partly hid), and by about 20 pt `24f1e0bb1e58`, `49cdde51285d`, `28b7b745a263` and `74bc0f73e457` (in the one looked at, a table column starts a dot too far left).
