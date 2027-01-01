@@ -117,6 +117,11 @@ fn old_pictures_are_printed_on_whole_dots() {
     let (frame, cut) = drawn_alone(img, [3341, 2400]);
     near(&frame, &[167.05, 120.0, 252.6, 214.55]);
     assert_eq!(cut, None);
+    // 7500 × 4980 twips at 357 and 422 thousandths: 2677.5 twips are 1116 dots, not the 1115 of 2677.
+    let mut img = base_image(1_700_213, 1_334_516, [0; 2], [0; 4]);
+    img.adjust.vml = true;
+    let ([x0, _, x1, _], _) = drawn_alone(img, [2040, 2400]);
+    near(&[x0, x1], &[102.0, 235.9]);
 }
 
 #[test]

@@ -186,6 +186,7 @@ mod vml_outline_room;
 mod vml_path;
 mod vml_picture_border;
 mod vml_picture_distances;
+mod vml_picture_scale;
 mod vml_rel_size;
 mod vml_shadow;
 mod vml_shape_types;

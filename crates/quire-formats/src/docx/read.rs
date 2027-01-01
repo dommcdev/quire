@@ -3466,6 +3466,21 @@ impl Reader<'_> {
             };
             f.unwrap_or(0.0).clamp(-1.0, 0.99)
         });
+        // In line, Word keeps the picture's own size in twips (an object's `dxaOrig`) and a scale in
+        // whole thousandths, as in a DOC file, and draws what that gives (right for 31 of 34 sizes
+        // in Word's PDFs). A size too big for 16 bits is left alone.
+        let (mut cx, mut cy) = (cx, cy);
+        if anchor.is_none() {
+            let natural = self.media.iter().find(|m| m.name == media).and_then(|m| crate::metafile::natural_size(&m.data));
+            let orig = |k: &str| c.int(k).filter(|&v| v > 0).map(|v| v as f64);
+            let scaled = |size: units::Emu, goal: Option<f64>, cut: f32| {
+                let goal = goal.map(f64::round).filter(|&g| g <= f64::from(i16::MAX)).map(|g| (g * f64::from(1.0 - cut)).round()).filter(|&g| g > 0.0)?;
+                let scale = (size as f64 / 635.0 / goal * 1000.0).round();
+                (scale > 0.0).then(|| (goal * scale * 0.635).round() as units::Emu)
+            };
+            cx = scaled(cx, orig("w:dxaOrig").or(natural.map(|n| f64::from(n.0) * 20.0)), crop[0] + crop[2]).unwrap_or(cx);
+            cy = scaled(cy, orig("w:dyaOrig").or(natural.map(|n| f64::from(n.1) * 20.0)), crop[1] + crop[3]).unwrap_or(cy);
+        }
         // Picture settings: gain and black level (washed out), greyscale.
         let gain = data.attr("gain").and_then(|v| match v.strip_suffix('f') {
             Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),

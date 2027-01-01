@@ -847,9 +847,14 @@ impl Image {
     /// `wp:effectExtent` added before the floor, and the raw `a:xfrm` aspect fitted into the
     /// floored extent box (measured in Word).
     pub fn inline_picture(&self) -> InlinePicture {
+        let [el, et, er, eb] = self.effect;
+        if self.adjust.vml && self.xfrm == [0, 0] && !self.adjust.on_side {
+            // Nothing of an old picture's size is cut to twips (measured in Word).
+            let [w, h, dw, dh] = [self.cx + el + er, self.cy + et + eb, self.cx, self.cy].map(|v| crate::units::emu_to_pt(v.max(0)));
+            return InlinePicture { w, h, h_pic: h, dx: (el / 635) as f32 / 20.0, dy: h - dh - (eb / 635) as f32 / 20.0, dw, dh };
+        }
         let w_tw = self.cx.div_euclid(635);
         let h_tw = self.cy.div_euclid(635);
-        let [el, et, er, eb] = self.effect;
         let layout_w_tw = (self.cx + el + er).div_euclid(635).max(0);
         let h_raw_tw = (h_tw as f64 + et as f64 / 635.0 + eb as f64 / 635.0).max(0.0);
         let (xw, xh) = self.xfrm_size();
