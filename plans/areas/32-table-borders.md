@@ -33,7 +33,7 @@ Cell, conditional style (all 13 conditions), table style, row exception, table, 
 - White, black, auto and theme colours. Modes 15 to 11. Places: nested, floating, header, text box.
 
 ## Questions for step 2
-1. Does Microsoft's conflict rule hold for all 27 styles, every thickness and colour? Our notes found cases where it seemed not to.
+1. Does Microsoft's conflict rule hold for all 25 styles, every thickness and colour? Our notes found cases where it seemed not to.
 2. In which order do cell, conditions, style, exception and table count, for each side, and does `nil` or `none` stop the search?
 3. What does each style look like: number of lines, gaps, dash lengths, wave, colours of the 3-D ones, at each thickness?
 4. How much room does each style take in width and height, and how is it rounded?
