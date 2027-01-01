@@ -1724,7 +1724,7 @@ fn emf(b: &[u8]) -> Option<String> {
             }
             83 | 84 => {
                 // ExtTextOut: bounds, graphics mode, scales, then EmrText.
-                let t = &p[28..];
+                let t = p.get(28..).unwrap_or(&[]);
                 let (x, y) = (i32_at(t, 0) as f64, i32_at(t, 4) as f64);
                 // (Damaged files have any count.)
                 let n = (u32_at(t, 8) as usize).min(r.len());
