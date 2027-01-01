@@ -1254,7 +1254,9 @@ impl TextFrame {
             }
             _ => (l, r),
         });
-        let (left, right) = (left + self.h_space + 0.06, right + self.h_space + 0.06);
+        // Shading already ends on the dot nearest that edge, so the cut leaves it that much.
+        let spare = if exact { 0.06 } else { 0.12 };
+        let (left, right) = (left + self.h_space + spare, right + self.h_space + spare);
         let area = if exact { [-left, 0.0, left + width + right, self.h] } else { [-left, -100_000.0, left + width + right, 200_000.0] };
         let mut on = false;
         for it in std::mem::take(items) {
