@@ -8409,10 +8409,16 @@ impl<'a> Paginator<'a> {
                 (self.y, self.bottom) = (snap_points(y), snap_points(bottom));
             }
         }
+        // Where the table is now: beside a wrapped object, it's moved to its right. A floating
+        // table that splits keeps the left edge it started with on every page: `inside` and
+        // `outside` are settled on the page its first part is on, not again on each page it
+        // runs onto (measured in Word; random lab seed 1).
+        let tx = std::cell::Cell::new(own_x(self));
+        let first_x = std::cell::Cell::new(tx.get());
         // Text wraps around the part of a floating table from `top` to here.
         let wrap = |s: &mut Self, top: f32| {
             let Some(f) = &floats else { return };
-            let (x, y, d) = (s.col_x + own_x(s), s.y, f.dist.map(units::twips_to_pt));
+            let (x, y, d) = (s.col_x + tx.get(), s.y, f.dist.map(units::twips_to_pt));
             s.wrap_around(path[0], (x, top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false, out: 0.0, drawn: false, frame: false });
             s.placed_others.push(PlacedFloat { x0: x, y0: top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         };
@@ -8426,9 +8432,6 @@ impl<'a> Paginator<'a> {
         };
         // Avoid scanning the remaining rows for objects on every row of an ordinary table.
         outside.truncate(outside.iter().rposition(|o| !o.is_empty()).map_or(0, |i| i + 1));
-        // Where the table is now: beside a wrapped object, it's moved to its right.
-        let tx = std::cell::Cell::new(own_x(self));
-        let first_x = std::cell::Cell::new(tx.get());
         // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
         // leave it no room, and the ones after it stay under it; from then on, the table does as a
         // whole (measured in Word).
@@ -8677,7 +8680,13 @@ impl<'a> Paginator<'a> {
                     self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), held_bottom, below, (ri > 0).then(|| row_area_cap(doc, &t.rows[ri - 1].props, self.bottom - self.top)).flatten());
                     go_on(self, eng, seg_top);
                     // Its next pages have it where its first row is, beside an object too (measured in Word).
-                    tx.set(if floats.is_some() { own_x(self) } else { first_x.get() });
+                    // Before its first row, its place is settled on the page it starts on.
+                    if floats.is_some() && ri == 0 {
+                        tx.set(own_x(self));
+                        first_x.set(tx.get());
+                    } else {
+                        tx.set(first_x.get());
+                    }
                     let from = (self.excl.len(), self.rooms.len());
                     let late = row_by_row && outside.get(ri).is_some_and(|o| o.iter().any(|o| !o.opens && !o.excl.is_empty()));
                     over.append(&mut self.place_outside(&tl, &mut outside, ri));
@@ -9151,7 +9160,7 @@ impl<'a> Paginator<'a> {
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
                             go_on(self, eng, seg_top);
-                            tx.set(if floats.is_some() { own_x(self) } else { tx.get() });
+                            tx.set(if floats.is_some() { first_x.get() } else { tx.get() });
                             seg_top = self.y;
                             let mut next_h = 0.0;
                             if inline_header {
