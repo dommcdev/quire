@@ -1839,7 +1839,7 @@ fn floating_images(
         }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
-            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) => centred(lo, hi, size),
+            Some(PosAlign::Center) if matches!(obj, Inline::Shape(d) if d.is_vml()) || matches!(obj, Inline::Image(img) if img.adjust.vml) => centred(lo, hi, size),
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(_) => hi - size,
             // Numeric offsets are whole twips by truncation toward zero (measured in Word).
@@ -1872,6 +1872,19 @@ fn floating_images(
                 pad[i] += spare[i] - effects[i];
             }
             effects = spare;
+        }
+        // An aligned VML picture is as large as the nearest whole pixels on its far sides, like a
+        // VML shape with no outline (measured in Word: 101pt centred in the margins starts at
+        // 247.0pt, right-aligned ends 0.25pt short of the margin; a 338.1pt watermark centred
+        // down the page starts at 251.8pt).
+        if (a.align_x.is_some() || a.align_y.is_some())
+            && matches!(obj, Inline::Image(img) if img.adjust.vml && !img.adjust.on_side)
+        {
+            let more = |size: f32| ((size / 0.75).round() * 0.75 - size).max(0.0);
+            pad[2] = pad[2].max(more(w));
+            pad[3] = pad[3].max(more(h));
+            effects[2] = effects[2].max(pad[2]);
+            effects[3] = effects[3].max(pad[3]);
         }
         // (One on its side is aligned by the box it takes then.)
         if on_side && a.align_x.is_some() {
