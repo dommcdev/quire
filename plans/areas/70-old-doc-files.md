@@ -2,14 +2,14 @@
 What the binary format stores differently from .docx, what must be read, and what Word lays out differently in such files. Also, as a guest without an area of its own: imported parts and web-page remains in .docx. Each setting's effect is measured in its own area; the numbers in brackets name it.
 
 ## Settings
-Source: Microsoft's MS-DOC. 32% of our documents are .doc. "Sprm" is Microsoft's word for one stored property; the code follows the name.
+Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeasure/`, `w:CT_Divs/` (attribute `w:val`). Source: Microsoft's MS-DOC. 32% of our documents are .doc. "Sprm" is Microsoft's word for one stored property; the code follows the name.
 
 **File and text**
 - A container (MS-CFB) with streams `WordDocument`, `0Table` or `1Table` (`fWhichTblStm` says which), `Data`, `ObjectPool`, property sets `SummaryInformation` and `DocumentSummaryInformation`, `Macros`, `MsoDataStore` (custom XML), signatures.
 - **Header** (FIB): `nFib` version (also `nFibNew`: 00C1 Word 97, 00D9 2000, 0101 2002, 010C 2003, 0112 2007), `lid`, `fDot`, `fGlsy`, `fComplex`, `fHasPic`, `cQuickSaves`, `fEncrypted`, `fObfuscated`, `lKey`, `fExtChar`, `fFarEast`, `fReadOnlyRecommended`, `fWriteReservation`, `fLoadOverride`, `fLoadOverridePage`, `fMac`. Lengths: `ccpText`, `ccpFtn`, `ccpHdd`, `ccpAtn`, `ccpEdn`, `ccpTxbx`, `ccpHdrTxbx`.
 - **Text** in pieces (Clx), each 8-bit (Windows-1252 with exceptions) or 16-bit; quick saves put pieces out of order and add properties to a piece (Prm).
 - **Order of stories**: main, footnotes, headers, comments, endnotes, text boxes, text boxes in headers.
-- **Special characters**: 01 picture or object, 02 automatic note number, 03 note separator, 04 continuation separator, 05 comment mark, 07 cell or row end, 08 drawn object, 09 tab, 0B line break, 0C page or section end, 0D paragraph, 0E column break, 13, 14, 15 field begin, separator, end, 1E and 1F hyphens that don't break and optional ones, 28 symbol, A0 fixed space.
+- **Special characters** (codes in hex, like all codes here): 01 picture or object, 02 automatic note number, 03 note separator, 04 continuation separator, 05 comment mark, 07 cell or row end, 08 drawn object, 09 tab, 0B line break, 0C page or section end, 0D paragraph, 0E column break, 13, 14, 15 field begin, separator, end, 1E and 1F hyphens that don't break and optional ones, 28 symbol, A0 fixed space.
 - **Properties**: direct ones in pages of 512 bytes (`PlcfBteChpx`, `PlcfBtePapx`), with styles (`STSH`), pieces, lists and table styles, applied in Microsoft's order (MS-DOC 2.4.6).
 
 **Character properties**
@@ -86,7 +86,7 @@ Source: Microsoft's MS-DOC. 32% of our documents are .doc. "Sprm" is Microsoft's
 **Imported parts and web-page remains** (.docx)
 - **Imported file**, `w:altChunk` `r:id`, `w:altChunkPr` `w:matchSrc` on, off (keep the source's look): Word, template, macro, RTF, web page, text, XML. **Subdocument**, `w:subDoc`. Shared type `w:CT_Rel/` `r:id`.
 - **Blocks of a web page**, `w:webSettings`, `w:divs`, `w:divsChild`, `w:div` `w:id` (not 0), pointed at by `w:divId` in paragraphs and rows: `w:marLeft`, `w:marRight`, `w:marTop`, `w:marBottom`, `w:divBdr` with `w:top`, `w:left`, `w:bottom`, `w:right` (borders as in [32](32-table-borders.md)), `w:blockQuote`, `w:bodyDiv` on, off.
-- **Frames of a web page**, `w:frameset`, `w:frame`: `w:sz`, `w:frameLayout` `rows`, `cols`, `none`, `w:framesetSplitbar` (`w:w`, `w:color`, `w:noBorder`, `w:flatBorders`), `w:sourceFileName`, `w:src`, `w:marW`, `w:marH` in pixels, `w:scrollbar` `on`, `off`, `auto`, `w:noResizeAllowed`, `w:linkedToFile`.
+- **Frames of a web page**, `w:frameset`, `w:frame`: `w:sz`, `w:frameLayout` `rows`, `cols`, `none`, `w:framesetSplitbar` (`w:w`, `w:color`, `w:noBorder`, `w:flatBorders`), `w:sourceFileName`, `w:src`, `w:marW`, `w:marH` in pixels, `w:scrollbar` `on`, `off`, `auto`, `w:noResizeAllowed`, `w:linkedToFile`; `w:pixelsPerInch` 0 to 1023 turns their pixels into inches.
 
 ## Not in the file
 - Compatibility mode: a .doc opens in old mode ("Compatibility Mode"); which number equals which version, and whether it lays out exactly as a .docx with that mode.

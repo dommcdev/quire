@@ -7,6 +7,7 @@ Shared types: `w:CT_TblWidth/` (width), `w:CT_OnOffOnly/` (switch).
 - **Preferred table width**, `w:tblW`: `w:type` `auto` (28%), `dxa` (twips, 31%), `pct` (fiftieths of a percent, 7%; a number with `%` is whole percent and overrides the type), `nil` (read as auto). `w:w` 0 to 32767, 0 means auto; also with a unit (`mm`, `cm`, `in`, `pt`, `pc`, `pi`). Absent: auto.
 - **Column grid**, `w:gridCol` `w:w` in twips, one per column. Absent, too few, too many, 0, or at odds with the cells: to measure.
 - **Preferred cell width**, `w:tcW`: same types and values; `dxa` 47%, `pct` 5%, `auto` 3%. 0 and `nil` mean auto.
+- Word's AutoFit commands write these: fit to contents (`auto`), fit to window (`pct` 100%), fixed width.
 - **Column sizing**, `w:tblLayout` `w:type`: `autofit` (34%) or `fixed` (26%). Absent: autofit.
 - **Alignment**, `w:jc` on the table and on a row: `left`, `center`, `right` (11% not left), and `start`, `end` in newer files. Absent: left, with the indent.
 - **Indent from the margin**, `w:tblInd` (22%): `w:w`, may be negative; `dxa`, `nil`, `auto`, `pct`. Microsoft says it also counts for centred and right-aligned tables, our notes say it doesn't.

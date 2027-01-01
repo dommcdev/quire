@@ -22,7 +22,7 @@ Shared types: `w:CT_String/`, `w:CT_String255/`, `w:CT_DecimalNumber/`, `w:CT_Sd
 - **Names and locks**: `w:alias`, `w:tag`, `w:id`, `w:temporary`, `w:lock` `sdtLocked`, `contentLocked`, `unlocked`, `sdtContentLocked`.
 - **Text look**: `w:rPr` in `w:sdtPr`: for new text; to check for saved text.
 
-**Custom XML around text**, `w:customXml`, `w:customXmlPr`, `w:attr` (`w:uri`, `w:name`, `w:val`), own `w:placeholder`. Range marks beside it may carry `w:displacedByCustomXml` `next`, `prev`. Word drops it on opening since 2010, keeping the text. Same for smart tags.
+**Custom XML around text**, `w:customXml`, `w:customXmlPr`, `w:attr` (`w:uri`, `w:name`, `w:val`), own `w:placeholder`. Range marks beside it may carry `w:displacedByCustomXml` `next`, `prev`. Word drops it on opening since 2010, keeping the text. To check: the same for smart tags.
 
 **Placeholders and blocks**: `w:docParts`, `w:docPart`, `w:docPartPr`, `w:name` (`w:decorated`), `w:gallery`, `w:docPartBody`. Galleries: `placeholder`, `any`, `default`, `docParts`, `coverPg`, `eq`, `ftrs`, `hdrs`, `pgNum`, `tbls`, `watermarks`, `autoTxt`, `txtBox`, `pgNumT`, `pgNumB`, `pgNumMargins`, `tblOfContents`, `bib`, `custQuickParts`, `custCoverPg`, `custEq`, `custFtrs`, `custHdrs`, `custPgNum`, `custTbls`, `custWatermarks`, `custAutoTxt`, `custTxtBox`, `custPgNumT`, `custPgNumB`, `custPgNumMargins`, `custTblOfContents`, `custBib`, `custom1`, `custom2`, `custom3`, `custom4`, `custom5`.
 

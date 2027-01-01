@@ -448,12 +448,12 @@ op:*	58
 vt:*	58
 xsd:*/vt:*	58
 xsd:int/ap:*	58
-xsd:int/ap:Slides	none: counts of a presentation; no Word field shows it
-xsd:int/ap:Notes	none: counts of a presentation; no Word field shows it
-xsd:int/ap:HiddenSlides	none: counts of a presentation; no Word field shows it
-xsd:int/ap:MMClips	none: counts of a presentation; no Word field shows it
+xsd:int/ap:Slides	58
+xsd:int/ap:Notes	58
+xsd:int/ap:HiddenSlides	58
+xsd:int/ap:MMClips	58
 xsd:string/ap:*	58
-xsd:string/ap:PresentationFormat	none: paper of a presentation; no Word field shows it
+xsd:string/ap:PresentationFormat	58
 xsd:string/ap:AppVersion	58
 xsd:boolean/ap:*	none: how the thumbnail is made and whether links are current; Word lays out nothing by it
 ap:CT_Properties/ap:Properties	58
@@ -544,7 +544,7 @@ w:CT_OnOff/w:alwaysMergeEmptyNamespace	none: checking of custom XML while editin
 w:CT_String/w:attachedSchema	none: which schema custom XML is checked against
 w:CT_TargetScreenSz/*	none: screen size that Save As Web Page aims at
 w:ST_TargetScreenSz=*	none: screen size that Save As Web Page aims at
-w:CT_DecimalNumber/w:pixelsPerInch	none: picture sizes that Save As Web Page writes
+w:CT_DecimalNumber/w:pixelsPerInch	70
 w:CT_OnOff/w:optimizeForBrowser	none: what Save As Web Page writes
 w:CT_OnOff/w:relyOnVML	none: what Save As Web Page writes
 w:CT_OnOff/w:allowPNG	none: what Save As Web Page writes
