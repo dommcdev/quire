@@ -1400,6 +1400,11 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
             }
         }
     }
+    // (But for WordArt, one with nothing beyond its box is as large as the nearest whole pixels.)
+    if room == [0.0; 4] && !d.on_side() && part.effects.text_path.is_none() {
+        let more = |size: f32| (size / 0.75).round() * 0.75 - size;
+        (room[2], room[3]) = (more(sw).max(0.0), more(sh).max(0.0));
+    }
     if let Some(s) = part.effects.shadow.filter(|_| part.effects.text_path.is_none()) {
         room = std::array::from_fn(|i| room[i] + s.room()[i]);
     }

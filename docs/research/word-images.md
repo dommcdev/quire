@@ -286,13 +286,15 @@ Measured on 31 December 2026 in `wm_letters` (79 page-filling letters of 8 fonts
 - **Every edge is a curve**, a straight one too, with handles a third of its length. Each handle is then stretched by 50/49 up and down, in the box's final proportions before it's turned, and brought back to its length. So upright and level edges stay straight and slanted ones bend a little (576 edges and 800 curves within 0.1 unit).
 - **Open:** Word's points are about 0.006 pt further left than ours, with a spread of 0.008 pt either way. It looks like a grid of its own besides the PDF's two decimals.
 
-### 3.12 Aligned VML shapes · *built, but for outlines*
+### 3.12 Aligned VML and DOC shapes · *built, but for turned outlines*
 
 Measured in `wmpos_15`, `_14`, `_12` and `_11`: 64 shapes each with random sizes, turns and alignments. The modes agree.
 
 - **What's drawn beyond the box counts**, with the handles of its curves. The near side goes out to a whole pixel (0.75 pt) from the box's corner. The far side does too, counted from that same corner, so the box and what's past it are rounded together.
 - **Centring** halves in 65536ths of a point (each edge and the size rounded to them, the half cut) and then rounds to whole twips. That decides 35 of 37 half twips; the two others are on their side.
-- **Not right yet:** turned shapes with an outline (up to 2 pt too little room), unturned shapes without one (up to 0.3 pt, as if their size were in whole pixels), and some on their side.
+- **Without an outline** a shape is as large as the nearest whole pixels, if that's more than its size (not WordArt). Ovals go a pixel further up, and sometimes to the left. Not built.
+- **Wrapped ones follow the far-side rule too** (31 December): `tdf173671_textlineTop.doc` has 0.45 pt below its box of 119.4 pixels, not 0.75. So do `e69af22b760a` (18 shapes), `n757890` and the row of `ole-in-text-box-in-table.doc`. DOC shapes take as much room on the right as on the left (5 of 6 within 0.05 pt, the line 0.1).
+- **Not right yet:** turned shapes with an outline (up to 2 pt too little room) and some on their side. Word's distances are whole pixels from the corner of the box *before* it's put on its side. Beyond the turned corners, an outline of 4 pixels always adds 4 to 5 and then rounds up, one of 1 or 2 pixels adds a pixel less on some sides. No rule for which yet.
 
 ## Rules discovered that are NOT about pictures (for other builders)
 
