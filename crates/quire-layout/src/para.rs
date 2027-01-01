@@ -103,7 +103,7 @@ pub struct ParaGeom {
 
 impl ParaGeom {
     /// The room between scripts before `c`, when it isn't its line's first.
-    fn script_gap(&self, c: &crate::shape::Cluster) -> f32 {
+    pub(crate) fn script_gap(&self, c: &crate::shape::Cluster) -> f32 {
         if c.gap > 0.0 && self.auto_space[c.digit_gap as usize] { c.gap + self.char_space / 4.0 } else { 0.0 }
     }
 

@@ -43,7 +43,7 @@ impl DrawStyle {
     /// without effects.
     pub fn printable(&self) -> bool {
         let key = self.font_name();
-        self.plain() && !crate::metric_override::is_east_asian_font(key) && !crate::metric_override::is_proportional(key) && !symbols::is_symbol_font(key)
+        self.plain() && !symbols::is_symbol_font(key)
     }
 
     fn prints_wide(&self) -> bool {
@@ -904,7 +904,13 @@ impl<'a> Printer<'a> {
                 whole = false;
                 continue;
             }
-            if !open || (pl.xs[k] - end).abs() > 0.0002 {
+            // The room between East Asian and other letters goes on the one before it.
+            let gap = pl.xs[k] - end;
+            if open && gap > 0.0002 && (gap - geom.script_gap(c)).abs() < 0.0002 && let Some(last) = pieces.last_mut().and_then(|p| p.glyphs.last_mut()) {
+                let room = from_points(gap);
+                last.exact += room;
+                last.native += quire_place::stretch(room);
+            } else if !open || gap.abs() > 0.0002 {
                 whole &= pieces.is_empty();
                 pieces.push(Piece::default());
             }
@@ -966,6 +972,8 @@ impl<'a> Printer<'a> {
 
         // The rule for whole lines stretches all of their spaces, but Word none that start one.
         whole &= !(stretched && (align != Align::Justify || pieces.first().is_some_and(|p| p.glyphs.first().is_some_and(|g| g.space))));
+        // (Without word wrapping, spaces ending a line count where it's centred or on the right.)
+        whole &= geom.word_wrap || !matches!(align, Align::Center | Align::Right);
         let (indent, far) = (pl.indent(li), from_points(if geom.bidi { geom.left } else { geom.right }));
         let left = if indent < 0.0 { -dots(-indent) } else { dots(indent) };
         let right = dots(snap(from_points(pl.width)) - snap(far));
