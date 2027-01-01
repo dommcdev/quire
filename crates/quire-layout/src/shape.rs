@@ -58,6 +58,8 @@ pub struct TextEffects {
     pub fill: Option<TextFill>,
     /// Its glow, blurred shadow and reflection.
     pub soft: crate::SoftEffects,
+    /// The run has an effect of Word 2010 (`w14:textOutline`, ...), even one that shows nothing.
+    pub modern: bool,
 }
 
 impl TextEffects {
@@ -183,6 +185,9 @@ pub struct DrawStyle {
     /// Its letters stand upright in turned text: each is drawn turned back around its middle
     /// (`middle`), in the form its font has for that.
     pub upright: bool,
+    /// The glyph's own code in a symbol font, as the file gives it: some fonts draw two different
+    /// signs for one Unicode character (Wingdings has a small `▪` at A0 and its bullet at A7).
+    pub code: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -997,6 +1002,7 @@ impl Shaper {
             emphasis: c.emphasis.unwrap_or_default(),
             high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
             upright: false,
+            code: c.symbol.as_ref().and_then(|s| char::from_u32(0xF000 | u32::from(s.code) & 0xFF)),
         };
         (style, full)
     }
@@ -1764,7 +1770,7 @@ impl Shaper {
             let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
-            let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics.filter(|_| !st.in_symbol_font())?, ch)) else { continue };
+            let Some(ink) = boxed.or_else(|| st.metrics.filter(|_| !st.in_symbol_font()).and_then(|f| quire_model::symbols::symbol_ink(f, st.symbol_code(f, ch).unwrap_or(ch)))) else { continue };
             let mut st = st.clone();
             let (size, scale) = (st.size, st.scale_x);
             let letter = if let Some(m) = missing {
@@ -3066,12 +3072,23 @@ impl DrawStyle {
         self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))
     }
 
+    /// The code `c` has in symbol font `font`: the file's own if it gave one for this character.
+    pub(crate) fn symbol_code(&self, font: &str, c: char) -> Option<char> {
+        use quire_model::symbols::{symbol_to_unicode, unicode_to_symbol};
+        self.code.filter(|&code| symbol_to_unicode(font, code) == Some(c)).or_else(|| unicode_to_symbol(font, c))
+    }
+
+    /// The character whose width `c` has: the file's own code for it in a symbol font.
+    fn measured_as(&self, c: char) -> char {
+        self.code.filter(|_| !c.is_ascii()).and(self.metrics).and_then(|font| self.symbol_code(font, c)).unwrap_or(c)
+    }
+
     /// What `text` is drawn as: with the letters its font has, each as many bytes long.
     pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         if self.in_symbol_font() && !text.is_ascii() {
             let mut out = String::with_capacity(text.len());
             for c in text.chars() {
-                let (end, own) = (out.len() + c.len_utf8(), quire_model::symbols::unicode_to_symbol(self.family, c));
+                let (end, own) = (out.len() + c.len_utf8(), self.symbol_code(self.family, c));
                 // (Its signs can be given by their bare codes too.)
                 let bare = own.and_then(|own| char::from_u32(own as u32 & 0xFF));
                 out.push(own.filter(|own| own.len_utf8() <= c.len_utf8()).or(bare).unwrap_or(c));
@@ -3138,7 +3155,7 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     let em = if matches!(ch, '⅐'..='⅒') {
         crate::text_math::early_fraction(st.font_name(), st.bold, st.italic, ch)
     } else {
-        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)
+        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, st.measured_as(ch))
     };
     let joined = st.metrics.filter(|_| st.ligatures).and_then(|key| crate::ligatures::wider(key, st.bold, st.italic, text, r.start)).unwrap_or(0.0);
     // (Before what a stand-in is condensed by.)
@@ -3787,6 +3804,7 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
         },
         fill: c.text_fill.clone(),
         soft,
+        modern: c.text_stroke.is_some() || c.text_shadow.is_some() || c.text_fill.is_some() || c.text_glow.is_some() || c.text_reflection.is_some(),
     }
 }
 

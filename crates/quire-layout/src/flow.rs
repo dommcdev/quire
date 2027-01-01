@@ -408,6 +408,12 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     chars.underline = None;
     // The level's character style does nothing (measured in Word).
     chars.merge_from(&CharProps { style: None, ..level.chars.clone() });
+    // A bullet is bold or italic only if its level says so, whatever the paragraph's mark and style are
+    // (all 185 such bullets in Word's PDFs of 40 real documents; a number takes both from them).
+    if level.format == numbering::NumFormat::Bullet {
+        chars.bold = Some(level.chars.bold == Some(true));
+        chars.italic = Some(level.chars.italic == Some(true));
+    }
     // Only fit a Unicode stand-in when the original symbol font can't draw the bullet.
     let symbol = level.symbol.as_ref();
     let native = symbol.is_some_and(|(f, _)| symbols::is_symbol_font(f) && eng.shaper.fonts.is_installed(f));
@@ -418,6 +424,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     eng.shaper.ink = props.shading.flatten().map_or(ink, crate::shape::ink_on);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
     eng.shaper.ink = ink;
+    style.code = symbol.and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
     // The paragraph's highlight goes behind its number too, but only the level's own shading does
     // (measured in Word).
     if style.shaded && level.chars.shading.is_none() {

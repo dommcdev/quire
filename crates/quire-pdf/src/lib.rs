@@ -543,7 +543,7 @@ impl Ctx<'_> {
         s.set_fill(Some(fill.clone()));
         s.set_stroke(None);
         let at = (to_dots(x), to_dots(baseline) - st.rise());
-        let run = placed::Run { font: &font, em: st.em(), at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
+        let run = placed::Run { font: &font, em: st.em(), effects: st.fx.modern || self.grouped, at, text, glyphs: &glyphs, skew: run.skew, embolden: run.embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill };
         placed::draw_cut(s, &self.page.0, self.page.1, run, starts);
         true
     }
@@ -607,7 +607,7 @@ impl Ctx<'_> {
         s.set_stroke(None);
         let shift = st.rise();
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
-            let run = placed::Run { font: &font, em: st.em(), at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
+            let run = placed::Run { font: &font, em: st.em(), effects: st.fx.modern || self.grouped, at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
             placed::draw(s, &self.page.0, self.page.1, &run);
         }
         end
