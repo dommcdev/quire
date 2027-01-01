@@ -67,7 +67,9 @@ pub enum What {
     Text(Text),
     Fill { at: Box4, color: Rgb },
     /// From a point across or down to another.
-    Line { from: [i32; 2], to: [i32; 2], width: i32, color: Rgb },
+    Line { from: [i32; 2], to: [i32; 2], width: i32, color: Rgb, square_cap: bool },
+    /// `EMR_RECTANGLE`: the box as written, filled and outlined in one path.
+    Rect { at: Box4, fill: Option<Rgb>, stroke: Option<(i32, Rgb)> },
     /// Its rows go up from the bottom of the box.
     Image { at: Box4, pixels: Pixels },
 }
@@ -147,11 +149,18 @@ struct Font {
     plain: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Pen {
+    style: u32,
+    width: f64,
+    color: u32,
+}
+
 #[derive(Clone)]
 enum Object {
     Font(Font),
-    /// A solid pen's width and colour.
-    Pen(f64, u32),
+    /// A solid or alternate pen: its style, width and colour.
+    Pen(Pen),
     /// A solid brush.
     Brush(u32),
     Nothing(Kind),
@@ -193,6 +202,7 @@ struct Grid {
     scale: [f64; 2],
     /// Its size in units.
     size: [i32; 2],
+    dpi: [f64; 2],
 }
 
 impl Grid {
@@ -222,7 +232,7 @@ impl Dc {
     fn select(&mut self, o: Object) {
         match o {
             Object::Font(f) => self.font = Some(f),
-            Object::Pen(..) | Object::Nothing(Kind::Pen) | Object::Other(Kind::Pen) => self.pen = o,
+            Object::Pen(_) | Object::Nothing(Kind::Pen) | Object::Other(Kind::Pen) => self.pen = o,
             Object::Brush(_) | Object::Nothing(Kind::Brush) | Object::Other(Kind::Brush) => self.brush = o,
             Object::Nothing(Kind::Palette) | Object::Other(Kind::Palette) => {}
         }
@@ -237,8 +247,8 @@ impl Dc {
             3 => Object::Brush(0x40_4040),
             4 => Object::Brush(0),
             5 => Object::Nothing(Kind::Brush),
-            6 => Object::Pen(0.0, 0xFF_FFFF),
-            7 => Object::Pen(0.0, 0),
+            6 => Object::Pen(Pen { style: 0, width: 0.0, color: 0xFF_FFFF }),
+            7 => Object::Pen(Pen { style: 0, width: 0.0, color: 0 }),
             8 => Object::Nothing(Kind::Pen),
             15 => Object::Other(Kind::Palette),
             _ => {
@@ -382,7 +392,7 @@ pub fn read(b: &[u8]) -> Option<Drawing> {
     let frame = [(right - left) * across[0], (bottom - top) * across[1]];
     let parts = dpi.map(|d| (2880.0 / d).ceil());
     let units = [0, 1].map(|i| (frame[i] + 1.5).floor() * parts[i]);
-    let grid = Grid { origin: [left * across[0], top * across[1]], scale: [0, 1].map(|i| units[i] / frame[i]), size: units.map(|u| u as i32) };
+    let grid = Grid { origin: [left * across[0], top * across[1]], scale: [0, 1].map(|i| units[i] / frame[i]), size: units.map(|u| u as i32), dpi };
     let size = [0, 1].map(|i| ((frame[i] + 1.0) * 72.0 / dpi[i] * (1.0 - 2e-7)) as f32);
     Some(Drawing { size, per_inch: [0, 1].map(|i| (dpi[i] * parts[i]) as f32), ops: play(b, &grid, mixed)? })
 }
@@ -396,7 +406,7 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
         window: [[0.0; 2], [1.0; 2]],
         viewport: [[0.0; 2], [1.0; 2]],
         font: None,
-        pen: Object::Pen(0.0, 0),
+        pen: Object::Pen(Pen { style: 0, width: 0.0, color: 0 }),
         brush: Object::Brush(0xFF_FFFF),
         at: [0.0; 2],
         clip: [None; 2],
@@ -468,8 +478,9 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 if id & 0x8000_0000 == 0 { dc.select(objects.get(&id)?.clone()) } else { dc.select_stock(id & 0xFF) }
             }
             38 => {
-                let pen = match n(1)? {
-                    0 | 6 => Object::Pen(f64::from(n(2)?), n(4)? as u32),
+                let style = n(1)? as u32;
+                let pen = match style & 0xF {
+                    0 | 6 | 8 if n(2)? >= 0 => Object::Pen(Pen { style, width: f64::from(n(2)?), color: n(4)? as u32 }),
                     5 => Object::Nothing(Kind::Pen),
                     _ => Object::Other(Kind::Pen),
                 };
@@ -484,7 +495,16 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 objects.insert(n(0)? as u32, brush);
             }
             49 => _ = objects.insert(n(0)? as u32, Object::Other(Kind::Palette)),
-            95 => _ = objects.insert(n(0)? as u32, Object::Other(Kind::Pen)),
+            95 => {
+                // `EMR_EXTCREATEPEN`: a solid or alternate pen with no style entries of its own.
+                let style = n(5)? as u32;
+                let pen = match (style & 0xF, n(7)?, n(10)?) {
+                    (_, 1, _) => Object::Nothing(Kind::Pen),
+                    (0 | 8, 0, 0) if n(6)? >= 0 => Object::Pen(Pen { style, width: f64::from(n(6)?), color: n(8)? as u32 }),
+                    _ => Object::Other(Kind::Pen),
+                };
+                objects.insert(n(0)? as u32, pen);
+            }
             40 => _ = objects.remove(&(n(0)? as u32)),
             48 => {}
             82 => {
@@ -509,6 +529,11 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 let what = line(&dc, grid, dc.at, to)?;
                 dc.at = to;
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
+            }
+            43 => {
+                if let Some(what) = rectangle(&dc, grid, [n(0)?, n(1)?, n(2)?, n(3)?].map(f64::from))? {
+                    ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
+                }
             }
             76 => {
                 const NOTHING: i32 = 0xAA_0029;
@@ -543,22 +568,76 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
     Some(ops)
 }
 
-/// `EMR_LINETO` with a solid pen of a pixel, across to the right or down: from the middle of its first pixel
-/// to the middle of its last, which is the one before its end (77 lines in 5 documents).
+/// A pen's width in units of the grid, and whether it is geometric. A cosmetic pen is a pixel
+/// wide however wide it says; an alternate one is a hairline of 0.14 pt (11 lines in
+/// `wDateValueFormat`, whose other pens are 0.67677 pt a pixel).
+fn pen_width(pen: Pen, dc: &Dc, grid: &Grid) -> Option<(i32, bool)> {
+    let [[sx, _], [_, _]] = dc.upright()?;
+    let geometric = pen.style & 0x1_0000 != 0 || pen.width > 1.0;
+    let pixels = if pen.style & 0xF == 8 {
+        0.14 * grid.dpi[0] / 72.0
+    } else if geometric {
+        pen.width * sx
+    } else {
+        1.0
+    };
+    (pixels.is_finite() && pixels > 0.0).then(|| (whole(pixels * grid.scale[0]).max(1), geometric))
+}
+
+/// `EMR_LINETO`. A cosmetic pen, and a geometric one from `EMR_EXTCREATEPEN`, goes from the middle
+/// of its first pixel to the middle of its last, which is the one before its end, with square caps;
+/// a wide pen of `EMR_CREATEPEN` goes from point to point as written, with butt caps (53 lines in
+/// each of `wDateValueFormat`'s three EMFs: level, upright and at an angle, pens 0, 1 and 2 wide,
+/// and an alternate pen). A cosmetic line at an angle isn't measured, so it stays a picture.
 fn line(dc: &Dc, grid: &Grid, from: [f64; 2], to: [f64; 2]) -> Option<What> {
-    let Object::Pen(width, pen) = dc.pen else { return None };
+    let Object::Pen(pen) = dc.pen else { return None };
     let [[sx, dx], [sy, dy]] = dc.upright()?;
     let [x0, y0, x1, y1] = [from[0] * sx + dx, from[1] * sy + dy, to[0] * sx + dx, to[1] * sy + dy];
-    if !dc.copies || width * sx > 1.0 || !(y0 == y1 && x1 > x0 || x0 == x1 && y1 > y0) {
+    if !dc.copies {
         return None;
     }
-    let (shorter, lower) = if y0 == y1 { (1.0, 0.0) } else { (0.0, 1.0) };
+    let (width, geometric) = pen_width(pen, dc, grid)?;
+    let ext = pen.style & 0x1_0000 != 0 || pen.style & 0xF == 8;
+    let (from, to, square_cap) = if geometric && !ext {
+        ([x0, y0], [x1, y1], false)
+    } else {
+        if x0 != x1 && y0 != y1 {
+            return None;
+        }
+        let step = [x1 - x0, y1 - y0].map(|d| if d > 0.0 { 1.0 } else if d < 0.0 { -1.0 } else { 0.0 });
+        ([x0 + 0.5, y0 + 0.5], [x1 + 0.5 - step[0], y1 + 0.5 - step[1]], true)
+    };
     Some(What::Line {
-        from: [grid.at(x0 + 0.5, 0), grid.at(y0 + 0.5, 1)],
-        to: [grid.at(x1 + 0.5 - shorter, 0), grid.at(y1 + 0.5 - lower, 1)],
-        width: whole(grid.scale[0]),
-        color: color(pen),
+        from: [grid.at(from[0], 0), grid.at(from[1], 1)],
+        to: [grid.at(to[0], 0), grid.at(to[1], 1)],
+        width,
+        color: color(pen.color),
+        square_cap,
     })
+}
+
+/// `EMR_RECTANGLE`: the box as written, with no half-pixel shift, filled with the brush and
+/// outlined with the pen in one path (70 rectangles in `wDateValueFormat`, 2 in `tdf122563`).
+/// Nothing when neither brush nor pen draws.
+fn rectangle(dc: &Dc, grid: &Grid, b: [f64; 4]) -> Option<Option<What>> {
+    if !dc.copies {
+        return None;
+    }
+    let fill = match dc.brush {
+        Object::Brush(c) => Some(color(c)),
+        Object::Nothing(Kind::Brush) => None,
+        _ => return None,
+    };
+    let stroke = match dc.pen {
+        Object::Pen(pen) if pen.style & 0xF != 6 => Some((pen_width(pen, dc, grid)?.0, color(pen.color))),
+        Object::Nothing(Kind::Pen) => None,
+        _ => return None,
+    };
+    let at = grid.area(dc.area(b)?);
+    if at[2] <= at[0] || at[3] <= at[1] {
+        return None;
+    }
+    Some((fill.is_some() || stroke.is_some()).then_some(What::Rect { at, fill, stroke }))
 }
 
 /// The bitmap `AlphaBlend` draws, if it's a whole one with an alpha channel. Word keeps its rows and its
@@ -642,6 +721,7 @@ enum ReadyOp {
     Text { font: krilla::text::Font, size: f32, at: [f32; 2], fill: Fill, text: String, glyphs: Vec<(u32, Range<usize>, i32, f32)> },
     Fill(Path, Fill),
     Line(Path, Stroke),
+    Rect(Path, Option<Fill>, Option<Stroke>),
     /// Left, top, width and height.
     Image { image: Image, at: [f32; 4] },
 }
@@ -710,6 +790,12 @@ impl Ctx<'_> {
                     s.draw_path(path);
                     s.set_stroke(None);
                 }
+                ReadyOp::Rect(path, fill, stroke) => {
+                    s.set_fill(fill.clone());
+                    s.set_stroke(stroke.clone());
+                    s.draw_path(path);
+                    s.set_stroke(None);
+                }
                 ReadyOp::Image { image, at: [x, y, w, h] } => {
                     // (krilla's own images hang from their top left corner.)
                     s.push_transform(&Transform::from_row(*w, 0.0, 0.0, *h, *x, pre_add(*y, -*h)));
@@ -745,12 +831,17 @@ impl Ctx<'_> {
             }
             let op = match what {
                 What::Fill { at, color } => ReadyOp::Fill(area(at)?, solid(color)),
-                What::Line { from, to, width, color } => {
+                What::Line { from, to, width, color, square_cap } => {
                     let mut path = PathBuilder::new();
                     path.move_to(num(d.across(from[0])), num(d.up(from[1])));
                     path.line_to(num(d.across(to[0])), num(d.up(to[1])));
-                    let stroke = Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: LineCap::Square, line_join: LineJoin::Round, ..Default::default() };
+                    let cap = if square_cap { LineCap::Square } else { LineCap::Butt };
+                    let stroke = Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: cap, line_join: LineJoin::Round, ..Default::default() };
                     ReadyOp::Line(path.finish()?, stroke)
+                }
+                What::Rect { at, fill, stroke } => {
+                    let stroke = stroke.map(|(width, color)| Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Default::default() });
+                    ReadyOp::Rect(area(at)?, fill.map(solid), stroke)
                 }
                 What::Image { at: [l, t, r, b], pixels: p } => {
                     let at = [d.across(l), d.up(t), d.across(r.saturating_sub(l)), d.tall(b.saturating_sub(t))].map(num);
@@ -889,6 +980,56 @@ mod tests {
         assert_eq!((l, t), (0, 615));
         near(d.up(b), 15.383);
         near(d.across(r), 144.75);
+    }
+
+    #[test]
+    fn rectangles_and_wide_and_alternate_pens_are_where_word_has_them() {
+        // `wDateValueFormat`: a bar, a diagonal of a pen 2 wide, an alternate pen's grid line and
+        // a legend line of a geometric pen 2 wide, on a screen of 1600 by 900 over 382 by 215 mm.
+        let pen = |id, style, width, color| record(38, &[id, style, width, 0, color]);
+        let ext = |id, style, width, color| record(95, &[id, 56, 0, 56, 0, style, width, 0, color, 0, 0, 0]);
+        let d = read(&emf([14325, 9556], [1600, 900, 382, 215], &[
+            record(39, &[6, 0, 0xFF_0000, 0]),
+            record(37, &[6]),
+            pen(5, 0, 1, 0x80_0000),
+            record(37, &[5]),
+            record(43, &[80, 214, 87, 366]),
+            pen(5, 0, 2, 0xFF),
+            record(37, &[5]),
+            record(27, &[66, 88]),
+            record(54, &[83, 78]),
+            ext(5, 520, 1, 0x80_8080),
+            record(37, &[5]),
+            record(27, &[48, 285]),
+            record(54, &[591, 285]),
+            ext(5, 66048, 2, 0xFF_0000),
+            record(37, &[5]),
+            record(27, &[54, 23]),
+            record(54, &[68, 23]),
+        ]))
+        .unwrap();
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.0051, "{a} isn't {b}");
+        let [rect, diagonal, alternate, legend] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        // Word: `54.238 23.109 4.7374 103.17 re B*`, stroke 0.67677 wide.
+        let What::Rect { at, fill, stroke } = rect.what else { panic!() };
+        assert_eq!(fill, Some(Rgb(0x0000FF)));
+        let (width, _) = stroke.unwrap();
+        near(d.across(width), 0.67677);
+        near(d.across(at[0]), 54.238);
+        near(d.up(at[3]), 23.109);
+        near(d.across(at[2] - at[0]), 4.7374);
+        near(d.tall(at[3] - at[1]), 103.17);
+        let line = |op: &Op, want: [f32; 5], square: bool| {
+            let What::Line { from, to, width, square_cap, .. } = op.what else { panic!() };
+            assert_eq!(square_cap, square);
+            [d.across(from[0]), d.up(from[1]), d.across(to[0]), d.up(to[1]), d.across(width)].into_iter().zip(want).for_each(|(a, b)| near(a, b));
+        };
+        // Word: `44.739 211.82 m 56.269 218.62 l`, 1.3535 wide, butt caps.
+        line(diagonal, [44.739, 211.82, 56.269, 218.62, 1.3535], false);
+        // Word: `32.872 77.741 m 400.31 77.741 l`, 0.14 wide.
+        line(alternate, [32.872, 77.741, 400.31, 77.741, 0.14], true);
+        // Word: `36.957 255.59 m 45.755 255.59 l`, 1.3535 wide, square caps.
+        line(legend, [36.957, 255.59, 45.755, 255.59, 1.3535], true);
     }
 
     #[test]
