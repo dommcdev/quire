@@ -347,7 +347,9 @@ impl CellShade {
         // cell), where rounding the f32 points gave 547. Mode 15 rounds that
         // half dot down (tdf109184).
         let l = if self.old { grid(x + half(self.own[0])) } else { dot(x + half(self.own[0])) };
-        let r = dot(x + (w - half(self.own[1])));
+        // The right inset is at most the right margin: with none, the box
+        // runs to the cell's right edge (probe cf-a10).
+        let r = dot(x + (w - half(self.own[1]).min(mr)));
         let content_top = dot(y + self.row_top);
         let content_bottom = dot(y + h - self.row_bottom - bottom);
         let mut bar = |l, r, t, b| {
@@ -358,7 +360,10 @@ impl CellShade {
         // Word paints the cell box, then paints behind each line again. The
         // second pass matters at antialiased edges (g-3 and p10302).
         bar(l, r, content_top - dot(mt), content_bottom + dot(mb));
-        let (text_l, text_r) = (dot(x + ml), dot(x + (w - mr)));
+        // Behind the lines the fill runs from margin to margin, but never
+        // past the box: with no right margin it ends at the box's right edge
+        // (probe cf-a10), not half a border short of it.
+        let (text_l, text_r) = (dot(x + ml).max(l), dot(x + (w - mr)).min(r));
         for &(t, b) in &self.lines {
             bar(text_l, text_r, dot(y + t), dot(y + b).min(content_bottom));
         }

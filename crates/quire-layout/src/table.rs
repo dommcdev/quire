@@ -1605,13 +1605,21 @@ fn layout_table_inner(
                         let (own_l, own_r) = sides(&c.borders);
                         let own_l = own_l.or(if rtl { if end >= ncols { borders.right } else { borders.inside_v } } else if c.col == 0 { borders.left } else { borders.inside_v });
                         let own_r = own_r.or(if rtl { if c.col == 0 { borders.left } else { borders.inside_v } } else if end >= ncols { borders.right } else { borders.inside_v });
+                        let separated = cell_sp.is_some();
+                        let (sx, sy) = if let Some(sp) = cell_sp {
+                            let (gl, _) = gaps(sp, c.col, c.col + c.span);
+                            let (cl, _) = sides(&c.borders);
+                            (x0 + gl + edge_w(cl.or(borders.inside_v)), sep_meta[ri].0)
+                        } else {
+                            (x0, 0.0)
+                        };
                         *cell = Some(Arc::new(CellShade {
-                            offset: x + x0,
-                            borders: [edge_w(left), top_width, edge_w(right), bot_pad],
-                            own: [edge_w(own_l), edge_w(own_r)],
-                            margins: [c.ml, m.top.map_or(margins.0, margin_high), c.mr, m.bottom.map_or(margins.2, margin_high)],
-                            row_top: c.mt,
-                            row_bottom: mb,
+                            offset: x + sx,
+                            borders: if separated { [0.0; 4] } else { [edge_w(left), top_width, edge_w(right), bot_pad] },
+                            own: if separated { [0.0; 2] } else { [edge_w(own_l), edge_w(own_r)] },
+                            margins: [m.left.map_or(margins.1, cell_margin), m.top.map_or(margins.0, margin_high), m.right.map_or(margins.3, cell_margin), m.bottom.map_or(margins.2, margin_high)],
+                            row_top: if separated { m.top.map_or(margins.0, margin_high) } else { c.mt },
+                            row_bottom: if separated { m.bottom.map_or(margins.2, margin_high) } else { mb },
                             next_top: tops.get(ri + 1).into_iter().flatten()
                                 .filter(|(cols, _, _)| cols.start < end && cols.end > c.col)
                                 .map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max),
