@@ -5,9 +5,9 @@ and 14, varying anchors, alignments, offsets, distances from text, `w:tblOverlap
 headers and footers, a table in a cell, several at once, and extremes — a table taller than
 several pages, wider than the page, and a row of exact height taller than a page). A piece is
 a unique token in a table cell or in the text; it is right when it is on Word's page within
-0.3 pt of Word's place. On `main` (seed 1): 1,834 of 2,953 tokens right (62.1%), 48 of 91
-floating tables wholly right, 24 of 72 documents exact, 10 tokens Word prints that Quire
-doesn't, 5 documents with a different page count.
+0.3 pt of Word's place. On `main` (seed 1): 1,956 of 3,018 tokens right (64.8%), 53 of 91
+floating tables wholly right, 28 of 72 documents exact, 14 tokens Word prints that Quire
+doesn't, 4 documents with a different page count.
 
 ## Rules built
 
@@ -30,8 +30,11 @@ doesn't, 5 documents with a different page count.
    right edge is not clamped (`probe-bigx`). Not checked: a centred table wider than the
    page, or the clamp in columns.
 
-After these three (seed 1): 1,910 of 2,953 tokens right (64.7%), 50 of 91 tables wholly
-right, 26 of 72 documents exact, 9 missing tokens, 5 page-count mismatches. The remaining
+After these three (seed 1): 2,051 of 3,018 tokens right (68.0%), 55 of 91 tables wholly
+right, 30 of 72 documents exact, 13 missing tokens, 4 page-count mismatches. On seed 2,
+made after the rules were written: 2,360 of 2,747 tokens right (85.9%) on `main` and
+2,377 (86.5%) after, 62 of 87 tables wholly right and 37 of 72 documents exact both ways,
+15 missing tokens both ways, page-count mismatches 2 before and 1 after. The remaining
 misses are mostly tall tables splitting, header and footer tables, a row taller than a
 page, and tables in cells; the goal of #63 is not reached yet.
 
@@ -39,8 +42,10 @@ page, and tables in cells; the goal of #63 is not reached yet.
 
 - Where a tall floating table's first part starts, and whether its header row repeats
   (mode 14 differs from mode 15 in the lab).
-- A floating table in a header or footer (the first lab documents wrote `w:header` for
-  `w:hdr`, so Word appended them to the body; fixed and reprinted).
+- A floating table in a header or footer wraps the header's own text and the body's
+  (`probe-header-float`, `probe-footer-float`); how far it pushes the body is not
+  measured yet. (The first lab documents wrote `w:header` for `w:hdr`, so Word appended
+  them to the body; fixed and reprinted, and the figures above are the fixed ones.)
 - A row of exact height taller than a page starts its page at the page's top in mode 15
   and at the top margin in mode 14 (`probe-rowpage-m15`/`-m14`); not built yet. A tall
   table's header row repeats in both modes (`probe-tallheader-*`), but where its first
