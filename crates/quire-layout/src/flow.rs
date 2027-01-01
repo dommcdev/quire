@@ -669,8 +669,10 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     } else if join.joined || join.gap_above != 0.0 {
         dot(top - join.gap_above)
     } else {
+        // The shading top is the line's highlight top (measured in Word: exact line spacing
+        // 400/280 twips tops at dot 600/1151, where baseline minus ascent gave 601/1152).
         let base = parts.baseline(quire_place::from_points(top), 0.0);
-        base - quire_place::dots(parts.ascent - parts.lead)
+        parts.highlight(quire_place::from_points(top), base, 0.0).0
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
     let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
@@ -696,6 +698,12 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let snap = quire_place::snap_points;
         let end = dot(snap(pl.width) - snap(g.right)).max(start);
         (origin + start, origin + end)
+    } else if framed.is_none() && grid_x == 0.0 && (beside.0.is_finite() || beside.1.is_finite()) {
+        // Beside a wrapped object the lane's edges round as offsets from the column origin,
+        // like the box above (measured in Word: origin 472 dots + lane 3580 dots + 12 room).
+        let origin = dot(x);
+        let off = |v: f32| if v < 0.0 { -dot(-v) } else { dot(v) };
+        (origin + off(local_left), origin + off(local_left + w))
     } else {
         (dot(left), dot(left + w))
     };
