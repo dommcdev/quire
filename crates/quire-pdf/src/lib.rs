@@ -2213,19 +2213,26 @@ fn draw_shadow(s: &mut Surface, page_h: Option<f32>, part: &quire_model::ShapePa
     if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
         let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
         let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
-        // The fill's and the outline's are one: they don't darken each other.
-        s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
+        // The fill's and the outline's are one: they don't darken each other. Else each piece has the
+        // opacity itself, as in Word's PDFs.
+        let both = filled && shadow.outline && part.line.is_some();
+        if both {
+            s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
+        }
+        let color = if both { color | 0xFF } else { color };
         for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
             let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
             if path.len() > 1 {
-                draw_compound(s, page_h, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| (&c.points[..], &c.curves[..])), color | 0xFF);
+                draw_compound(s, page_h, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| (&c.points[..], &c.curves[..])), color);
             }
             for c in &path {
                 let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
-                draw_poly(s, page_h, [px, py], &c.points, &c.curves, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then(|| (color | 0xFF, pen_stroke(quire_layout::geom::part_pen(part), c.closed, &[], lw))));
+                draw_poly(s, page_h, [px, py], &c.points, &c.curves, c.closed, (path.len() == 1 && fill(c)).then_some(color), stroke.then(|| (color, pen_stroke(quire_layout::geom::part_pen(part), c.closed, &[], lw))));
             }
         }
-        s.pop();
+        if both {
+            s.pop();
+        }
     }
     for halo in quire_layout::halo::halos(part, pw, ph) {
         draw_halo(s, &halo, px, py);
