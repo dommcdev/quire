@@ -7498,6 +7498,24 @@ impl<'a> Paginator<'a> {
                                     if kept_start && header_omitted && b.0 == 0 {
                                         return loose.iter().filter(crosses).find(|l| l.0 == b.0);
                                     }
+                                    // A keepNext chain taller than this part of the row
+                                    // cannot be kept: Word breaks keepNext and fills
+                                    // the page, rather than cutting inside the kept
+                                    // paragraph (measured in Word; research
+                                    // word-row-splits rule 5).
+                                    let kept_para = row.items.iter().find_map(|it| match it {
+                                        Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) && p.layout.geom.keep_next => {
+                                            let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
+                                            lines.iter().any(|l| (p.oy + l.top - b.1).abs() <= EPS).then(|| p.oy + lines[0].top)
+                                        }
+                                        _ => None,
+                                    });
+                                    if let Some(start) = kept_para
+                                        && b.2 - start.max(cut_y) > cut - cut_y + EPS
+                                        && let Some(part) = loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > b.1 + EPS)
+                                    {
+                                        return Some(part);
+                                    }
                                     let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && (o.0 == b.0 || o.2 <= b.1 + EPS));
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
