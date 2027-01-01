@@ -88,8 +88,11 @@ fn other_format(f: &str, n: u32) -> String {
         "decimalEnclosedParen" if (1..=20).contains(&n) => char::from_u32(0x2474 + n - 1).map_or(n.to_string(), String::from),
         "decimalFullWidth" | "decimalFullWidth2" => n.to_string().chars().map(|c| char::from_u32(c as u32 - '0' as u32 + 0xFF10).unwrap_or(c)).collect(),
         "ideographTraditional" if (1..=10).contains(&n) => cycle(&["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]),
-        "ideographZodiac" if (1..=12).contains(&n) => cycle(&["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"]),
-        "ideographDigital" | "koreanDigital2" | "japaneseDigitalTenThousand" => n.to_string().chars().map(|c| CJK[c as usize - '0' as usize]).collect(),
+        // Word's zodiac table has 戍 eleventh, not the usual branch 戌, and its Korean digital
+        // zero is 零, not 〇 (Word's PDFs of cjklist31 and cjklist44, all 12 and 19 labels).
+        "ideographZodiac" if (1..=12).contains(&n) => cycle(&["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戍", "亥"]),
+        "koreanDigital2" => n.to_string().chars().map(|c| ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'][c as usize - '0' as usize]).collect(),
+        "ideographDigital" | "japaneseDigitalTenThousand" => n.to_string().chars().map(|c| CJK[c as usize - '0' as usize]).collect(),
         "koreanDigital" => n.to_string().chars().map(|c| ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'][c as usize - '0' as usize]).collect(),
         "chineseCounting" | "chineseCountingThousand" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "japaneseCounting" | "ideographEnclosedCircle" => counting(n, &CJK, ['十', '百', '千'], true),
         "ideographLegalTraditional" | "chineseLegalSimplified" => counting(n, &LEGAL, ['拾', '佰', '仟'], false),
@@ -681,6 +684,7 @@ mod tests {
         assert_eq!((f("chineseCounting", 10), f("chineseCounting", 21), f("chineseCounting", 105)), ("十".into(), "二十一".into(), "一百〇五".into()));
         assert_eq!((f("ideographLegalTraditional", 10), f("ideographLegalTraditional", 11)), ("壹拾".into(), "壹拾壹".into()));
         assert_eq!((f("ideographTraditional", 2), f("russianLower", 29), f("hebrew1", 15)), ("乙".into(), "аа".into(), "טו".into()));
+        assert_eq!((f("ideographZodiac", 11), f("koreanDigital2", 10), f("koreanDigital2", 20)), ("戍".into(), "一零".into(), "二零".into()));
         assert_eq!((f("arabicAbjad", 1), f("arabicAbjad", 3), f("arabicAbjad", 29)), ("أ".into(), "ج".into(), "أأ".into()));
         assert_eq!(f("someFutureFormat", 7), "7");
     }
