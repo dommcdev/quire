@@ -1541,7 +1541,7 @@ impl NoteStream {
 
     /// Whether the stream may break before unit `at`: between paragraphs, or inside one
     /// leaving at least two of its lines on each side under widow control, and never
-    /// inside a paragraph kept together unless it is longer than a column can be.
+    /// inside a paragraph kept together.
     fn may_break(&self, at: usize) -> bool {
         if at == 0 || at >= self.units.len() {
             return true;
@@ -1550,9 +1550,9 @@ impl NoteStream {
         if before.para != unit.para {
             return true;
         }
-        if unit.keep && unit.of <= self.units.len() {
-            // Kept together: only a paragraph too long for the area's columns breaks.
-            // (The caller that fills a fixed height forces a break when nothing else fits.)
+        if unit.keep {
+            // Kept together in the balancing; the caller that fills a fixed
+            // height forces a break when nothing else fits.
             return false;
         }
         !unit.widow || (unit.at >= 2 && unit.of - unit.at >= 2)
@@ -1567,13 +1567,16 @@ impl NoteStream {
         if n == 0 || cols <= 1 {
             return ((0..=cols).map(|c| if c == 0 { 0 } else { n }).collect(), self.height(0, n));
         }
-        // best[c][to]: the shortest tallest column, and the splits, for the first `to`
-        // units in `c` columns. Empty columns come last.
-        let mut best: Vec<Vec<Option<(f32, Vec<usize>)>>> = vec![vec![None; n + 1]; cols + 1];
-        best[0][0] = Some((0.0, vec![0]));
+        // best[c][to]: the shortest tallest column for the first `to` units in `c`
+        // columns, the column heights of that choice (for the earlier-taller
+        // tie-break), and where its last column starts. Empty columns come last.
+        // Heights are copied only when a choice improves, not for every candidate:
+        // this runs for every line that refers to a note.
+        let mut best: Vec<Vec<Option<(f32, Vec<i32>, usize)>>> = vec![vec![None; n + 1]; cols + 1];
+        best[0][0] = Some((0.0, Vec::new(), 0));
         for c in 1..=cols {
             for to in 0..=n {
-                let mut choice: Option<(f32, Vec<usize>)> = None;
+                let mut choice: Option<(f32, Vec<i32>, usize)> = None;
                 for from in 0..=to {
                     if from < to && !self.may_break(from) {
                         continue;
@@ -1581,33 +1584,42 @@ impl NoteStream {
                     if from == to && to < n {
                         continue;
                     }
-                    let Some((tallest, splits)) = &best[c - 1][from] else { continue };
-                    let tallest = tallest.max(self.height(from, to));
-                    let mut splits = splits.clone();
-                    splits.push(to);
+                    let Some((tallest, heights, _)) = &best[c - 1][from] else { continue };
+                    let height = self.height(from, to);
+                    let tallest = tallest.max(height);
                     let better = match &choice {
                         None => true,
-                        Some((best_tallest, best_splits)) => {
+                        Some((best_tallest, best_heights, _)) => {
                             tallest < best_tallest - EPS
-                                || (tallest <= best_tallest + EPS && self.heights(&splits) > self.heights(best_splits))
+                                || (tallest <= best_tallest + EPS
+                                    && heights.iter().copied().chain([(height * 4096.0).round() as i32]).cmp(best_heights.iter().copied()) == std::cmp::Ordering::Greater)
                         }
                     };
                     if better {
-                        choice = Some((tallest, splits));
+                        let mut heights = heights.clone();
+                        heights.push((height * 4096.0).round() as i32);
+                        choice = Some((tallest, heights, from));
                     }
                 }
                 best[c][to] = choice;
             }
         }
-        match best[cols][n].take() {
-            Some((tallest, splits)) => (splits, tallest),
+        match &best[cols][n] {
+            Some((tallest, _, _)) => {
+                let mut splits = vec![n];
+                let (mut c, mut to) = (cols, n);
+                while c > 0 {
+                    let from = best[c][to].as_ref().map_or(0, |b| b.2);
+                    splits.push(from);
+                    to = from;
+                    c -= 1;
+                }
+                splits.reverse();
+                (splits, *tallest)
+            }
             // A paragraph that may not break at all, and is the whole stream: one column.
             None => ((0..=cols).map(|c| if c == 0 { 0 } else { n }).collect(), self.height(0, n)),
         }
-    }
-
-    fn heights(&self, splits: &[usize]) -> Vec<i32> {
-        splits.windows(2).map(|p| (self.height(p[0], p[1]) * 4096.0).round() as i32).collect()
     }
 
     /// The stream filled into `cols` columns of `room` height each, for a note that runs
@@ -6119,7 +6131,7 @@ impl<'a> Paginator<'a> {
         // them whole there, and filling instead would send the last lines on.
         let kept = self.note_reserve.get(self.out.pages.len() - 1).copied().unwrap_or(0.0);
         let over = sep_h + balanced > kept + EPS && tallest > room + EPS;
-        let (splits, tallest, rest) = if (self.note_split && over) || over {
+        let (splits, tallest, rest) = if over {
             let (splits, used) = stream.filled(cols.len(), room);
             (splits, room, used)
         } else {
