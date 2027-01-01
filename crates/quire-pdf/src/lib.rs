@@ -1768,7 +1768,18 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
         if let Some(bg) = doc.settings.print_page_color() {
-            fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
+            // Word clips page background fills to the MediaBox and overshoots the bottom/right
+            // edges past the physical paper size (~0.10–0.13 pt, measured in px_bg_letter, px_bg_a4)
+            // so edge rows render at full coverage while fractional A4 right-edge pixels match.
+            if let Some(clip) = Rect::from_xywh(0.0, 0.0, width, height).and_then(|r| {
+                let mut pb = PathBuilder::new();
+                pb.push_rect(r);
+                pb.finish()
+            }) {
+                s.push_clip_path(&clip, &FillRule::EvenOdd);
+                fill_rect(&mut s, 0.0, 0.0, width + 0.13, height + 0.13, bg);
+                s.pop();
+            }
         }
         // Word prints the page tiles as one upright PDF pattern, one unit per
         // pixel. Drawing images separately rounds every edge independently.

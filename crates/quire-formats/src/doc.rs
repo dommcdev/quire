@@ -3339,6 +3339,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         s.read_to_end(&mut data)?;
     }
     let (bstore, shapes) = read_drawings(&word, &table, fc_dgg, lcb_dgg);
+    // Word prints a filled OfficeArt background shape (`fBackground` & `fFilled`) behind every page.
+    if let Some(fill) = shapes
+        .values()
+        .filter(|s| s.background && s.art.fill_type == 0)
+        .min_by_key(|s| s.drawing_order)
+        .and_then(|s| s.fill)
+    {
+        Arc::make_mut(&mut doc.settings).background = Some(Rgb(colorref_rgb(fill, 0xFFFFFF)));
+    }
     let pics = Pictures {
         data: &data,
         objects: read_objects(&mut cfb),

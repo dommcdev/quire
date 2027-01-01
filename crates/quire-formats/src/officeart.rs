@@ -232,6 +232,8 @@ pub struct Shape {
     pub rot: f32,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// `fBackground` (`0x0400`) in `OfficeArtFSP`: the document page-background shape.
+    pub background: bool,
     pub hidden: bool,
     pub layout_in_cell: Option<bool>,
     /// The shape's adjust handles, where they're not at their defaults.
@@ -595,6 +597,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                             }
                             s.flip_h = flags & 0x40 != 0;
                             s.flip_v = flags & 0x80 != 0;
+                            s.background = flags & 0x0400 != 0;
                         }
                         0xF00B | 0xF121 | 0xF122 => {
                             if c.ty == 0xF00B {
