@@ -2161,6 +2161,7 @@ impl Ctx<'_> {
         let mut starts: Vec<(usize, Sessions)> = Vec::new();
         let mut print_cuts = Vec::new();
         let mut own = 0..0;
+        let mut look: Option<&[u8]> = None;
         let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
             if !buf.is_empty() {
                 let at = p.len();
@@ -2354,6 +2355,11 @@ impl Ctx<'_> {
                 && let Some(r) = self.chpx.at(fc)
             {
                 own = r.0..r.1;
+                // Word prints text of other properties separately, also of ones that don't show, such as its
+                // language (nearly all of 16,000 places in its PDFs of 237 documents).
+                if look.replace(&r.2).is_some_and(|l| l != &r.2[..]) {
+                    print_cuts.push(p.len() + buf.len());
+                }
                 let id = |op| sprms(&r.2).iter().rev().find(|s| s.op == op && s.arg.len() >= 4).map_or(0, |s| u32_at(s.arg, 0));
                 starts.push((p.len() + buf.len(), Sessions::new([id(0x6816), id(0x6815), id(0x6817), 0, 0])));
             }
