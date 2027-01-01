@@ -35,3 +35,12 @@ fraction, radical and over bars are all 0.84 pt (7 dots) thick in
 `bar-sizes` and the corpus documents; Quire drew the exact 0.78 pt
 (6.5 dots). Not checked: bars on turned pages, which keep exact edges, and
 bar widths, which follow the enclosed box.
+
+## Empty limit slots
+
+An empty upper or lower limit slot of a large operator keeps its room
+unless hidden, whether or not there is an operand. At 12 pt in probes
+`nary-empty-limits`/`nary-full`/`nary-hidden`, Word's baseline is at
+98.3/95.9/88.7 pt; the empty slots add 9.48 pt above and below at 12 pt,
+as already measured for an empty operand. Not checked: integrals and
+limits beside the operator in text.

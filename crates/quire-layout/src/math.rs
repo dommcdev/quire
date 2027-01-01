@@ -1106,15 +1106,16 @@ impl MathCx<'_> {
                     } else {
                         op_desc
                     };
-                    if empty_operand {
-                        // Word at 12 pt: hiding the empty upper slot moves the baseline
-                        // from 26.18 to 16.70 pt below the line top.
-                        if sup.w == 0.0 && !hide_sup {
-                            b.asc += size * 9.48 / 12.0;
-                        }
-                        if sub.w == 0.0 && !hide_sub {
-                            b.desc += size * 9.48 / 12.0;
-                        }
+                    // An empty limit slot that isn't hidden keeps its room, operand or
+                    // not: Word at 12 pt puts the baseline of a sum with empty limits
+                    // and an operand 2.4 pt below the full sum's, and hiding the empty
+                    // upper slot moves it from 26.18 to 16.70 pt below the line top
+                    // (probes `nary-empty-limits`, `nary-full`, `nary-hidden`).
+                    if sup.w == 0.0 && !hide_sup {
+                        b.asc += size * 9.48 / 12.0;
+                    }
+                    if sub.w == 0.0 && !hide_sub {
+                        b.desc += size * 9.48 / 12.0;
                     }
                     b.add(op, (w - ow) / 2.0, oy);
                     if !sup.parts.is_empty() {
