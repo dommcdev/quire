@@ -13,6 +13,7 @@ fn of(name: &str) -> Option<&'static Hints> {
         "courier new" => &COURIER_NEW,
         "georgia" => &GEORGIA,
         "verdana" => &VERDANA,
+        "trebuchet ms" => &TREBUCHET_MS,
         _ => return None,
     })
 }
@@ -80,3 +81,9 @@ pub(super) const VERDANA: Hints = [
     (b"mmmmnmmmnmmmnmmmnmmmnlllmmlllmlllmlmlmllmmllmmllllmlmmlllmml",
      b"mmlmmmmmllmmmmllllmmnmmmmmmmmmmmmlmmmmmlllmmmllllllllllllkll"),
 ];
+
+// All four faces have the same VDMX table.
+pub(super) const TREBUCHET_MS: Hints = [(
+    b"oonnooooooponpppqoqprpqrrqrrsrrsssssussuuttuvtuuxuuvxvvvxwvx",
+    b"nnonnoopooooopppqqrqrrrqqrrssssssttttuuvuuuuuuwwwwxxxxxyyyxy",
+); 4];

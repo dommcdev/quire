@@ -736,6 +736,7 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
         "garamond" if italic => (460, 176, 1765, 539, 0, None),
         "garamond" => (469, 189, 1765, 539, 0, None),
         "verdana" => (928, 293, 2059, 430, 0, Some(&VERDANA)),
+        "trebuchet ms" => (928, 293, 1923, 455, 0, Some(&TREBUCHET_MS)),
         "tahoma" => (928, 293, 2049, 423, 0, None),
         "book antiqua" if bold && italic => (523, 200, 1888, 575, 6, None),
         "book antiqua" if italic => (496, 200, 1889, 573, 7, None),
@@ -3816,6 +3817,18 @@ fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use quire_model::VertAlign;
+
+    #[test]
+    fn trebuchet_scripts_fit_the_hinted_line_box() {
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            // In Word, Trebuchet MS 14 pt prints both scripts at 9 pt.
+            // The VDMX box limits the superscript to 42 dots and the subscript to 8 dots.
+            assert_eq!(super::script_metrics("Trebuchet MS", 14.0, VertAlign::Super, bold, italic), (9.0, 5.0));
+            assert_eq!(super::script_metrics("Trebuchet MS", 14.0, VertAlign::Sub, bold, italic), (9.0, -1.0));
+        }
+    }
+
     /// The left side of an Arial A in WordArt 950 pt square, as Word printed it (`wm_letters`).
     #[test]
     fn straight_edges_of_wordart_bend_as_in_word() {
