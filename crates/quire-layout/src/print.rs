@@ -316,7 +316,6 @@ pub struct CellShade {
     pub(crate) margins: [f32; 4],
     pub(crate) row_top: f32,
     pub(crate) row_bottom: f32,
-    pub(crate) next_top: f32,
     pub(crate) lines: Vec<(f32, f32)>,
     /// Before Word 2013 (compatibility modes 11 and 14).
     pub(crate) old: bool,

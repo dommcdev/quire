@@ -1625,9 +1625,6 @@ fn layout_table_inner(
                             margins: [m.left.map_or(margins.1, cell_margin), m.top.map_or(margins.0, margin_high), m.right.map_or(margins.3, cell_margin), m.bottom.map_or(margins.2, margin_high)],
                             row_top: if separated { m.top.map_or(margins.0, margin_high) } else { c.mt },
                             row_bottom: if separated { m.bottom.map_or(margins.2, margin_high) } else { mb },
-                            next_top: tops.get(ri + 1).into_iter().flatten()
-                                .filter(|(cols, _, _)| cols.start < end && cols.end > c.col)
-                                .map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max),
                             lines: if c.inner.is_empty() { c.items.iter().filter_map(|it| match it {
                                 Item::Para(p) => Some(p),
                                 _ => None,
