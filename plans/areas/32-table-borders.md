@@ -25,6 +25,7 @@ Cell, conditional style (all 13 conditions), table style, row exception, table, 
 ## Works together with
 - [28](28-table-widths.md), [29](29-row-heights.md): thickness takes width and height and moves the table edge. [30](30-cell-margins.md): spacing and margins. [31](31-merged-cells.md): borders of continuation cells and between uneven rows. [33](33-cell-shading.md): shading ends at the line. [34](34-table-styles.md). [35](35-tables-across-pages.md). [36](36-nested-tables.md), [37](37-floating-tables.md): edges round from their own origin. [38](38-turned-text.md): do sides turn with the text. [61](61-tracked-changes-comments.md): inserted cells. 22: paragraph borders beside cell borders. 25: theme colours. 64: left and right in right-to-left tables.
 - 3: `printColBlack`, `useSingleBorderforContiguousCells`.
+- Also 02, 43, 49, 70, as their entries say.
 
 ## Extremes
 - Every style at 2 and 96, and outside: 0, 1, 97, 255; `nil` and `none` with a size and colour; attributes missing; an unknown style name.

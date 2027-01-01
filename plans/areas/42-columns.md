@@ -24,6 +24,7 @@ Per section only.
 ## Works together with
 - [39](39-paper-margins.md) width, text direction. [40](40-sections-breaks.md) continuous sections, `nextColumn`. [47](47-notes.md) notes per column or own number of columns. [44](44-line-numbers.md) numbers beside each column. [35](35-tables-across-pages.md), [37](37-floating-tables.md). 24, 49, 50: objects measured from the column and reaching over several. 23. 20, 21 spacing at a column top. [45](45-line-grid.md). [46](46-page-vertical-alignment.md). [61](61-tracked-changes-comments.md).
 - 2, 3: `noColumnBalance`, `suppressSpBfAfterPgBrk`, `splitPgBreakAndParaMark`.
+- Also 15, 16, 17, 18, 19, 22, 28, 41, 43, 48, 55, 59, 64, 66, as their entries say.
 
 ## Extremes
 - 45 columns; column narrower than a letter; gap 0; gap wider than the text area; widths that add up to more or less than the page; `w:num` different from the number of `w:col`; equal columns with `w:col` also written.

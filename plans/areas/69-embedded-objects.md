@@ -49,6 +49,7 @@ On the object; its shape (crop, border, turn, wrapping); Word's Insert Object, P
 - Equation objects in a text line: `w:position` lowers them (8, 20). Charts of `.doc` (67).
 - Fields (58), tracked changes and ink comments (61), form protection and locked content (60).
 - Modes (2): ink in 11 to 14 is only a picture.
+- Also 70, as their entries say.
 
 ## Extremes
 - Stored picture missing, empty, damaged, or of another size; object part missing; link broken; unknown program.

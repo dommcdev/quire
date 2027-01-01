@@ -30,6 +30,7 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 
 ## Works together with
 - All areas: with "no markup" the document must lay out as if all changes were accepted, which includes joined paragraphs, removed rows and cells, old sections. [28](28-table-widths.md), [31](31-merged-cells.md), [34](34-table-styles.md) bands. 27 numbers of deleted paragraphs. 21 to 23 joined paragraphs. [58](58-page-numbers-dates-fields.md) changed field codes. [47](47-notes.md) deleted notes and numbers. [39](39-paper-margins.md) scaled pages. [40](40-sections-breaks.md) deleted section marks. 66 changes in equations. 48, 49 deleted pictures. [44](44-line-numbers.md) margin. 11 underline and strike drawn by markup.
+- Also 25, 26, 32, 33, 41, 42, 55, 59, 60, 69, as their entries say.
 
 ## Extremes
 - Everything deleted; a deleted paragraph mark before a table, at a section end, at the end of a cell, of the document; a whole table deleted; only some cells.

@@ -43,6 +43,7 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 - Turned, mirrored shapes (53), groups with scaling (56): letters keep their size. Transparent fill, shadow on text, 3-D (54).
 - Fields, numbering and page numbers inside: counted in which order with body text? Style lists (26, 27).
 - Tracked changes (61), vertical text (63), right-to-left (64), compatibility modes (2).
+- Also 15, 18, 39, 66, 70, as their entries say.
 
 ## Extremes
 - No text at all, one empty paragraph, only a table, a picture wider than the box, a word wider than the box.

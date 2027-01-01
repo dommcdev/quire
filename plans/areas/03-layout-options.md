@@ -39,6 +39,8 @@ Only `w:compat` of the document's settings. Files from .doc carry the same as bi
 ## Works together with
 The mode: the same option can be ignored in 15 and obeyed in 11. The options with each other: `w:doNotSuppressParagraphBorders` needs `w:doNotSuppressIndentation`, by Microsoft's notes; `w:allowHyphenationAtTrackBottom` beats `w:useWord2013TrackBottomHyphenation`; `w:noTabHangInd` makes `w:doNotUseIndentAsNumberingTabStop` pointless.
 
+Also 04, 28, 29, 30, 32, 34, 35, 36, 37, 39, 40, 41, 42, 43, 45, 47, 48, 49, 51, 53, 54, 55, 56, 58, 68, 70, as their entries say.
+
 ## Extremes
 All on; all off; the usual set of files saved by Word 2003 (the 303 to 305 above); an option given twice; `w:compat` empty or missing; the same setting under another `w:uri`.
 

@@ -27,6 +27,8 @@ Direct, character style, paragraph style, defaults, table style and its conditio
 ## Works together with
 Language (62 to 65), bold and italic faces (7), kerning (replaced fonts are kerned another way, 6), line height (4, 20), symbols (14), bullets (26), fields, equations (66), old files (70).
 
+67 replaced fonts in charts; 68 and in SmartArt. Also 45, 52, 57, 60, as their entries say.
+
 ## Extremes
 No font at all; empty and blank names; 31, 32 and 200 characters; a name with a comma; only `w:ascii` set; a theme name and a plain name on different levels; Times New Roman as `w:eastAsia`, which has a rule of its own; a font without letters; one that lacks only bold; a missing font with each family, pitch, character set and panose; an embedded font that's also installed, damaged or only a part; two documents with different embedded files of one name.
 

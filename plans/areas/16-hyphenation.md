@@ -23,6 +23,8 @@ Document: first four. Paragraph: direct, style, defaults, table style. `w:lang` 
 ## Works together with
 Justified lines and squeezed spaces (17), narrow columns, cells and text beside objects, page ends and widows (23), footnotes, mode, letter spacing, languages (62), headers, captions, tables' autofit.
 
+Also 06, 09, 35, 38, 63, 65, as their entries say.
+
 ## Extremes
 Zone of 0, 1, the column's width and more; limits 1, 2, 65535; a column narrower than a syllable; many optional hyphens in one word, at its start and end, in a row; a word over two pages; a 60-letter word; a whole paragraph in the wrong language; capitals and small capitals; a last line of one syllable.
 

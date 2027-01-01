@@ -34,6 +34,8 @@ Here it's about all levels: defaults, table style and its conditions, paragraph 
 ## Works together with
 Every setting of text and paragraphs. Table styles' special rules on size and alignment (34, `w:compatSetting`), numbering's indent (18, 27), links' style and contents lists (58, 59), notes' styles (47), tracked changes (61: old settings), field results.
 
+Also 21, 32, 33, 43, 44, 51, 52, 53, 67, 68, as their entries say.
+
 ## Extremes
 Chain of 1, 11, 50 and 4,000 styles; a circle; every toggle at five levels; defaults with everything set; empty `w:rPr`; a style with a `w:numPr` whose level names another style; Normal renamed; Heading 1 with another id or in another language; the same property twice; settings in a place where the standard forbids them.
 

@@ -21,6 +21,7 @@ Cell, conditional style, table style, row exception, table.
 ## Works together with
 - [32](32-table-borders.md) edges; [30](30-cell-margins.md) cell spacing; [29](29-row-heights.md), [35](35-tables-across-pages.md) height of each part of a split row; [31](31-merged-cells.md) merged cells take the first cell's shading or their own; [34](34-table-styles.md) bands; [43](43-page-borders-background.md) page background; 49 objects behind text: shown or covered by shading; [61](61-tracked-changes-comments.md) colours of inserted and deleted cells; 22 paragraph shading over cell shading; 11 automatic text colour; 25 theme colours.
 - Print option "print background colours and images": whether cell shading depends on it.
+- Also 12, 36, 57, as their entries say.
 
 ## Extremes
 - `solid` without a colour; `clear` with only a pattern colour; `nil` over a shaded style; `auto` over a shaded style; small letters or wrong length in an RGB value; every theme colour with tint and shade 00, 80 and FF.

@@ -33,6 +33,7 @@ Per section, except the arrangement, gutter at top and facing headers, which hol
 - [40](40-sections-breaks.md) which pages a section covers; mixed sizes (2%). [41](41-headers-footers.md) a tall header pushes the top margin. [42](42-columns.md) columns divide what is left. [43](43-page-borders-background.md). [44](44-line-numbers.md) stand in the margin. [45](45-line-grid.md) lines per page. [47](47-notes.md). [58](58-page-numbers-dates-fields.md) odd or even page decides the mirror side. 24, [37](37-floating-tables.md), 49: inside, outside, margins as origin. 55: turned text in shapes. 63: vertical writing. 64: right-to-left.
 - [61](61-tracked-changes-comments.md): markup makes Word scale the page.
 - 2, 3: `suppressTopSpacing`, `printBodyTextBeforeHeader`, `useWord97LineBreakRules`.
+- Also 18, 22, 46, as their entries say.
 
 ## Extremes
 - Paper of 22 × 22 in, the smallest Word keeps, 0; code contradicting the size; `orient` contradicting the size.

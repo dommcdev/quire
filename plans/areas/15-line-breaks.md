@@ -20,6 +20,8 @@ Where a line of Latin, Greek, Cyrillic and mixed text ends. Breaks inside words 
 ## Works together with
 Widths (4, 6, 10), capitals, hidden text (14), language (62: French spaces before `;:!?`), alignment, mode, indents, character grid (45), borders on text (12), autofit tables, which ask for the widest word (28), columns and text boxes.
 
+Also 19, 37, 38, 48, 50, 58, 60, 63, 66, as their entries say.
+
 ## Extremes
 Width of zero, negative, less than a letter; one word of 10,000 letters; only spaces, hyphens or breaks; a line that fits to the last 1/1024 twip and one that doesn't; 100 breaks in a row; a break as last or only character; a line with only a picture too wide for it; text with every pair of signs.
 

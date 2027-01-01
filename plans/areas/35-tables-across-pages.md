@@ -23,6 +23,7 @@ Row, table style, conditional style.
 - 23: widow control, keep lines together, keep with next, page break before, in and around tables. [29](29-row-heights.md): at least and exact rows. [30](30-cell-margins.md): margins at the cut, vertical alignment, spacing between cells. [31](31-merged-cells.md): merges over the cut. [32](32-table-borders.md), [33](33-cell-shading.md). [36](36-nested-tables.md): inner tables split inside outer rows. [38](38-turned-text.md): turned cells can't split between lines the same way.
 - [40](40-sections-breaks.md): table before or after a section or page break. [41](41-headers-footers.md): room on the page. [42](42-columns.md): column instead of page, balancing. [45](45-line-grid.md). [47](47-notes.md): notes referred to in a row that splits or moves. 48 to 50: pictures and floating objects in cells. 20, 21: spacing at the cut.
 - 2, 3: modes; `doNotBreakConstrainedForcedTable`, `splitPgBreakAndParaMark`, `suppressSpBfAfterPgBrk`, `suppressSpacingAtTopOfPage`.
+- 22 paragraph borders at the cut; 16 divided words at the cut. Also 34, 37, 44, 46, 58, 59, 60, as their entries say.
 
 ## Extremes
 - A row taller than one, two, ten pages; one line taller than a page; a picture taller than a page; page body lower than one row.

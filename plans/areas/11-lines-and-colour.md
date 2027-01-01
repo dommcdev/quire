@@ -24,6 +24,8 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Raised text (8), capitals (9), spacing and width (10), tabs and leaders (19), justified gaps (17), exact line heights (20), mixed sizes, right-to-left (64), vertical text, where the line may change sides (63), tracked changes, which add lines and colours (61), fields.
 
+Also 02, 12, 13, 22, 23, 33, 34, 43, 48, 49, 59, 65, 66, as their entries say.
+
 ## Extremes
 Underlined spaces only, tabs only, a whole empty line; 1 and 1638 pt; ten fonts in one line; a line broken over pages; white on white; `auto` on a theme fill; RGB in small letters, short or with `#`; a theme colour that disagrees with `w:val`; a missing theme; highlight under raised letters and beside a picture; a style's highlight.
 

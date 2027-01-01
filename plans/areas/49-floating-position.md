@@ -48,6 +48,7 @@ Directly on the object; VML shape type (`v:shapetype`); document defaults for VM
 - Page-break rules (23), tracked changes (61: deleted or moved anchors), footnotes (47).
 - Turned objects (51, 53): the box before or after turning. Outlines and effects (53, 54): in VML and `.doc` they count when aligned (earlier note).
 - Layout options (3): `w:shapeLayoutLikeWW8`, `w:printBodyTextBeforeHeader`, `w:layoutTableRowsApart`. Compatibility modes (2): most rules differ before 15.
+- 22 paragraph shading over objects behind the text; 11 highlight over objects behind the text. Also 14, 24, 43, 44, 46, 52, 55, 56, 57, 58, 64, 67, 68, 69, 70, as their entries say.
 
 ## Extremes
 - Every reference with every way of placing, in every mode: also pairs that make no sense (align to `character`, percentage of `line`).

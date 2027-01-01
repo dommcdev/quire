@@ -25,6 +25,7 @@ Grid per section; following it per paragraph, run, style, document defaults.
 ## Works together with
 - 20 exact, at least and multiple spacing; 21 spacing in lines (`beforeLines`, `afterLines`); 18 indents in characters; 10 letter spacing, 63 autospace and punctuation; 5 fonts; 15 breaks. [29](29-row-heights.md), [28](28-table-widths.md) cells. [41](41-headers-footers.md), [47](47-notes.md), 55: do they follow the grid. [39](39-paper-margins.md) turned text. [42](42-columns.md). [44](44-line-numbers.md). 48 and 66: pictures and equations in lines.
 - 3: `adjustLineHeightInTable`, `doNotSnapToGridInCell`, `doNotWrapTextWithPunct`, `doNotUseEastAsianBreakRules`, `ulTrailSpace`, `balanceSingleByteDoubleByteWidth`. 2: modes.
+- Also 04, 07, 08, 17, 22, 23, 35, 36, 38, 40, 46, 50, as their entries say.
 
 ## Extremes
 - Pitch 0, 1, smaller than the text, larger than the page; negative `w:charSpace` larger than a letter; a type without pitch; Latin-only documents with a grid.

@@ -22,6 +22,7 @@ Direct on the row only. Table styles may not hold `w:trHeight`. The content's sp
 - [30](30-cell-margins.md) margins, spacing between cells, vertical alignment; [32](32-table-borders.md) thickness of top and bottom borders; [31](31-merged-cells.md) cells merged down stretch the last row; [38](38-turned-text.md) turned text makes height depend on width; [36](36-nested-tables.md).
 - 20, 21: line spacing, space before and after, contextual and automatic spacing at the cell's edges. 23: widow control. [45](45-line-grid.md): grid in cells, `adjustLineHeightInTable`, `doNotSnapToGridInCell`. 48: inline pictures. 49, 50: floating objects anchored in a cell, and "lay out in cell". [47](47-notes.md): note references.
 - 3: `layoutTableRowsApart`, `noExtraLineSpacing`, `noLeading`, `suppressTopSpacing`, `suppressBottomSpacing`, `allowSpaceOfSameStyleInTable`, `truncateFontHeightsLikeWP6`, `spacingInWholePoints`.
+- 22 borders of paragraphs in the row's height. Also 14, 33, 35, 58, as their entries say.
 
 ## Extremes
 - 0, 1, 20 twips, 31680, more; exact lower than one line, than the margins, than the borders; at least taller than the page.

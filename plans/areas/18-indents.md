@@ -21,6 +21,8 @@ Direct, paragraph style, defaults, table style with conditions, numbering level.
 ## Works together with
 Tabs, numbers and bullets, alignment, borders (the box moves with the indents, 22), frames (24), cells and their margins (30), columns (42), objects (50), mirrored margins (39), grid (45), text boxes, line numbers.
 
+Also 07, 15, 25, 34, 37, 38, 48, 64, 66, as their entries say.
+
 ## Extremes
 −31680 and 31680 and beyond; past the paper; left and right crossing; hanging more than left; first line longer than the line; both `w:firstLine` and `w:hanging`; `w:left` with `w:start`; characters of 1, 99999 and negative; narrow cells and columns; pages 1 and 2 mirrored, in a right-to-left paragraph.
 

@@ -22,6 +22,8 @@ By choosing a font: `w:rFonts` anywhere a run's settings can stand.
 ## Works together with
 Size (7), fallback for a single letter (5), raised text (8), grid (45), exact heights (20), scaled width (10), turned text (38, 63), equations (66).
 
+Also 06, 15, 28, 52, 57, 62, 65, 67, 68, as their entries say.
+
 ## Extremes
 Every installed font at 1, 8, 11, 72, 400 and 1638 pt; fonts with zero, negative or huge gaps; units per em of 256, 1000, 2048, 4096 and 16384; a font whose three sets of heights all differ; letters wider than the page; an empty line; a line with only a space, a mark or a missing letter.
 

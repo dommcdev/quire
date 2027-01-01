@@ -26,6 +26,8 @@ Paragraph, paragraph style (Word writes it there, though Microsoft's notes say i
 ## Works together with
 Paragraph borders (22), indents and spacing inside (18, 21), line height (20), page breaks (23), columns (42), tables beside and inside, floating objects (49, 50), headers, where page numbers often stand in frames (41), right-to-left (64), vertical text (38), footnotes, line numbers (44), mode.
 
+Also 07, 19, 39, 40, 70, as their entries say.
+
 ## Extremes
 Wider and higher than the page; 1 twip; 0; far outside the paper; x and y negative; ten frames at one place; a frame as the last thing in the document, before a table, a section or page break; in a cell, header, note, text box, column; empty; drop caps of 1, 2, 10 and 11 lines, of several letters, a picture or an empty paragraph, beside a paragraph shorter than the cap, on a page's last lines.
 

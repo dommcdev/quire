@@ -22,6 +22,7 @@ Direct on the cell only; not in table styles. Section direction doesn't pass int
 ## Works together with
 - [29](29-row-heights.md) row height sets the line length; [28](28-table-widths.md) column width and autofit from stacked lines; [30](30-cell-margins.md) margins, vertical alignment and fit text; [31](31-merged-cells.md) merged-down label cells, the usual case; [35](35-tables-across-pages.md) splitting; [36](36-nested-tables.md); [32](32-table-borders.md).
 - 14, 63: vertical letter forms, `w:eastAsianLayout`. 15 to 22: line breaks, alignment, tabs, spacing and borders inside. 16: hyphenation. 48, 49: pictures in turned cells. 64: Arabic in turned cells. [45](45-line-grid.md).
+- Also 04, 24, as their entries say.
 
 ## Extremes
 - Row height automatic, at least, exact, lower than one word; column narrower than one line; long text with several paragraphs; empty turned cell; all cells turned; mixed directions in one row.

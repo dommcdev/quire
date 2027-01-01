@@ -43,6 +43,7 @@ Directly on the object. Insert and paste defaults in Word's options only decide 
 - Page-break rules (23): widows beside objects, keep with next.
 - Turned objects (51, 53), effects (54), groups (56): which box counts.
 - Right-to-left text (64), vertical text (63). Compatibility modes (2): five or more known differences before 15.
+- Also 29, 35, 43, 46, 49, 55, 65, 66, 68, 69, 70, as their entries say.
 
 ## Extremes
 - Gap of 359, 360, 361, 1439, 1440 twips and narrower than one letter; object as wide as, wider than, or outside the column; object half in the margin.

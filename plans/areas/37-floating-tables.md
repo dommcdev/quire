@@ -24,6 +24,7 @@ Direct on the table only; not in styles or row exceptions.
 ## Works together with
 - [28](28-table-widths.md) width and its rounding; alignment and indent are replaced by the position. [35](35-tables-across-pages.md) breaking. [36](36-nested-tables.md) floating inside a cell. [39](39-paper-margins.md) inside and outside with facing pages. [41](41-headers-footers.md) floating tables in headers push or don't push the text. [42](42-columns.md) text means column. [40](40-sections-breaks.md). [47](47-notes.md) notes below it. 15, 17, 18: lines beside it, indents, justification. 22: borders of paragraphs beside it. 24, 49, 50: frames and objects at the same place. 64.
 - 3: `doNotBreakWrappedTables`, `allowTextAfterFloatingTableBreak`, `useWord2002TableStyleRules`, `shapeLayoutLikeWW8`.
+- 23 keep with next above a floating table. Also 32, 46, 70, as their entries say.
 
 ## Extremes
 - Off the page on each side; over the margins; taller and wider than the page; gap beside it of 0, 0.9, 1 and 1.1 in; two tables wanting one place; several anchored to one paragraph; anchor paragraph at the page end; table as last thing in a section, a cell, a document.

@@ -21,6 +21,8 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Line height (20), line breaks (15), paragraph borders and shading (22), cell shading (33), automatic text colour (11), raised text (8), letter spacing (10), tabs (19), right-to-left (64), vertical text (63), cuts in the PDF: spaces in bordered text stand alone (6).
 
+Also 13, 23, 48, as their entries say.
+
 ## Extremes
 Widest line and largest distance on one letter; a box over three lines and over a page end; two boxes side by side; 0, 1, 97 and 255 as size, 32 as distance; box on spaces, a tab, a picture, a whole paragraph; lines of exact height lower than the box; every side near the margin, and in a narrow cell.
 

@@ -23,6 +23,7 @@ Styles with `w:type` table and their base styles; switched on per table and per 
 ## Works together with
 - [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [33](33-cell-shading.md), [35](35-tables-across-pages.md): everything above feeds them. [31](31-merged-cells.md): condition of a merged or uneven cell. [36](36-nested-tables.md): does the outer style reach the inner table. [61](61-tracked-changes-comments.md): inserted and deleted rows in the band count. 64: first column in right-to-left tables. 6, 7, 11, 18, 20, 21: text and paragraph settings coming from the style.
 - 2, 3: `overrideTableStyleFontSizeAndJustification`, `differentiateMultirowTableHeaders`, `useWord2002TableStyleRules`, `allowSpaceOfSameStyleInTable`.
+- Also 25, 49, as their entries say.
 
 ## Extremes
 - Table of one row, one column, one cell with all conditions on; header row of several rows; only bands of 3 with 1, 2, 4 and 7 rows.

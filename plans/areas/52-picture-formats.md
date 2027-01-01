@@ -45,6 +45,7 @@ On the picture, in the document settings, and in Word itself: Options > Advanced
 - Fonts (4, 5) and font replacement in metafiles and SVG. Theme colours in icons (25).
 - Objects, controls and ink (69), charts' `fallbackImg` (67), SmartArt (68): stored previews.
 - The reference environment: printer, resolution, codecs.
+- Also 41, 57, 58, 70, as their entries say.
 
 ## Extremes
 - 1×1, 1×10000, 20000×20000 pixels; printed at 0.1 in and 22 in; 1 dpi, 0 dpi, 10000 dpi; different resolution per direction.

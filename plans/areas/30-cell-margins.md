@@ -21,6 +21,7 @@ Direct on cell, row exception (`w:tblPrEx`), table, table style, conditional sty
 - [32](32-table-borders.md): half the border stands inside the margin; spacing separates borders and changes conflicts. [33](33-cell-shading.md): table shading shows only in the spacing. [28](28-table-widths.md): margins and spacing in the minimum width and the table's left edge. [35](35-tables-across-pages.md): margins repeated at a page cut. [31](31-merged-cells.md): alignment over merged rows. [38](38-turned-text.md): which side is "top" when text is turned. 64: left and right swap in right-to-left tables.
 - 18: negative paragraph indents reach into the margin. 10: letter scaling and `w:fitText` on runs. 49: floating object in a cell.
 - 3: `doNotVertAlignCellWithSp` (cells with a floating shape stay at the top).
+- Also 19, 20, 21, 22, 29, 34, 36, 66, 70, as their entries say.
 
 ## Extremes
 - Margins of 0, 1, 1440, more than half the cell, more than the whole cell, above 31680, negative, 65280; different in every cell of a row; only one side written; `w:start` and `w:left` both written.

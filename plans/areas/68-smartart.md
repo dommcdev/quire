@@ -47,6 +47,7 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 - Size, place, wrapping (48, 49, 50); groups (56). Theme fonts and colours (25). Fonts missing (4).
 - Pictures in points (51, 52); effects and 3-D on many shapes (54).
 - Right-to-left and East Asian text (63, 64). Modes (2): 11 saves a picture instead.
+- Also 05, as their entries say.
 
 ## Extremes
 - No points, one, hundreds; empty text, very long words, many levels; deeper than the layout shows.

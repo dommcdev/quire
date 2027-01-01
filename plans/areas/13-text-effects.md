@@ -27,6 +27,8 @@ Direct, character and paragraph style, defaults, numbering level. Table styles m
 ## Works together with
 Text colour and automatic colour (11): `w14:textFill` against `w:color`. Underline and strikethrough (do they get it?), bold, small sizes, letter spacing, highlight and shading behind (11, 12), fonts in colour, PDF numbers (text with effects is sized another way, 6), mode (2), Arabic joins (64).
 
+54 the same effects on shapes; 57 old WordArt beside text effects.
+
 ## Extremes
 Every effect at 1, 11 and 400 pt; no fill and no outline; full transparency; blur, glow and distance of 0 and the largest; outlines thicker than the stem; one stop or ten in a gradient; on a space, symbol, bullet, emoji or picture; at the page edge; exact line heights.
 

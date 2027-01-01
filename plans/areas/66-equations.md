@@ -50,11 +50,12 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 
 ## Works together with
 - Paragraph alignment, indents, tabs, direction (17, 18, 19, 64); spacing before and after (21), line spacing (20), line grid (45).
-- Run size, raised text (8), colour, highlight, underline (11), hidden text (61), tracked changes: changed arguments, deleted structures.
+- Run size, raised text (8), colour, highlight, underline (11), hidden text (14), tracked changes (61): changed arguments, deleted structures.
 - Cells (28, 30: width of a cell with an equation), text boxes, columns, notes, headers; page breaks inside a long equation (23).
 - Line breaks by hand (15), wrapping around objects (50).
 - East Asian and right-to-left text inside (63, 64); fields, bookmarks and notes inside equations.
 - Modes (2); SmartArt and charts hold `a14:m` or only a picture as fallback.
+- Also 04, 05, 58, 59, 60, as their entries say.
 
 ## Extremes
 - Every argument empty (placeholder box: printed or not?), one letter, tall, deep, many levels.
