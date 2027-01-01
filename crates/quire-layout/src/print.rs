@@ -14,7 +14,12 @@ use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
 /// Whether `c` is a letter or sign of the scripts whose places have been measured.
 fn measured(c: char) -> bool {
-    matches!(c, ' '..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2002}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}')
+    // The Latin ligatures U+FB00 to U+FB06 are ordinary letters of the line too: in
+    // ec02bf643317 Word places the whole line containing `ﬀ` on dots, as it does the
+    // lines without one. The same holds for the IPA letters U+0250 to U+02AF
+    // (`˂` in 24b9bcfe8fd5) and the narrow no-break space U+202F (e6b53978e305):
+    // one such letter otherwise leaves its whole piece at exact advances.
+    matches!(c, ' '..='\u{2AF}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2002}' | '\u{2010}'..='\u{2027}' | '\u{202F}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}' | '\u{FB00}'..='\u{FB06}')
         && c != '\u{AD}'
 }
 
@@ -1221,6 +1226,53 @@ impl<'a> Printer<'a> {
             }
             if matches!(align, Align::Left) {
                 last_end = Some(x);
+            }
+        }
+        // A centred or right-aligned line that tabs or an empty label split into pieces
+        // is still aligned by its printed width, tab gaps counted in whole dots, as a
+        // whole line is (rule 6): tdf168607_tabstopZero, a5012fb48ad9, d24cc1bdd1f5
+        // and d912eb8aba39 all start a dot from where rounding the exact layout
+        // offset puts them, in both directions in the last of those.
+        if !whole && matches!(align, Align::Center | Align::Right) && line.beside.is_empty() && geom.fill == 1.0 && !geom.bidi
+            && pl.label.as_ref().is_none_or(|(label, _)| label.text.is_empty())
+            && (range.start..shown).all(|k| out.placed[k - range.start] || matches!(cl[k].kind, Kind::Tab | Kind::Object(_)))
+            && let (Some(first), Some(last)) = (
+                out.glyphs.iter().find(|g| cl[g.cluster as usize].kind != Kind::Space),
+                out.glyphs.iter().rev().find(|g| cl[g.cluster as usize].kind != Kind::Space),
+            )
+        {
+            let first_k = first.cluster as usize;
+            let last_k = last.cluster as usize;
+            let lead_tab = (range.start..first_k).all(|k| matches!(cl[k].kind, Kind::Tab));
+            let trail_tab = (last_k + 1..shown).all(|k| matches!(cl[k].kind, Kind::Tab | Kind::Space));
+            let lead_gap = if lead_tab && first_k > range.start { dots(from_points(pl.xs[first_k] - pl.xs[range.start])) } else { 0 };
+            let layout_end = pl.xs[shown - 1] + pl.advs[shown - 1];
+            let trail_gap = if trail_tab && shown > last_k + 1 { dots(from_points(layout_end - (pl.xs[last_k] + pl.advs[last_k]))) } else { 0 };
+            let start = first.x - lead_gap;
+            let total = last.x + last.advance + trail_gap - start;
+            let target = match align {
+                Align::Center => left + (right - left - total).div_euclid(2),
+                _ => right - total,
+            };
+            let shift = target - start;
+            // Tabs between letters keep their stops; only a leading or trailing
+            // tab, or an empty label, leaves the line to be aligned as a whole.
+            let inner_tab = (first_k..=last_k).any(|k| matches!(cl[k].kind, Kind::Tab));
+            // Rounding the exact offset and aligning the printed width can only
+            // differ by a dot; a larger shift means this line is not that case.
+            if shift.abs() == 1 && !inner_tab {
+                for g in &mut out.glyphs {
+                    g.x += shift;
+                }
+                for f in &mut out.fields {
+                    f.x += shift;
+                }
+                for (i, e) in out.edges.iter_mut().enumerate() {
+                    if out.placed[i] || matches!(cl[range.start + i].kind, Kind::Tab | Kind::Object(_)) {
+                        e[0] += shift;
+                        e[1] += shift;
+                    }
+                }
             }
         }
         out
