@@ -4,6 +4,12 @@ Quire is a fast, native word processor for local files. It pairs a clean, Google
 
 Quire is under active development. We compare its output with Microsoft Word on thousands of documents. Some files still wrap or paginate differently.
 
+![The Quire editor with a document outline, ruler and formatting toolbar, showing a report with headings and an illustration](docs/screenshots/editor.png)
+
+| Tables and lists | Dark mode |
+| --- | --- |
+| ![A document in Quire with a bulleted list and a shaded table](docs/screenshots/table.png) | ![The Quire editor in dark mode with dark pages](docs/screenshots/dark-mode.png) |
+
 ## Install
 
 ### Linux
