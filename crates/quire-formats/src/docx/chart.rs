@@ -2172,16 +2172,14 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     (cx, cy)
                 };
                 let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy + rr * a.sin());
-                // The rim is cubic arcs split at quadrant boundaries, as Word draws it
-                // (a 45° slice is one cubic, a 315° slice four, in outside_long_data_label).
+                // The rim is cubic arcs of at most 90°, split from the slice's own start
+                // (in outside_long_data_label the 315° slice, starting at -45°, is four
+                // cubics ending at 45°, 135°, 225° and 270°, as Word draws it).
                 let arc = |d: &mut String, from: f32, to: f32, rr: f32| {
                     let quarter = std::f32::consts::FRAC_PI_2;
                     let step = if to > from { quarter } else { -quarter };
                     let mut cuts = vec![from];
-                    let mut q = (from / quarter).round() * quarter;
-                    if (q - from) * step <= 0.0 {
-                        q += step;
-                    }
+                    let mut q = from + step;
                     while (to - q) * step > 0.0001 {
                         cuts.push(q);
                         q += step;
