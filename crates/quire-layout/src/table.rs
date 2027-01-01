@@ -1613,8 +1613,12 @@ fn layout_table_inner(
                                 _ => None,
                             }).flat_map(|p| p.lines.clone().map(move |i| {
                                 let line = &p.layout.lines[i as usize];
-                                let t = p.oy + line.top + dy;
-                                (t, t + line.height)
+                                // Word's fill behind a paragraph's first line takes in
+                                // its space before, and behind its last line its space
+                                // after (probes cf-a12/cf-a13, modes 14 and 15).
+                                let t = p.oy + line.top + dy - if i == p.lines.start { p.before } else { 0.0 };
+                                let b = p.oy + line.top + line.height + dy + if i + 1 == p.lines.end { p.after } else { 0.0 };
+                                (t, b)
                             })).collect() } else { Vec::new() },
                             old,
                         }));
