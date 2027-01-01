@@ -4,13 +4,17 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 773 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 809 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
 3. `../quire-corpus/sweep/BUILD.md` is the brief for a builder. Each area's `../quire-corpus/sweep/build-*/HANDOFF.md` says what was built last and what comes next. For table lines read `RESUME.md` there too: a step on paragraph borders is unfinished.
 4. Run `../quire-corpus/sweep/check.sh BRANCH` before merging a branch. It must report `worse 0`. Read the code too. Afterwards move `swarm/main` to `main`, push both and run `python3 tools/gate.py baseline`.
 5. Word runs in a Windows VM: see [the reference environment](docs/reference-environment.md). Its updates stay off.
+
+## Stopped halfway
+
+On the evening of 31 December 2026 ten builders worked at once, each with a topic (`../quire-corpus/sweep/SWARM.md`). Three finished and are merged. Seven were stopped after seven minutes to save the usage limit. Their branches `sw-fills`, `sw-mixed`, `sw-baselines`, `sw-doc-glyphs` and `sw-effects` hold commits marked WIP that nobody has checked. `sw-flow` and `sw-damaged` have none. Each has `NOTES.md` or `targets.txt` in `../quire-corpus/sweep/sw-*/`. Merge `main` into a branch before going on with it.
 
 ## Next, by number of documents
 
