@@ -25,3 +25,22 @@ fn damaged_cell_margins_do_not_add_pages_without_end() {
     }
 }
 
+#[test]
+fn table_on_a_page_with_no_usable_height_still_gets_somewhere() {
+    // A 0.1-inch page whose margins take the whole height: each page takes
+    // the next line of the row instead of advancing by a fraction of a twip.
+    let mut doc = Document::default();
+    let sect = Arc::make_mut(&mut doc.final_section);
+    sect.page_w = 2880;
+    sect.page_h = 144;
+    sect.margin_top = 72;
+    sect.margin_bottom = 72;
+    sect.margin_left = 720;
+    sect.margin_right = 720;
+    let mut table = Table::new(1, 1, 1440, Arc::default());
+    table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new(&"word\n".repeat(20), Arc::default()))];
+    doc.body = vec![Block::Table(Arc::new(table)), Block::para(Paragraph::default())];
+
+    let layout = Engine::new().layout(&doc);
+    assert!(layout.pages.len() <= 25, "{} pages", layout.pages.len());
+}
