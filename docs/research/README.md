@@ -13,7 +13,7 @@ Each file holds rules measured in Word under the [reference environment](../refe
 | [Table rows](word-table-rows.md) | Partly blind, 790 of 828 baselines | Row heights, solid borders and cell shading are mostly built |
 | [Mixed text](word-scripts.md): bold, italic, accents, fallback, Chinese marks | Partly blind | Partly built. Chinese marks at line ends are. Other East Asian and right-to-left lines are unmeasured |
 | [Shapes](word-objects.md) | Replaced by Pictures, except its earlier notes | See Pictures |
-| [Embedded previews](word-metafiles.md): EMF rectangles and pens | Word's stored PDFs of 2 documents | Rectangles, wide, alternate and geometric pens built; WMF not yet |
+| [Embedded previews](word-metafiles.md): EMF rectangles, pens, bitmaps, opaque and turned text | Word's stored PDFs; a count of every preview in the test documents | Rectangles, wide, alternate and geometric pens, `StretchDIBits`, opaque and quarter-turned text built; WMF not yet |
 
 [Architecture audit](architecture-audit.md) and [placement plan](placement-plan.md) explain how the layout code came to be as it is.
 

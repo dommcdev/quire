@@ -126,3 +126,9 @@ So after WMF, the worth-building list is bitmaps, opaque text and turned text; p
   in `tdf109137`, whose destination is the whole frame. Cropped, paletted, compressed or
   other-raster-operation bitmaps stay pictures; the alpha byte of a 32-bit bitmap is not
   checked.
+- **Turned text** a quarter turn counter-clockwise (escapement 900) goes up the form: the
+  baseline starts at the reference point, centred text half its width below it, moved right by
+  the ascent, with Word's text matrix `0 1 -1 0`. The y-axis label in `wDateValueFormat`
+  (Arial, advances summing to 94, centred on (0, 206)) starts at `8.1454 99.822` in Word's
+  form. Other angles, and turned text that isn't centred, are not measured; other angles stay
+  pictures.
