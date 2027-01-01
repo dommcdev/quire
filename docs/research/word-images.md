@@ -333,7 +333,7 @@ below are the gaps as placed: a frame stored at `w:x="1441"` leaves a 1440-twip 
   text in an old mode isn't a clean width).
 - Not checked: a frame inside a table cell (the probe's table width wasn't what it
   was meant to be), a floating table or a tight/through picture splitting a frame
-  gap, and drop caps.
+  gap, and drop caps. A negative `hSpace` or `vSpace` is no space.
   Right-to-left paragraphs follow the rule on the physical sides. In several
   columns the rule applies within each column, but Quire's text already goes into
   the next column beside a frame where Word fills the first column below it;

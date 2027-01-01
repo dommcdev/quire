@@ -1163,8 +1163,9 @@ impl TextFrame {
             h_anchor: attr("w:hAnchor").unwrap_or("text").to_owned(),
             v_anchor: attr("w:vAnchor").unwrap_or("margin").to_owned(),
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
-            h_space: tw("w:hSpace"),
-            v_space: tw("w:vSpace"),
+            // A negative space is no space (measured in Word).
+            h_space: tw("w:hSpace").max(0.0),
+            v_space: tw("w:vSpace").max(0.0),
             turn: match extras().filter_map(|x| x.split_once("<w:textDirection")?.1.split('"').nth(1)).last() {
                 Some("tbRl" | "tbRlV") => 90.0,
                 Some("btLr" | "btLrV") => 270.0,
