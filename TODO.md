@@ -14,7 +14,7 @@ As of 31 December 2026 (v0.9.0), 854 of 2,235 real documents match Word's PDF ex
 
 ## Stopped halfway
 
-On the evening of 31 December 2026 ten builders worked at once, each with a topic (`../quire-corpus/sweep/SWARM.md`). Three finished and are merged. Seven were stopped after seven minutes to save the usage limit. Their branches `sw-fills`, `sw-mixed`, `sw-baselines`, `sw-doc-glyphs` and `sw-effects` hold commits marked WIP that nobody has checked. `sw-flow` and `sw-damaged` have none. Each has `NOTES.md` or `targets.txt` in `../quire-corpus/sweep/sw-*/`. Merge `main` into a branch before going on with it.
+Nothing. The half-done work of the seven builders stopped on 31 December 2026 is finished and merged; what each leaves for later is in `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-flow` (236 documents whose lines or pages break elsewhere) and `sw-damaged` never got anywhere and need a fresh start.
 
 ## Next, by number of documents
 
