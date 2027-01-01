@@ -101,6 +101,9 @@ const SYMBOL: &[(u8, char)] = &[
     (0x7C, '|'),
     (0x7D, '}'),
     (0x7E, '~'),
+    // Symbol has no glyph at 0x80, but Word still sets a bullet there in Symbol
+    // (40 bullets in 58512569afa6); ⓪ is the stand-in its Wingdings namesake draws.
+    (0x80, '⓪'),
     (0xA0, '€'),
     (0xA1, 'ϒ'),
     (0xA2, '′'),

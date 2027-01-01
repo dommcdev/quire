@@ -415,9 +415,12 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         chars.italic = Some(level.chars.italic == Some(true));
     }
     // Only fit a Unicode stand-in when the original symbol font can't draw the bullet.
+    // A bullet font Word doesn't have (starbats) is set in Wingdings, code and all
+    // (starbats-bullet: U+F095 in Wingdings, not a stand-in in another font).
     let symbol = level.symbol.as_ref();
-    let native = symbol.is_some_and(|(f, _)| symbols::is_symbol_font(f) && eng.shaper.fonts.is_installed(f));
-    if let Some((font, _)) = symbol {
+    let drawn = symbol.map(|(f, _)| if symbols::is_symbol_font(f) { &**f } else { "Wingdings" });
+    let native = drawn.is_some_and(|f| eng.shaper.fonts.is_installed(f));
+    if let Some(font) = drawn {
         chars.fonts = Fonts::all(if native { font } else { "Arial" });
     }
     let ink = eng.shaper.ink;
@@ -456,6 +459,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let width = match symbol.and_then(|(f, raw)| {
+        let f = if symbols::is_symbol_font(f) { &**f } else { "Wingdings" };
         // The two default bullets, in design units (list probes 9802). Rounding to
         // thousandths of an em can put the following text one printer dot out.
         match (f.to_ascii_lowercase().as_str(), raw.as_ref()) {
@@ -470,7 +474,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let width = if style.hidden { 0.0 } else { width };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     // A label sizes its line by its ascent alone (measured in Word).
-    let of_symbol = |(f, _): &(Arc<str>, Arc<str>)| if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) };
+    let of_symbol = |(f, _): &(Arc<str>, Arc<str>)| { let f = if symbols::is_symbol_font(f) { &**f } else { "Wingdings" }; if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) } };
     let (ascent, descent) = match symbol.and_then(of_symbol) {
         _ if text.is_empty() || style.hidden => (0.0, 0.0),
         Some(a) => (a * style.size, 0.0),
@@ -497,7 +501,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let space = if level.suffix == numbering::Suffix::Space { style.size * (569.0 / 2048.0) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
-    let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
+    let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(if symbols::is_symbol_font(f) { f } else { "Wingdings" }, raw.chars().next()?));
     let dx = ink.map_or(0.0, |ink| {
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
