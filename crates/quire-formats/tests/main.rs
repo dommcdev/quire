@@ -83,6 +83,7 @@ mod font_aliases;
 mod form_fields;
 mod group_effect_room;
 mod group_own_size;
+mod grouped_picture_crop;
 mod hidden_shapes;
 mod horizontal_merge;
 mod imported_relationship_ids;

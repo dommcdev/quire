@@ -68,3 +68,27 @@ Tests use a single anchored picture, 468 pt of text, repeated Arial 12 X and spa
 5. Where are a shape's path and outline, and how thick is the stroke?
 6. How are groups and rotations transformed, and where does front or back enter drawing order?
 7. Which rules also hold for VML?
+
+## Groups and text boxes (1 January 2027)
+
+Synthetic documents printed in Word (`probe-*` in the lab folder), mode 15:
+
+- **A picture in a group is cropped as one on its own is.** `probe-group-pic-crop`:
+  a 400x200 picture with `srcRect` l/r 25% prints 200x200 pixels in the same box;
+  t 50% prints 400x100. Its outline and effects are likewise its own. Built: the
+  grouped-picture reader dropped all three.
+- **Group scaling does not scale insets or outline width.** `probe-scale2` and
+  `probe-scale-half`: a text box in a group scaled 2x and 1/2x keeps its 3.6 pt
+  top inset and 1 pt outline in both. The empty picture behind its text starts
+  half the outline plus the top inset below the box top in both.
+- **A grouped picture's box is exact, not snapped to dots.** `probe-group-pic`:
+  ten pictures at EMU offsets print at the exact EMU-to-point places (78.74 pt
+  wide and so on), sharing the dominant pixel size of the largest use.
+- **`a:spAutoFit` in a group refits the box to its text.** `probe-group-autofit`:
+  a 15 pt tall box with three lines grows to 58.9 pt; a 150 pt box with one line
+  shrinks to 24.95 pt; a `noAutofit` neighbour stays 15 pt. Not yet built.
+- **The empty picture's pixel count is still not a rule.** `probe-empty-sizes`:
+  widths 720/1000/1440/1619/1620/1621/2000/2880 twips print
+  99/138/200/224/225/225/277/400 pixels; heights 360/395/396/397/720 print
+  49/55/55/55/100. `probe-empty-pos`: 1620x396 twips prints 225x55 at all 21
+  places tried. Neither `floor(twips/7.2)` nor `(5*twips-1)/36` fits all sides.
