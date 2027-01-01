@@ -27,3 +27,12 @@ Word fills the whole chart area white when the chart space has no `c:spPr`
 fill of its own (`ooxmlexport__chart-prop`,
 `ooxmlexport__chart-in-footer`, and synthetic charts with no style or theme).
 An explicit `a:noFill` in the chart space's `c:spPr` leaves it unfilled.
+
+## Pie slices are cubic arcs split at quadrants
+
+Word draws a pie or doughnut slice's rim as cubic Bézier arcs, split where
+the rim crosses a quadrant boundary (top, right, bottom, left), not as a
+polyline. In `layout__outside_long_data_label` the 45° slice is one cubic
+and the 315° slice is four (90°, 90°, 90°, 45°); the control points are the
+standard arc approximation, `4/3·tan(Δ/4)` of the radius along each tangent
+(15.65 pt at radius 59 pt for 45°).
