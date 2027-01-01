@@ -475,7 +475,7 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
 }
 
 /// Header check for PNG downsampling: accepts non-animated 8-bit/palette PNGs
-/// (excluding 16-bit, and 1-bit ones, which Word keeps at full size: all ten
+/// (excluding 16-bit, and 1-bit ones, which Word keeps at full size: all eleven
 /// drawn at 300 to 400 dpi. One drawn at 850 dpi becomes
 /// about 600 dpi; that isn't built).
 pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
