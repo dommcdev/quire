@@ -497,6 +497,28 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     Some(((info.width, info.height), has_alpha))
 }
 
+/// Source size of a picture Word shrinks when it carries colour adjustments,
+/// or `None` to keep it at full size. Only the formats the plain path shrinks
+/// are measured here (a 512x512 JPEG fill drawn 122.9 pt wide is 341x341 in
+/// Word's PDF), and palette PNGs are not: a 2244x300 palette PNG drawn 538 pt
+/// wide stays 2244x300 in Word's PDF, where the plain rule would shrink it to
+/// 1495x199. That also keeps CMYK JPEGs, 1-bit PNGs and GIF/BMP pictures at
+/// full size when adjusted, as the plain path does.
+pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
+    if source.starts_with(&[0xFF, 0xD8]) {
+        return jpeg_resample_info(source).map(|(size, _)| size);
+    }
+    if source.starts_with(b"\x89PNG") {
+        let mut decoder = png::Decoder::new(Cursor::new(source));
+        let reader = decoder.read_info().ok()?;
+        if reader.info().color_type == ColorType::Indexed {
+            return None;
+        }
+        return png_resample_info(source).map(|(size, _)| size);
+    }
+    None
+}
+
 pub(super) fn jpeg(source: &[u8]) -> Option<Vec<u8>> {
     let decoder = Decoder::new(source).ok()?;
     // CMYK conversion and EXIF rotations have not been measured.
@@ -1224,6 +1246,22 @@ mod tests {
         let (size, _, alpha) = png_lossless_info(&png).unwrap();
         assert_eq!(size, (2032, 1173));
         assert!(!alpha);
+    }
+
+    #[test]
+    fn adjusted_palette_png_is_not_downsampled() {
+        // Word keeps a 2244x300 palette PNG at full size drawn 538 pt wide
+        // when it carries adjustments; the plain rule would give 1495x199.
+        let mut png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png, 2244, 300);
+            enc.set_color(ColorType::Indexed);
+            enc.set_depth(BitDepth::Eight);
+            enc.set_palette(vec![0, 0, 0, 255, 255, 255]);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![0u8; 2244 * 300]).unwrap();
+        }
+        assert_eq!(adjusted_shrink_size(&png), None);
     }
 
     #[test]

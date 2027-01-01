@@ -439,16 +439,16 @@ impl Ctx<'_> {
     }
 
     /// A picture with colour adjustments, drawn at `(drawn_w, drawn_h)` points:
-    /// decoded, adjusted, shrunk as Word shrinks a plain picture (a 512x512
-    /// JPEG filling a 122.9 pt shape with transparency is 341x341 in Word's
-    /// PDF), and kept under its own key.
+    /// decoded, adjusted, shrunk as Word shrinks a plain picture where that is
+    /// measured (a 512x512 JPEG filling a 122.9 pt shape with transparency is
+    /// 341x341 in Word's PDF; palette PNGs stay full size), and kept under its
+    /// own key.
     fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust, drawn_w: f32, drawn_h: f32) -> Option<Image> {
         if adjust.is_identity() {
             return self.image(media);
         }
-        let raster = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
-        let target = if raster && adjust.cut.is_none() && adjust.layer.is_none() {
-            self.doc.media(media).and_then(|m| picture_pixels::probe_raster_size(&m.data)).map(|src| picture_pixels::target_size(src, drawn_w, drawn_h))
+        let target = if adjust.cut.is_none() && adjust.layer.is_none() {
+            self.doc.media(media).and_then(|m| picture_pixels::adjusted_shrink_size(&m.data)).map(|src| picture_pixels::target_size(src, drawn_w, drawn_h))
         } else {
             None
         };
