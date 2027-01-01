@@ -1490,7 +1490,7 @@ fn emf(b: &[u8]) -> Option<String> {
         match ty {
             14 => break,
             2 | 3 | 4 | 5 | 6 => {
-                let n = u32_at(p, 16) as usize;
+                let n = (u32_at(p, 16) as usize).min(p.len());
                 let pts = pts32(20, n.min(p.len() / 8));
                 match ty {
                     2 => g.bezier(&pts),
@@ -1501,7 +1501,7 @@ fn emf(b: &[u8]) -> Option<String> {
                 }
             }
             85..=89 => {
-                let n = u32_at(p, 16) as usize;
+                let n = (u32_at(p, 16) as usize).min(p.len());
                 let pts = pts16(20, n.min(p.len() / 4));
                 match ty {
                     85 => g.bezier(&pts),
@@ -1512,8 +1512,8 @@ fn emf(b: &[u8]) -> Option<String> {
                 }
             }
             7 | 8 | 90 | 91 => {
-                let npolys = u32_at(p, 16) as usize;
-                let total = u32_at(p, 20) as usize;
+                let npolys = (u32_at(p, 16) as usize).min(p.len());
+                let total = (u32_at(p, 20) as usize).min(p.len());
                 if npolys > 100_000 {
                     o += size;
                     continue;
@@ -1726,7 +1726,8 @@ fn emf(b: &[u8]) -> Option<String> {
                 // ExtTextOut: bounds, graphics mode, scales, then EmrText.
                 let t = &p[28..];
                 let (x, y) = (i32_at(t, 0) as f64, i32_at(t, 4) as f64);
-                let n = u32_at(t, 8) as usize;
+                // (Damaged files have any count.)
+                let n = (u32_at(t, 8) as usize).min(r.len());
                 let off = u32_at(t, 12) as usize;
                 if u32_at(t, 16) & 0x0002 != 0 {
                     let e = |i: usize| i32_at(t, 20 + i * 4) as f64;
@@ -1849,11 +1850,9 @@ pub fn rasterize(svg: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec
         ((size.height() * k).ceil() as u32).max(1),
     );
     let mut pm = tiny_skia::Pixmap::new(w, h)?;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(k, k),
-        &mut pm.as_mut(),
-    );
+    // Coordinates of damaged files can make it panic.
+    let scale = tiny_skia::Transform::from_scale(k, k);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resvg::render(&tree, scale, &mut pm.as_mut()))).ok()?;
     let mut px = pm.take();
     for c in px.chunks_exact_mut(4) {
         let a = c[3] as u32;

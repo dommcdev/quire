@@ -131,3 +131,17 @@ pub(crate) fn draw_cut(s: &mut Surface, page: &Page, height: f32, run: Run<'_>, 
         }
     }
 }
+
+/// Draws text of one font and size at `at` of a space that has PDF's directions, in its points: each glyph
+/// with its id, text, width as in [`PlacedGlyph`] and advance.
+pub(crate) fn draw_free(s: &mut Surface, font: &Font, size: f32, at: [f32; 2], text: &str, glyphs: &[(u32, Range<usize>, i32, f32)]) {
+    let widths: Vec<i32> = glyphs.iter().map(|g| g.2).collect();
+    let mut adjust = Vec::new();
+    let spacing = crate::pdf_num(pdf::text_op_by(&widths, |k| glyphs[k].3, size, &mut adjust).into());
+    let glyphs: Vec<Out> = glyphs
+        .iter()
+        .zip(adjust)
+        .map(|(g, adjustment)| Out { id: GlyphId::new(g.0), text: g.1.clone(), advance: g.3 / size, numbers: Placed { adjustment, spacing } })
+        .collect();
+    s.draw_glyphs(Point::from_xy(at[0], at[1]), &glyphs, font.clone(), text, size, false);
+}

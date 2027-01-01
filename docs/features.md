@@ -224,7 +224,7 @@ Tables cause 3 of the 11 and fonts at least 3. Only the bordered-text document h
 | 92 | text: all caps | 6.4% | 5.7% | 7.8% | partly | QAN26 caps 130/144 |  |
 | 93 | text: east asian latin gap | 6.3% | 4.6% | 9.9% | partly | tests script_gaps | with justification |
 | 94 | object: picture crop | 6.2% | 7.7% | 3.1% | measured | QI26 507/507 |  |
-| 95 | object: metafile | 6.2% | 5.5% | 7.5% | partly | tests doc_object_pictures (DOC only) | text and lines inside the picture |
+| 95 | object: metafile | 6.2% | 5.5% | 7.5% | partly | tests doc_object_pictures (DOC only), quire-pdf metafile | WMF; EMF with shapes, wide pens, hatches or EMF+ drawing stay one picture |
 | 96 | text: symbol font | 6.2% | 5.2% | 8.2% | partly | tests symbol_glyph_ink, symbol_letters | the glyphs themselves |
 | 97 | page: landscape | 6.1% | 5.9% | 6.5% | partly | running-14 and split rows use a landscape sheet | header and paper changes |
 | 98 | page: header table | 5.8% | 7.0% | 3.4% | partly | tests header_table_objects |  |
