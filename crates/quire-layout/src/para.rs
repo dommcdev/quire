@@ -543,9 +543,8 @@ pub struct Band {
     pub bottom: f32,
     pub left: f32,
     pub right: f32,
-    /// When set (`wp:wrapSquare/@wrapText="largest"`), only the widest open side of the line is
-    /// used instead of flowing on both sides.
-    pub largest_only: bool,
+    /// Which side text goes on (`wp:wrapSquare/@wrapText`).
+    pub side: WrapSide,
     /// Part of a wrap polygon (tight/through).
     pub poly: bool,
     /// A text frame (`w:framePr`), not a picture, shape or floating table.
@@ -636,13 +635,60 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
             gaps.push((union[union.len() - 1].1, width));
             frame_gaps.extend(gaps.into_iter().filter(|(a, c)| c - a >= least - EPS));
         }
+        // Before Word 2013 a square wrap's side is settled object by object, in the
+        // order they were placed: "largest" closes the narrower of the two gaps next
+        // to it, and "left"/"right" close the gap on the other side, measured to the objects
+        // already placed or the column's edge, wrap distances included and paragraph
+        // indents not, and its exclusion reaches only as far as the next object already
+        // placed. So a gap beyond another object stays open, and an object placed later
+        // does not change an earlier one's choice. Ties go right (all measured in Word
+        // before Word 2013: with two shapes, text goes in the
+        // gap beyond the second when that is the wider gap next to it, in a gap left of
+        // both when the first overlaps the second, and only on the right when the first
+        // shape's wider side is the right and the second overlaps it). A wrap polygon's
+        // "largest" is the widest span.
+        if legacy && column.is_some() && over.iter().any(|b| b.side != WrapSide::BothSides && !b.poly) {
+            let mut blocked: Vec<(f32, f32)> = Vec::new();
+            for b in &over {
+                if b.side != WrapSide::BothSides && !b.poly {
+                    let left_end = blocked.iter().filter(|&&(a, _)| a < b.left).map(|&(_, c)| c).fold(f32::MIN, f32::max);
+                    let right_start = blocked.iter().filter(|&&(_, c)| c > b.right).map(|&(a, _)| a).fold(f32::MAX, f32::min);
+                    let lw = if left_end > b.left { 0.0 } else { b.left - left_end.max(0.0) };
+                    let rw = if right_start < b.right { 0.0 } else { right_start.min(width) - b.right };
+                    if b.side == WrapSide::Left || b.side == WrapSide::Largest && lw > rw {
+                        blocked.push((b.left, if right_start == f32::MAX { 10_000.0 } else { right_start }));
+                    } else {
+                        blocked.push((if left_end == f32::MIN { -10_000.0 } else { left_end }, b.right));
+                    }
+                } else {
+                    blocked.push((b.left, b.right));
+                }
+            }
+            segs = vec![(lo.min(0.0), hi.max(width))];
+            for (a, c) in blocked {
+                segs = segs
+                    .into_iter()
+                    .flat_map(|(x, y)| {
+                        let mut v = Vec::new();
+                        if a > x {
+                            v.push((x, a.min(y)));
+                        }
+                        if c < y {
+                            v.push((c.max(x), y));
+                        }
+                        v
+                    })
+                    .filter(|(x, y)| y > x)
+                    .collect();
+            }
+        }
         // Before Word 2013 an indent can consume the entire open side.
         // The first character still goes there, even if it overflows.
         let split = legacy && column.is_some() && segs.len() == 1;
         // Only the first span that could take text is checked against the line's first word
         // (see above), unless only the widest span is used, when that word must fit it.
         let mut first = true;
-        let largest = over.iter().any(|b| b.largest_only);
+        let largest = over.iter().any(|b| b.side == WrapSide::Largest && b.poly);
         segs.retain_mut(|(a, c)| {
             let (seg_a, seg_c) = (*a, *c);
             let gap = c.min(column.unwrap_or(f32::INFINITY)) - a.max(0.0);
@@ -665,7 +711,7 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, w
             true
         });
         if !segs.is_empty() {
-            if over.iter().any(|b| b.largest_only) {
+            if largest {
                 if let Some(&best) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0))) {
                     return (gap, vec![best]);
                 }
@@ -923,7 +969,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mirrored: Vec<Band>;
     let bands = if geom.bidi {
         geom.mirror();
-        mirrored = bands.iter().map(|b| Band { left: width - b.right, right: width - b.left, ..*b }).collect();
+        mirrored = bands.iter().map(|b| Band { left: width - b.right, right: width - b.left, side: match b.side { WrapSide::Left => WrapSide::Right, WrapSide::Right => WrapSide::Left, side => side }, ..*b }).collect();
         &mirrored[..]
     } else {
         bands
@@ -2183,7 +2229,7 @@ mod tests {
         p.props.line = Some(LineSpacing::Exact(1200));
         let mut eng = crate::Engine::new();
         let doc = Document::default();
-        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false, frame: false, column: 0.0 };
+        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, side: WrapSide::BothSides, poly: false, frame: false, column: 0.0 };
         let direct = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(0.0)]);
         let retried = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(50.0)]);
         assert_eq!(retried.advs, direct.advs);
@@ -2193,8 +2239,8 @@ mod tests {
     /// A line goes on right below an object across the whole width, also with a polygon beside it.
     #[test]
     fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
-        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false, frame: false, column: 0.0 };
-        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true, frame: false, column: 0.0 };
+        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, side: WrapSide::BothSides, poly: false, frame: false, column: 0.0 };
+        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, side: WrapSide::BothSides, poly: true, frame: false, column: 0.0 };
         assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, 480.0, 0.0, false), (53.7, vec![(0.0, 480.0)]));
     }
 
@@ -2202,7 +2248,7 @@ mod tests {
     /// in a 468 pt column a frame 144 pt wide, in modes before and from Word 2013.
     #[test]
     fn text_beside_a_frame_needs_a_wide_enough_gap() {
-        let band = |left: f32, frame: bool| Band { top: 0.0, bottom: 72.0, left, right: left + 144.0, largest_only: false, poly: false, frame, column: 0.0 };
+        let band = |left: f32, frame: bool| Band { top: 0.0, bottom: 72.0, left, right: left + 144.0, side: WrapSide::BothSides, poly: false, frame, column: 0.0 };
         let spans = |bands: &[Band], legacy: bool| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 10.0, legacy).1;
         // A 72 pt gap (1440 twips) holds text before Word 2013; 71.95 pt (1439) doesn't,
         // on either side.
@@ -2232,11 +2278,33 @@ mod tests {
     /// next span instead.
     #[test]
     fn a_later_span_is_not_checked_against_the_lines_first_word() {
-        let band = |left: f32, right: f32| Band { top: 0.0, bottom: 72.0, left, right, largest_only: false, poly: false, frame: false, column: 0.0 };
+        let band = |left: f32, right: f32| Band { top: 0.0, bottom: 72.0, left, right, side: WrapSide::BothSides, poly: false, frame: false, column: 0.0 };
         let spans = |bands: &[Band]| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 30.0, false).1;
         assert_eq!(spans(&[band(200.0, 450.0)]), vec![(0.0, 200.0), (450.0, 468.0)]);
         assert_eq!(spans(&[band(18.0, 200.0)]), vec![(200.0, 468.0)]);
         assert_eq!(spans(&[band(18.0, 40.0), band(70.0, 450.0)]), vec![(40.0, 70.0), (450.0, 468.0)]);
+    }
+
+    /// Before Word 2013 a square wrap's side closes only the gap next to the object,
+    /// in placement order (see `line_spans`): in a 468 pt column, objects at 50-150
+    /// and 250-350 leave gaps of 50, 100 and 118. Printed in Word in modes 11, 12
+    /// and 14 (`lg11a`-`lg14d`), and in mode 15, where the whole other side closes.
+    #[test]
+    fn a_square_wraps_side_closes_only_the_gap_next_to_it_before_word_2013() {
+        let band = |left: f32, side: WrapSide| Band { top: 0.0, bottom: 72.0, left, right: left + 100.0, side, poly: false, frame: false, column: 0.0 };
+        let spans = |bands: &[Band], legacy: bool| line_spans(bands, 0.0, 12.0, 12.0, 0.0..468.0, 468.0, 10.0, legacy).1;
+        let both = WrapSide::BothSides;
+        // Both sides, then largest: the middle gap (100) is narrower than the right
+        // (118), so it closes and the left gap beyond the first object stays.
+        assert_eq!(spans(&[band(50.0, both), band(250.0, WrapSide::Largest)], true), vec![(0.0, 50.0), (350.0, 468.0)]);
+        // Largest, then both sides: largest compares the column gaps (250 against
+        // 118) and closes the right; the later object splits the open left.
+        assert_eq!(spans(&[band(250.0, WrapSide::Largest), band(50.0, both)], true), vec![(0.0, 50.0), (150.0, 250.0)]);
+        // Text on the right closes the middle gap, not the left one beyond the
+        // first object. From Word 2013 it closes everything left of it.
+        assert_eq!(spans(&[band(50.0, both), band(250.0, WrapSide::Right)], true), vec![(0.0, 50.0), (350.0, 468.0)]);
+        // A tie goes right before Word 2013.
+        assert_eq!(spans(&[band(184.0, WrapSide::Largest)], true), vec![(284.0, 468.0)]);
     }
 
     #[test]
@@ -2246,7 +2314,7 @@ mod tests {
             bottom: 3.0,
             left: 80.0,
             right: 110.0,
-            largest_only: false,
+            side: WrapSide::BothSides,
             poly: true,
             frame: false,
             column: 0.0,

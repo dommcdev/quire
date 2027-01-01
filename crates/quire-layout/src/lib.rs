@@ -1276,7 +1276,7 @@ impl Engine {
         } else {
             let mut h = FxHasher::default();
             for b in bands {
-                ([b.top, b.bottom, b.left, b.right, b.column].map(f32::to_bits), b.largest_only, b.poly, b.frame).hash(&mut h);
+                ([b.top, b.bottom, b.left, b.right, b.column].map(f32::to_bits), b.side as u8, b.poly, b.frame).hash(&mut h);
             }
             wrap_room.map(f32::to_bits).hash(&mut h);
             h.finish() | 1

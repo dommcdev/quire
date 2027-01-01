@@ -1140,21 +1140,23 @@ impl Excl {
         if legacy && self.side == WrapSide::Left && !self.poly && self.x0 - left < 18.0 { WrapSide::Right } else { self.side }
     }
 
-    fn band(&self, left: f32, width: f32, y: f32, down: f32, legacy: bool) -> Band {
+    fn band(&self, left: f32, _width: f32, y: f32, down: f32, legacy: bool) -> Band {
         let mut side = self.open_side(left, legacy);
-        // Square "largest" compares the column gaps including wrap
-        // distances before paragraph indents. Ties go left. Legacy Word instead breaks
-        // ties to the right and can squeeze text into even a zero-width indented gap.
-        if side == WrapSide::Largest && !self.poly {
-            let (l, r) = (self.x0 - left, left + width - self.x1);
-            side = if l > r || !legacy && l == r { WrapSide::Left } else { WrapSide::Right };
+        // A square wrap's side before Word 2013 is settled in `line_spans`, against
+        // the gaps next to the object. From Word 2013 "largest" compares the column
+        // gaps including wrap distances, before paragraph indents, ties to the left,
+        // and "left"/"right" close the whole other side of the column (measured in
+        // Word).
+        if side == WrapSide::Largest && !self.poly && !legacy {
+            let (l, r) = (self.x0 - left, left + _width - self.x1);
+            side = if l >= r { WrapSide::Left } else { WrapSide::Right };
         }
         Band {
             top: self.y0 - y + down,
             bottom: self.wrap_bottom() - y + down,
-            left: if self.full || side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
-            right: if self.full || side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
-            largest_only: side == WrapSide::Largest,
+            left: if self.full || (!legacy || self.poly) && side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
+            right: if self.full || (!legacy || self.poly) && side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
+            side,
             poly: self.poly,
             frame: self.frame,
             column: if self.drawn { left } else { 0.0 },
@@ -4126,6 +4128,10 @@ struct Paginator<'a> {
     raised: Vec<(Raised, Restart)>,
     /// What the last block placed (see [`Raised`]).
     last_float: Option<Raised>,
+    /// What each block placed since the page's text was last started again, first
+    /// placing only: a float that makes the page start again keeps the floats
+    /// placed before it where they were first put (measured in Word).
+    pass_floats: Vec<Raised>,
     /// The page, top and bottom, and vertical space of the last text frame in line before Word 2013.
     line_frame: Option<(usize, [f32; 2], f32)>,
     /// Blocks that wrapping the text above their float would push off the page: they leave it, and
@@ -4567,6 +4573,7 @@ impl<'a> Paginator<'a> {
 
     /// Goes back to where `from` was placed, with what floats on its page.
     fn start_from(&mut self, from: &Restart, counter: &mut Counter) {
+        self.pass_floats.clear();
         self.restore(&from.at, counter);
         self.col = from.col.min(self.cols.len() - 1);
         (self.col_x, self.col_w) = self.cols[self.col];
@@ -4626,6 +4633,9 @@ impl<'a> Paginator<'a> {
     /// float to wrap around it. `from` is where the page's text starts.
     fn raise(&mut self, block: usize, from: Option<&Restart>) -> Option<Restart> {
         let float = self.last_float.take().filter(|f| !f.excl.is_empty())?;
+        if !self.pass_floats.iter().any(|f| f.block == block) {
+            self.pass_floats.push(float.clone());
+        }
         if let Some(k) = self.raised.iter().position(|(f, _)| f.block == block) {
             if float.page <= self.raised[k].0.page {
                 return None;
@@ -4651,6 +4661,17 @@ impl<'a> Paginator<'a> {
                 && TextFrame::of_block(doc, &doc.body[k], self.styles_have_frames).is_none()
         });
         above.then(|| {
+            // The floats placed before this one, since where the page starts again,
+            // stay where they were first put: the text above them was laid out
+            // without this float, and Word doesn't move them for it. Without this a
+            // first frame stands a line too low when the paragraph before it wraps
+            // around a second frame (measured in Word, two frames in old modes;
+            // from Word 2013 the earlier frame moves with the text).
+            for f in self.pass_floats.iter().filter(|f| after && f.block >= from.block && f.block < block && f.page == float.page && f.excl.iter().all(|e| e.frame)) {
+                if !self.raised.iter().any(|(r, _)| r.block == f.block) {
+                    self.raised.push((f.clone(), from.clone()));
+                }
+            }
             self.raised.push((float, from.clone()));
             from.clone()
         })
@@ -8829,6 +8850,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         placed_others: Vec::new(),
         raised: Vec::new(),
         last_float: None,
+        pass_floats: Vec::new(),
         line_frame: None,
         pushed: Vec::new(),
         line_num: 0,
