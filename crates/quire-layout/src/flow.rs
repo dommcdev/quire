@@ -4233,6 +4233,85 @@ impl Chain {
     }
 }
 
+/// What a page's note area turned out to be, while a section in columns is
+/// settled page by page.
+#[derive(Clone, Default)]
+struct NotePage {
+    /// The balanced area holding the page's notes whole.
+    whole: f32,
+    /// The area as drawn: the separator and the tallest column of notes on it.
+    actual: f32,
+    /// The smallest area holding the head of the last note, when worked out.
+    head: f32,
+    /// Where the page's text ends, and the page's bottom.
+    text_end: f32,
+    bottom: f32,
+    /// A note goes on to the next page.
+    split: bool,
+    /// The notes that start on the page.
+    ids: Vec<u32>,
+}
+
+/// A paragraph stopped at the top of a page, to go on from there once the
+/// page before it is settled: everything its placing loop still needs.
+#[derive(Clone)]
+struct ParaCont {
+    para: Paragraph,
+    path: Path,
+    /// The block after this paragraph, and where the next block to show is.
+    after: usize,
+    next_from: usize,
+    label: Option<Label>,
+    base: Arc<ParaLayout>,
+    pl: Arc<ParaLayout>,
+    lead: usize,
+    join: BorderJoin,
+    own_before: f32,
+    bare: bool,
+    bare_up: f32,
+    lead_up: f32,
+    wrap_before: f32,
+    start: usize,
+    page_ends: Vec<usize>,
+    anchors: Vec<usize>,
+    late: usize,
+    rewrapped: bool,
+    float_anchor_only: bool,
+    above_gap: f32,
+    chain_y: f32,
+    lead_before: f32,
+    before: f32,
+    joined: Option<(u64, Vec<Block>)>,
+}
+
+/// A paragraph being placed, as its placing loop holds it.
+struct ParaRun<'p> {
+    para: &'p Paragraph,
+    path: Path,
+    after: usize,
+    next_from: usize,
+    label: Option<Label>,
+    base: Arc<ParaLayout>,
+    pl: Arc<ParaLayout>,
+    lead: usize,
+    join: BorderJoin,
+    own_before: f32,
+    bare: bool,
+    bare_up: f32,
+    lead_up: f32,
+    wrap_before: f32,
+    start: usize,
+    page_ends: Vec<usize>,
+    anchors: Vec<usize>,
+    late: usize,
+    rewrapped: bool,
+    float_anchor_only: bool,
+    above_gap: f32,
+    chain_y: f32,
+    lead_before: f32,
+    before: f32,
+}
+
 struct Paginator<'a> {
     vertical: bool,
     doc: &'a Document,
@@ -4349,9 +4428,19 @@ struct Paginator<'a> {
     /// placed again with the areas its notes turned out to need, and the areas the
     /// current placing needs. Empty when no such section is being placed.
     note_reserve: Vec<f32>,
-    note_areas: Vec<f32>,
+    note_areas: Vec<NotePage>,
     note_trial: bool,
     note_reject: bool,
+    /// The area a page's notes are capped at while they split to fill it, by page.
+    note_cap: Vec<Option<f32>>,
+    /// Stop placing once this many pages exist: the page before is settled first.
+    note_stop: Option<usize>,
+    /// A paragraph stopped at the top of the next page by that stop.
+    note_cont: Option<ParaCont>,
+    /// A keep-with-next chain or a table was placed in the current trial, so
+    /// the trial's page is not settled by consistency alone.
+    note_chain_used: bool,
+    note_table_used: bool,
 }
 
 #[derive(Clone)]
@@ -4694,7 +4783,9 @@ impl<'a> Paginator<'a> {
         self.y + gap_before(self.prev.as_ref(), &pl) + pl.height > self.bottom - self.footnote_h + EPS
     }
 
-    fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
+    /// Places blocks `range`; returns the first block not placed, when a note
+    /// trial stops at the top of a page or the page budget runs out.
+    fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) -> usize {
         let doc = self.doc;
         let mut i = range.start;
         // Text wraps around a float wherever its anchor is on the page (measured in Word), so one
@@ -4741,6 +4832,9 @@ impl<'a> Paginator<'a> {
                 if !self.at_top && !own_text && self.pushed.contains(&(i, self.out.pages.len())) {
                     self.advance(eng, false);
                 }
+            }
+            if self.note_stop.is_some_and(|lim| self.out.pages.len() > lim) && (self.at_top || self.note_cont.is_some()) {
+                break;
             }
             if let Some(lim) = self.max_pages
                 && self.out.pages.len() > lim
@@ -4805,10 +4899,10 @@ impl<'a> Paginator<'a> {
                     if let Some((joined, last)) = run_in(doc, &doc.body[..range.end], i, self.styles_have_frames) {
                         eng.joined = Some((joined.rev, doc.body[i..=last].to_vec()));
                         i = last;
-                        self.place_para(eng, &joined, path, counter, next_shown(&doc.body[i + 1..]));
+                        self.place_para(eng, &joined, path, counter, i + 1, i + 1);
                         eng.joined = None;
                     } else {
-                        self.place_para(eng, para, path, counter, next_shown(&doc.body[i + 1..]));
+                        self.place_para(eng, para, path, counter, i + 1, i + 1);
                     }
                     if !self.at_top {
                         self.carry = None;
@@ -4825,6 +4919,7 @@ impl<'a> Paginator<'a> {
             i += 1;
         }
         self.page_start = if block_start.as_ref().is_some_and(|b| b.at.pages != self.out.pages.len()) { block_start } else { restart };
+        i
     }
 
     /// Goes back to where `from` was placed, with what floats on its page.
@@ -5037,11 +5132,329 @@ impl<'a> Paginator<'a> {
         self.last_float.get_or_insert(Raised { block: block as usize, page: self.out.pages.len(), at, excl: vec![excl], items: Vec::new(), placed: Vec::new() });
     }
 
-    /// Places a section in columns with footnotes, again with the note area each page
-    /// turned out to need kept free in every column, until the areas stop changing.
-    /// Word shortens every column of text for the one area under them, whichever column
-    /// refers to the notes, so a reference in a later column moves text in the first.
+    /// The last page of a section in columns: its notes aren't drawn until the
+    /// section ends, so their area, and what goes on to a page after it, come
+    /// from the notes in hand.
+    fn note_last_page(&mut self, eng: &mut Engine) -> (NotePage, f32) {
+        let text_end = self.max_y.max(self.y + self.pending_after);
+        let mut page = NotePage { text_end, bottom: self.bottom, ids: self.footnotes.clone(), ..Default::default() };
+        if self.note_columns().is_none() || (self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
+            return (page, 0.0);
+        }
+        let whole = self.note_area_h(eng, &self.footnote_cont.clone(), &self.footnotes.clone(), None).unwrap_or(0.0);
+        page.whole = whole;
+        page.actual = whole;
+        // Notes too long for the room below the text run on: keep room for
+        // what goes on, on the page after.
+        let room = (self.bottom - text_end).max(0.0);
+        let carried = if whole > room + EPS {
+            let (_, _, cols) = self.note_columns().unwrap();
+            let stream = self.note_stream(eng, &self.footnote_cont.clone(), &self.footnotes.clone(), None, cols[0].1);
+            let (sep_h, _) = self.footnote_separator(eng, cols[0].1, false, None);
+            let (splits, used) = stream.filled(cols.len(), (room - sep_h).max(0.0));
+            page.actual = sep_h + splits.windows(2).map(|p| stream.height(p[0], p[1])).fold(0.0f32, f32::max);
+            page.split = used < stream.units.len();
+            if let Some(&last) = self.footnotes.last() {
+                let head_h = self.footnote_heights(eng, last, self.footnotes[..self.footnotes.len() - 1].last().copied()).1;
+                page.head = self.note_area_h(eng, &self.footnote_cont.clone(), &self.footnotes.clone(), Some(head_h)).unwrap_or(0.0);
+            }
+            let rest = stream.rest(used);
+            self.note_area_h(eng, &rest, &self.footnote_defer.clone(), None).unwrap_or(0.0)
+        } else if !self.footnote_defer.is_empty() {
+            self.note_area_h(eng, &[], &self.footnote_defer.clone(), None).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        (page, carried)
+    }
+
+    /// Places a section in columns with footnotes, settling each page before
+    /// going on to the next: a checkpoint at the top of the page, the page
+    /// placed until its note area stops changing, then kept. Word shortens
+    /// every column of text for the one area under them, whichever column
+    /// refers to the notes, so a reference in a later column moves text in
+    /// the first; settling page by page keeps one difficult page from
+    /// changing the rule for the others, and places each page only a few
+    /// times however long the section is.
     fn place_note_columns(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
+        // A float that reaches above its anchor has the page laid out again
+        // from before it, which settling one page at a time cannot do.
+        if self.doc.body[range.clone()].iter().any(|b| self.may_rise(b)) {
+            self.place_note_columns_whole(eng, range, counter);
+            return;
+        }
+        let first_page = self.out.pages.len().saturating_sub(1);
+        let mut settled = self.note_reserve.clone();
+        let mut predicted = settled.get(first_page).copied().unwrap_or(0.0).max(self.footnote_h);
+        settled.truncate(first_page);
+        let mut start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
+        let mut cont: Option<ParaCont> = None;
+        let mut block = range.start;
+        while block < range.end || cont.is_some() {
+            let unit_page = self.out.pages.len() - 1;
+            let unit_pages = self.out.pages.len();
+            let mut trial = vec![predicted];
+            let mut caps: Vec<Option<f32>> = vec![None];
+            let mut rejecting = false;
+            let mut seen: Vec<Vec<f32>> = Vec::new();
+            let mut prev: Option<(Vec<f32>, Vec<NotePage>)> = None;
+            // Splitting the last note to fill the area, searched between the
+            // smallest area holding its head and the area holding it whole:
+            // (low, high, best cap so far, the reference, reserve if rejected).
+            let mut search: Option<(f32, f32, Option<f32>, u32, f32)> = None;
+            // The trial that kept the most references on the page, for when
+            // settling converges to a page that lost one of them.
+            let mut on_trial: Option<NotePage> = None;
+            let mut end_block = block;
+            let mut end_cont: Option<ParaCont> = None;
+            let mut last_area = predicted;
+            for attempt in 0..24 {
+                self.raised.retain(|r| r.0.block < block || r.0.page < unit_pages);
+                self.pushed.retain(|p| p.0 < block || p.0 >= range.end || p.1 < unit_pages);
+                self.start_from(&start, counter);
+                self.note_reserve = settled.clone();
+                self.note_reserve.extend_from_slice(&trial);
+                self.note_cap = vec![None; unit_page];
+                self.note_cap.extend_from_slice(&caps);
+                self.note_areas = vec![NotePage::default(); unit_page];
+                self.note_trial = true;
+                self.note_reject = rejecting;
+                self.note_stop = Some(unit_pages);
+                self.note_cont = None;
+                self.note_chain_used = false;
+                self.note_table_used = false;
+                self.last_float = None;
+                self.footnote_h = self.footnote_h.max(trial[0]);
+                let eff0 = self.footnote_h;
+                let mut next_block = match &cont {
+                    Some(c) => {
+                        self.place_para_cont(eng, c, counter);
+                        if self.note_cont.is_none() && self.out.pages.len() <= unit_pages && !self.stopped_early {
+                            self.place_range(eng, c.after..range.end, counter)
+                        } else {
+                            c.after
+                        }
+                    }
+                    None => self.place_range(eng, block..range.end, counter),
+                };
+                let captured = self.note_cont.take();
+                if let Some(c) = &captured {
+                    next_block = c.after;
+                }
+                let end_pages = self.out.pages.len();
+                let final_page = next_block >= range.end && captured.is_none();
+                // A table or frame can carry the unit over several pages; they
+                // settle together. Otherwise the unit is the one page, stopped
+                // at the top of the next.
+                let unit_count = if final_page || self.stopped_early {
+                    end_pages - unit_page
+                } else {
+                    (end_pages - 1).saturating_sub(unit_page).max(1)
+                };
+                let mut areas: Vec<NotePage> = (0..unit_count).map(|k| self.note_areas.get(unit_page + k).cloned().unwrap_or_default()).collect();
+                let mut carried = 0.0;
+                if final_page && !self.stopped_early {
+                    let (last, car) = self.note_last_page(eng);
+                    areas[unit_count - 1] = last;
+                    carried = car;
+                }
+                let reserves: Vec<f32> = (0..unit_count).map(|k| if k == 0 { eff0 } else { trial.get(k).copied().unwrap_or(0.0) }).collect();
+                end_block = next_block;
+                end_cont = captured;
+                last_area = areas.last().map_or(predicted, |a| a.actual);
+                let record = |settled: &mut Vec<f32>| {
+                    settled.resize(unit_page, 0.0);
+                    for k in 0..unit_count {
+                        if settled.len() <= unit_page + k {
+                            settled.push(areas[k].actual);
+                        } else {
+                            settled[unit_page + k] = areas[k].actual;
+                        }
+                    }
+                    if carried > 0.0 {
+                        settled.resize(unit_page + unit_count + 1, 0.0);
+                        settled[unit_page + unit_count] = settled[unit_page + unit_count].max(carried);
+                    }
+                };
+                // Settled when the text fits above the area as drawn and the
+                // area is the one kept free for it. A whole area larger than
+                // the one kept free is settled too, when the text fits above
+                // it: every column's last line fits above the larger area,
+                // and the next line did not fit above the area as it stood
+                // when it was tried, which was no larger, so placing the page
+                // again with the larger area kept free would not move a line.
+                // (Not with a keep-with-next chain or a table, whose placing
+                // goes by the area in other ways.)
+                let settled_all = (0..unit_count).all(|k| {
+                    let a = &areas[k];
+                    let fits = a.actual <= EPS || a.text_end <= a.bottom - a.actual + EPS;
+                    // A note splitting to fill the room below overfilled text
+                    // is not settled: keeping the whole area free may shorten
+                    // the text and hold the note whole, as Word does. Only a
+                    // capped split, a rejected reference, or the section's
+                    // last page settles split.
+                    (a.actual - reserves[k]).abs() <= EPS
+                            && (!a.split || caps.get(k).copied().flatten().is_some() || rejecting || final_page && k + 1 == unit_count)
+                        || fits && caps.get(k).copied().flatten().is_none() && !rejecting && !a.split && a.actual > reserves[k]
+                            && !self.note_chain_used && !self.note_table_used
+                });
+                if settled_all && search.is_none() && !rejecting && unit_count == 1 && !final_page && attempt < 23
+                    && let Some(on) = &on_trial
+                    && let Some(ref_id) = on.ids.iter().find(|id| !areas[0].ids.contains(id)).copied()
+                {
+                    // Settling converged to a page without a reference an
+                    // earlier trial kept: keeping room for its note whole
+                    // pushed it off, but Word keeps it and splits the note
+                    // to fill the largest area that keeps it, unless even
+                    // the head does not fit there.
+                    let lo = on.head.max(areas[0].actual.min(on.whole));
+                    if on.head > 0.0 && lo < on.whole - EPS {
+                        search = Some((lo, on.whole, None, ref_id, areas[0].actual));
+                        let mid = (lo + on.whole) / 2.0;
+                        trial = vec![mid];
+                        caps = vec![Some(mid)];
+                        prev = Some((reserves, areas));
+                        continue;
+                    }
+                }
+                if settled_all || self.stopped_early || rejecting || attempt == 23 {
+                    record(&mut settled);
+                    break;
+                }
+                if let Some((lo, hi, best, ref_id, reject_reserve)) = search {
+                    // The trial just placed had the area capped: did the
+                    // reference stay, its note splitting to fill the cap, with
+                    // at least the head of the note in the area?
+                    let cap = caps[0].unwrap_or(trial[0]);
+                    let a = &areas[0];
+                    let ok = unit_count == 1 && a.ids.contains(&ref_id) && a.split && a.head <= cap + EPS
+                        && a.text_end <= a.bottom - a.actual + EPS;
+                    let (mut lo, mut hi, mut best) = (lo, hi, best);
+                    if ok {
+                        lo = cap;
+                        best = Some(cap);
+                    } else {
+                        hi = cap;
+                    }
+                    if hi - lo <= 4.0 {
+                        match best {
+                            Some(best_cap) if ok && (best_cap - cap).abs() <= EPS && (a.actual - cap).abs() > EPS => {
+                                // The notes fill less than the cap: settle at
+                                // the area they fill, so the separator stands
+                                // where Word's does, at the foot of the notes.
+                                trial = vec![a.actual];
+                                caps = vec![Some(a.actual)];
+                                search = Some((a.actual, a.actual, best, ref_id, reject_reserve));
+                            }
+                            Some(best_cap) if ok && (best_cap - cap).abs() <= EPS => {
+                                record(&mut settled);
+                                break;
+                            }
+                            Some(best_cap) => {
+                                trial = vec![best_cap];
+                                caps = vec![Some(best_cap)];
+                                search = Some((lo, hi, best, ref_id, reject_reserve));
+                            }
+                            None => {
+                                // Even the head of the note does not fit in an
+                                // area that keeps its reference: the reference
+                                // goes on whole, as Word does then.
+                                search = None;
+                                rejecting = true;
+                                caps = vec![None];
+                                trial = vec![reject_reserve];
+                            }
+                        }
+                    } else {
+                        let mid = (lo + hi) / 2.0;
+                        search = Some((lo, hi, best, ref_id, reject_reserve));
+                        trial = vec![mid];
+                        caps = vec![Some(mid)];
+                    }
+                    prev = Some((reserves, areas));
+                    continue;
+                }
+                let next_reserves: Vec<f32> = areas.iter().map(|a| a.whole).collect();
+                let repeats = seen.iter().any(|old| {
+                    old.len() == next_reserves.len() && old.iter().zip(&next_reserves).all(|(x, y)| (x - y).abs() <= EPS)
+                });
+                if repeats && unit_count == 1 && !final_page {
+                    // The area goes back and forth: keeping room for the last
+                    // note whole pushes its reference off the page, and
+                    // without that room the reference stays and the area
+                    // grows. Word keeps the reference and splits the note,
+                    // filling the largest area that keeps it (measured in
+                    // the note-columns prints: the area as drawn is between
+                    // the smallest holding the head of the last note and the
+                    // one holding it whole, and nearer the latter), unless
+                    // even the head does not fit there, when the reference
+                    // goes on whole.
+                    let prev_areas = prev.as_ref().map_or_else(|| areas.clone(), |p| p.1.clone());
+                    let (on, off) = if areas[0].whole >= prev_areas[0].whole {
+                        (&areas[0], &prev_areas[0])
+                    } else {
+                        (&prev_areas[0], &areas[0])
+                    };
+                    let ref_id = on.ids.iter().find(|id| !off.ids.contains(id)).copied();
+                    let lo = on.head.max(off.actual.min(on.whole));
+                    if let Some(ref_id) = ref_id.filter(|_| on.head > 0.0 && lo < on.whole - EPS) {
+                        search = Some((lo, on.whole, None, ref_id, off.actual));
+                        let mid = (lo + on.whole) / 2.0;
+                        trial = vec![mid];
+                        caps = vec![Some(mid)];
+                    } else {
+                        rejecting = true;
+                        caps = vec![None];
+                        trial = vec![off.actual];
+                    }
+                    prev = Some((reserves, areas));
+                    continue;
+                }
+                if repeats {
+                    rejecting = true;
+                    caps = vec![None; unit_count];
+                    trial = (0..unit_count).map(|k| reserves[k].min(next_reserves[k])).collect();
+                    prev = Some((reserves, areas));
+                    continue;
+                }
+                if unit_count == 1 && on_trial.as_ref().is_none_or(|on| areas[0].ids.len() > on.ids.len()) {
+                    on_trial = Some(areas[0].clone());
+                }
+                seen.push(reserves.clone());
+                prev = Some((reserves, areas));
+                trial = next_reserves;
+                caps = vec![None; trial.len()];
+            }
+            self.note_stop = None;
+            self.note_trial = false;
+            self.note_reject = false;
+            self.note_cap = Vec::new();
+            if self.stopped_early {
+                break;
+            }
+            // The next page starts with this page's area as its guess, or
+            // with the area of the notes going on to it, whichever is more.
+            predicted = if self.footnote_cont.is_empty() { last_area } else { self.footnote_h };
+            start = Restart { block: end_block, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
+            block = end_block;
+            cont = end_cont;
+        }
+        self.note_reserve = settled;
+        self.note_trial = false;
+        self.note_reject = false;
+        self.note_stop = None;
+        self.note_cap = Vec::new();
+        self.note_cont = None;
+        // The reserve stays for a page of notes going on after the section; a
+        // later section in columns places its own trials over it.
+    }
+
+    /// Places a section in columns with footnotes by placing the whole
+    /// section again with the note area each page turned out to need kept
+    /// free in every column, until the areas stop changing. Only for a
+    /// section with a float that reaches above its anchor, which settling
+    /// page by page cannot place.
+    fn place_note_columns_whole(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), above_after: self.above_after, open_box: self.open_box.clone(), at: self.checkpoint(counter) };
         let first_page = self.out.pages.len().saturating_sub(1);
         let mut reserve: Vec<f32> = Vec::new();
@@ -5052,6 +5465,7 @@ impl<'a> Paginator<'a> {
             self.pushed.retain(|p| p.0 < range.start || p.0 >= range.end || p.1 <= first_page);
             self.start_from(&start, counter);
             self.note_reserve = reserve.clone();
+            self.note_cap = Vec::new();
             self.note_areas = Vec::new();
             self.note_trial = true;
             self.note_reject = rejecting;
@@ -5059,34 +5473,16 @@ impl<'a> Paginator<'a> {
                 self.footnote_h = self.footnote_h.max(kept);
             }
             self.place_range(eng, range.clone(), counter);
-            let mut areas = std::mem::take(&mut self.note_areas);
+            let mut areas: Vec<f32> = self.note_areas.iter().map(|a| a.whole).collect();
             areas.resize(self.out.pages.len(), 0.0);
-            // The last page's notes aren't drawn until the section ends: their area, and
-            // what goes on to a page after it, from the notes in hand.
-            if self.note_columns().is_some() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
-                let page = self.out.pages.len() - 1;
-                let whole = self.note_area_h(eng, &self.footnote_cont.clone(), &self.footnotes.clone(), None).unwrap_or(0.0);
-                areas[page] = whole;
-                // Notes too long for the room below the text run on: keep room for
-                // what goes on, on the page after.
-                let text_end = self.max_y.max(self.y + self.pending_after);
-                let room = (self.bottom - text_end).max(0.0);
-                let carried = if whole > room + EPS {
-                    let (_, _, cols) = self.note_columns().unwrap();
-                    let stream = self.note_stream(eng, &self.footnote_cont.clone(), &self.footnotes.clone(), None, cols[0].1);
-                    let (sep_h, _) = self.footnote_separator(eng, cols[0].1, false, None);
-                    let (_, used) = stream.filled(cols.len(), (room - sep_h).max(0.0));
-                    let rest = stream.rest(used);
-                    self.note_area_h(eng, &rest, &self.footnote_defer.clone(), None).unwrap_or(0.0)
-                } else if !self.footnote_defer.is_empty() {
-                    self.note_area_h(eng, &[], &self.footnote_defer.clone(), None).unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                if carried > 0.0 {
-                    areas.resize(page + 2, 0.0);
-                    areas[page + 1] = areas[page + 1].max(carried);
-                }
+            let (last, carried) = self.note_last_page(eng);
+            if self.out.pages.len() > 0 {
+                areas[self.out.pages.len() - 1] = last.whole;
+            }
+            if carried > 0.0 {
+                areas.resize(self.out.pages.len() + 1, 0.0);
+                let page = self.out.pages.len();
+                areas[page] = areas[page].max(carried);
             }
             let same = areas.len() == reserve.len() && areas.iter().zip(&reserve).all(|(a, b)| (a - b).abs() <= EPS);
             if same || self.stopped_early || rejecting {
@@ -5113,9 +5509,8 @@ impl<'a> Paginator<'a> {
             reserve = areas;
         }
         self.note_reserve = reserve;
+        self.note_trial = false;
         self.note_reject = false;
-        // The reserve stays for a page of notes going on after the section; a later
-        // section in columns places its own trials over it.
     }
 
     /// Places a multi-column section that ends at a continuous break with the columns of its last
@@ -6120,13 +6515,21 @@ impl<'a> Paginator<'a> {
         // last line ends a little below where the area starts on paper: Word draws
         // them whole there, and filling instead would send the last lines on.
         let kept = self.note_reserve.get(self.out.pages.len() - 1).copied().unwrap_or(0.0);
-        let over = sep_h + balanced > kept + EPS && tallest > room + EPS;
+        // While a page is settled with its last note splitting, the area is
+        // capped and the notes fill the cap; otherwise a note that runs over
+        // the room below the text fills that room.
+        let cap = self.note_cap.get(self.out.pages.len() - 1).copied().flatten();
+        let whole = sep_h + balanced;
+        let over = cap.is_some_and(|cap| whole > cap + EPS) || cap.is_none() && whole > kept + EPS && tallest > room + EPS;
+        let fill = cap.map_or(room, |cap| (cap - sep_h).max(0.0));
         let (splits, tallest, rest) = if over {
-            let (splits, used) = stream.filled(cols.len(), room);
-            (splits, room, used)
+            let (splits, used) = stream.filled(cols.len(), fill);
+            (splits, fill, used)
         } else {
             (splits, tallest, stream.units.len())
         };
+        // The area as drawn: the separator and the tallest column of notes.
+        let actual = sep_h + splits.windows(2).map(|p| stream.height(p[0], p[1])).fold(0.0f32, f32::max);
         let top = self.bottom - tallest;
         let (_, sep) = self.footnote_separator(eng, width, false, Some((cols[0].0, top - sep_h)));
         for it in &sep {
@@ -6164,18 +6567,25 @@ impl<'a> Paginator<'a> {
         if self.note_trial {
             let page = self.out.pages.len() - 1;
             if self.note_areas.len() <= page {
-                self.note_areas.resize(page + 1, 0.0);
+                self.note_areas.resize_with(page + 1, NotePage::default);
             }
-            // A note that splits fills the area below the text; otherwise the area is
-            // the whole balanced height, even if this placing's text ran into it, so
-            // the next placing keeps it free in every column.
-            self.note_areas[page] = sep_h + balanced;
-            if carried > 0.0 {
-                if self.note_areas.len() <= page + 1 {
-                    self.note_areas.resize(page + 2, 0.0);
-                }
-                self.note_areas[page + 1] = self.note_areas[page + 1].max(carried);
-            }
+            // The smallest area holding the head of the last note, worked out
+            // only when the whole area may not fit and the note may split.
+            let head = if (over || whole > kept + EPS) && let Some(&last) = ids.last() {
+                let head_h = self.footnote_heights(eng, last, ids[..ids.len() - 1].last().copied()).1;
+                self.note_area_h(eng, &cont, &ids, Some(head_h)).unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            self.note_areas[page] = NotePage {
+                whole,
+                actual,
+                head,
+                text_end,
+                bottom: self.bottom,
+                split: rest < stream.units.len(),
+                ids: ids.clone(),
+            };
         }
         if !next.is_empty() {
             self.footnote_h = carried;
@@ -6687,7 +7097,8 @@ impl<'a> Paginator<'a> {
             all.extend_from_slice(ids);
             let head = self.footnote_heights(eng, *last, before.last().or(self.footnotes.last()).copied()).1;
             let area = self.note_area_h(eng, &self.footnote_cont.clone(), &all, Some(head)).unwrap_or(0.0);
-            return self.footnote_h.max(area);
+            let cap = self.note_cap.get(self.out.pages.len() - 1).copied().flatten();
+            return self.footnote_h.max(cap.map_or(area, |cap| area.min(cap)));
         }
         let mut h = if self.footnotes.is_empty() && self.footnote_cont.is_empty() { self.footnote_sep_h(eng, false) } else { self.footnote_h };
         let mut prev = self.footnotes.last().copied();
@@ -6832,8 +7243,9 @@ impl<'a> Paginator<'a> {
         }
     }
 
-    fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
+    fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next_from: usize, after: usize) {
         let doc = self.doc;
+        let next = next_shown(&doc.body[next_from.min(doc.body.len())..]);
         // Drop cap: split off the leading character, emit its framed Label, and exclude its box.
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let mut drop_cap_para: Option<Paragraph> = None;
@@ -6889,8 +7301,8 @@ impl<'a> Paginator<'a> {
         let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_with_props(eng, doc, para, counter, &props);
         eng.column = self.col_w;
-        let mut base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
-        let mut pl = base.clone();
+        let base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
+        let pl = base.clone();
         let g = pl.geom.clone();
         // A displayed equation keeps the part of its space before not already supplied
         // by the preceding paragraph, even when it moves to the next page (Word 11–15).
@@ -7015,6 +7427,7 @@ impl<'a> Paginator<'a> {
                 || on_page && para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
             let y = self.y + before;
             if !self.chain.as_ref().is_some_and(|c| c.covers(block, y)) && g.keep_next {
+                self.note_chain_used |= self.note_trial;
                 self.chain = Some(self.keep_with_next(eng, para, &pl, 0, block, next, y, counter));
             }
             let chain = self.chain.as_ref().filter(|c| c.covers(block, y));
@@ -7050,6 +7463,7 @@ impl<'a> Paginator<'a> {
         self.y += before;
         let chain_y = self.y;
         if self.at_top && g.keep_next {
+            self.note_chain_used |= self.note_trial;
             self.chain = Some(self.keep_with_next(eng, para, &pl, 0, block, next, self.y, counter));
         }
         // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
@@ -7109,14 +7523,6 @@ impl<'a> Paginator<'a> {
                });
             }
         }
-        let mut start = 0usize;
-        // Where floating images were placed for: (page count, column, excl len, placed_floats len).
-        let mut floats_at: Option<(usize, usize, usize, usize)> = None;
-        let mut floats: Vec<Item> = Vec::new();
-        let mut page_ends = Vec::new();
-        // An object goes on the page of the line it's anchored in, and the text before that page is
-        // as it would be without it (measured in Word). Those anchored from `late` on in the text
-        // wait for a later page or column than the one being filled.
         let anchors: Vec<usize> = para
             .text
             .match_indices(OBJ)
@@ -7124,23 +7530,145 @@ impl<'a> Paginator<'a> {
             .filter(|(_, o)| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()))
             .map(|((at, _), _)| at)
             .collect();
-        let mut late = usize::MAX;
-        // The space before its first line, on the page it starts on.
-        let mut wrap_before = bare_up;
-        // That above its first line after the breaks it opens with.
-        let mut lead_up = 0.0;
-        // Around the last page's objects the rest of the text has been laid out for this one.
-        let mut rewrapped = false;
-        // Lay this part out again now that `late` is known.
-        let mut retry = false;
-        // Word keeps a paragraph mark on the current page when a page-break paragraph
-        // contains only anchored floating objects. The objects are positioned independently
-        // (often page-relative); advancing for their otherwise-empty anchor paragraph would
-        // create a spurious trailing blank page.
         let float_anchor_only = path.len() == 1
             && path[0] as usize + 1 == doc.body.len()
             && !anchors.is_empty()
             && para.text.chars().all(|c| c == PAGE_BREAK || c == OBJ || c.is_whitespace());
+        self.place_para_loop(eng, ParaRun {
+            para,
+            path,
+            after,
+            next_from,
+            label,
+            base,
+            pl,
+            lead,
+            join,
+            own_before,
+            bare,
+            bare_up,
+            lead_up: 0.0,
+            wrap_before: bare_up,
+            start: 0,
+            page_ends: Vec::new(),
+            anchors,
+            late: usize::MAX,
+            rewrapped: false,
+            float_anchor_only,
+            above_gap,
+            chain_y,
+            lead_before,
+            before,
+        }, counter)
+    }
+
+    /// Goes on with a paragraph stopped at the top of a page.
+    fn place_para_cont(&mut self, eng: &mut Engine, cont: &ParaCont, counter: &mut Counter) {
+        eng.joined = cont.joined.clone();
+        self.place_para_loop(eng, ParaRun {
+            para: &cont.para,
+            path: cont.path.clone(),
+            after: cont.after,
+            next_from: cont.next_from,
+            label: cont.label.clone(),
+            base: cont.base.clone(),
+            pl: cont.pl.clone(),
+            lead: cont.lead,
+            join: cont.join,
+            own_before: cont.own_before,
+            bare: cont.bare,
+            bare_up: cont.bare_up,
+            lead_up: cont.lead_up,
+            wrap_before: cont.wrap_before,
+            start: cont.start,
+            page_ends: cont.page_ends.clone(),
+            anchors: cont.anchors.clone(),
+            late: cont.late,
+            rewrapped: cont.rewrapped,
+            float_anchor_only: cont.float_anchor_only,
+            above_gap: cont.above_gap,
+            chain_y: cont.chain_y,
+            lead_before: cont.lead_before,
+            before: cont.before,
+        }, counter);
+        eng.joined = None;
+    }
+
+    fn place_para_loop(&mut self, eng: &mut Engine, run: ParaRun, counter: &mut Counter) {
+        let doc = self.doc;
+        let ParaRun {
+            para,
+            path,
+            after,
+            next_from,
+            label,
+            mut base,
+            mut pl,
+            lead,
+            mut join,
+            own_before,
+            bare,
+            bare_up,
+            mut lead_up,
+            mut wrap_before,
+            mut start,
+            mut page_ends,
+            anchors,
+            mut late,
+            mut rewrapped,
+            float_anchor_only,
+            above_gap,
+            chain_y,
+            lead_before,
+            before,
+        } = run;
+        let next = next_shown(&doc.body[next_from.min(doc.body.len())..]);
+        let g = pl.geom.clone();
+        let block = path[0] as usize;
+        // Where floating images were placed for: (page count, column, excl len, placed_floats len).
+        let mut floats_at: Option<(usize, usize, usize, usize)> = None;
+        let mut floats: Vec<Item> = Vec::new();
+        // Lay this part out again now that `late` is known.
+        let mut retry = false;
+        // Stop at the top of a page while its notes are settled, keeping
+        // everything the loop needs to go on from there. A paragraph with
+        // floating objects goes on whole: its floats wrap the text above
+        // them, which a settled page can no longer change.
+        macro_rules! stop_at_page_top {
+            () => {
+                if self.note_stop.is_some_and(|lim| self.out.pages.len() > lim) && anchors.is_empty() {
+                    self.note_cont = Some(ParaCont {
+                        para: para.clone(),
+                        path: path.clone(),
+                        after,
+                        next_from,
+                        label: label.clone(),
+                        base: base.clone(),
+                        pl: pl.clone(),
+                        lead,
+                        join,
+                        own_before,
+                        bare,
+                        bare_up,
+                        lead_up,
+                        wrap_before,
+                        start,
+                        page_ends: page_ends.clone(),
+                        anchors: anchors.clone(),
+                        late,
+                        rewrapped,
+                        float_anchor_only,
+                        above_gap,
+                        chain_y,
+                        lead_before,
+                        before,
+                        joined: eng.joined.clone(),
+                    });
+                    return;
+                }
+            };
+        }
+        stop_at_page_top!();
         loop {
             // The paragraph may have moved on to a wider or narrower column.
             if start == 0 && base.width != self.col_w {
@@ -7217,6 +7745,7 @@ impl<'a> Paginator<'a> {
             // to clear floats on the previous page.
             let skip_gap = if start > 0 && start < n && self.at_top && !rewrapped { pl.lines[start].gap } else { 0.0 };
             if start > 0 && start < n && self.at_top && g.keep_next && self.chain.is_none() {
+                self.note_chain_used |= self.note_trial;
                 self.chain = Some(self.keep_with_next(eng, para, &pl, start, block, next, self.y, counter));
             }
             // Where the page ends if this paragraph is kept with others.
@@ -7291,9 +7820,18 @@ impl<'a> Paginator<'a> {
                     if area && !self.note_reject {
                         // In columns the note goes in the page's one area whole: whether
                         // it fits is whether the page's text fits above the area, which
-                        // the next placing of the section settles, not the room below
-                        // this line in its column. A note too long for the area the
-                        // text leaves runs on to the next page when drawn.
+                        // settling the page decides, not the room below this line in
+                        // its column. A note too long for the area the text leaves
+                        // runs on to the next page when drawn. While the page is
+                        // settled with its last note splitting, the area is capped
+                        // and the note splits to fill the cap instead of growing it.
+                        let cap = self.note_cap.get(self.out.pages.len() - 1).copied().flatten();
+                        if let Some(cap) = cap.filter(|cap| reserved + whole > cap + EPS) {
+                            extra = (cap - reserved).max(0.0);
+                            split = true;
+                            deferred = ids.split_off(k + 1);
+                            break;
+                        }
                         extra = whole;
                     } else if self.note_reject && area && reserved + whole > self.note_reserve.get(self.out.pages.len() - 1).copied().unwrap_or(0.0) + EPS && self.bottom - (reserved + whole) < self.max_y - EPS {
                         // The area would rise into text already placed in an earlier
@@ -7590,8 +8128,9 @@ impl<'a> Paginator<'a> {
                     self.footnotes.extend(ids);
                     self.footnote_defer.extend(deferred);
                     self.note_split |= split;
-                    // The rest of the page belongs to a split note.
-                    if split {
+                    // The rest of the page belongs to a split note, unless the
+                    // area is capped while the page is settled.
+                    if split && self.note_cap.get(self.out.pages.len() - 1).copied().flatten().is_none() {
                         self.footnote_h = self.footnote_h.max(self.bottom - self.y);
                     }
                 }
@@ -7661,6 +8200,9 @@ impl<'a> Paginator<'a> {
                 join = border_join(doc, &pl, None, next, 0.0);
                 self.y += join.top_pad;
             }
+            if start < pl.lines.len() && pl.width == self.col_w {
+                stop_at_page_top!();
+            }
             // The rest of the paragraph is broken again in a wider or narrower column (Word).
             if end > 0 && end < pl.lines.len() && pl.width != self.col_w {
                 let ends: Vec<usize> = pl.lines[..end].iter().map(|l| l.clusters.end as usize).collect();
@@ -7691,6 +8233,7 @@ impl<'a> Paginator<'a> {
     }
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
+        self.note_table_used |= self.note_trial;
         let long_chain = self.chain.take().is_some_and(|c| c.broken);
         let doc = self.doc;
         let whole = t;
@@ -9365,6 +9908,11 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         note_areas: Vec::new(),
         note_trial: false,
         note_reject: false,
+        note_cap: Vec::new(),
+        note_stop: None,
+        note_cont: None,
+        note_chain_used: false,
+        note_table_used: false,
     };
     eng.shaper.ink = doc.settings.background.filter(|_| !doc.settings.hide_background).map_or(Rgb::BLACK, crate::shape::ink_on);
     let mut counter = Counter::default();
