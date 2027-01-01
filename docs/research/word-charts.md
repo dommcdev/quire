@@ -36,3 +36,19 @@ polyline. In `layout__outside_long_data_label` the 45° slice is one cubic
 and the 315° slice is four (90°, 90°, 90°, 45°); the control points are the
 standard arc approximation, `4/3·tan(Δ/4)` of the radius along each tangent
 (15.65 pt at radius 59 pt for 45°).
+
+## Custom data labels: paragraphs are lines, fields are the point's
+
+A point's own data label (`c:dLbl/c:tx/c:rich`) shows its paragraphs as
+separate lines. An `a:fld` in it is replaced by the point's data:
+`type="VALUE"` is the value, `type="PERCENTAGE"` its share of the series
+total as a whole percent, and a type Word doesn't know (including
+`CATEGORY`, `SERIES` and their `_NAME` forms) shows as `[]`, whatever text
+the field carries. Evidence: synthetic pie charts with values 1 and 3
+printed in Word (`chartlabel1`–`chartlabel5.docx`): "Custom label" over
+"25%", `P=25%`, `V=1`, `C=[]`, `S=[]`, and an unknown field between words
+as `[]`. The corpus document `layout__tdf134866` has the same shape
+("Cusom label" over a `PERCENTAGE` field, 100% for its single slice).
+
+Not checked: `VALUE` formatting under a label number format, percentage
+rounding at halves, and labels on chart kinds other than pie.
