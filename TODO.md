@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 902 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 913 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -12,9 +12,11 @@ As of 31 December 2026 (v0.9.0), 902 of 2,235 real documents match Word's PDF ex
 4. Run `../quire-corpus/sweep/check.sh BRANCH` before merging a branch. It must report `worse 0`. Read the code too. Afterwards move `swarm/main` to `main`, push both and run `python3 tools/gate.py baseline`.
 5. Word runs in a Windows VM: see [the reference environment](docs/reference-environment.md). Its updates stay off.
 
-## Stopped halfway
+## Where the notes are
 
-Nothing. The half-done work of the seven builders stopped on 31 December 2026 is finished and merged; what each leaves for later is in `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-flow` (236 documents whose lines or pages break elsewhere) and `sw-damaged` never got anywhere and need a fresh start.
+- Line and page breaks: `../quire-corpus/sweep/sw-flow/causes.tsv` sorts every document that breaks elsewhere than in Word (89 left), and `HANDOFF.md` there says what to take next.
+- GitHub issues 2 to 6 are for Muse, an outside builder that works in `../quire-swarm/muse-*` by `../quire-corpus/sweep/MUSE.md` and opens pull requests. Don't give those topics to other builders.
+- What the builders stopped on 31 December left for later: `../quire-corpus/sweep/build-letters/STOPPED.md`. `sw-damaged` never got anywhere.
 
 ## Next, by number of documents
 
@@ -30,6 +32,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 
 ## Keep for later
 
+- `testPageref`, `fdo69649`, `style-inheritance` (3,374 → 4,025 pt) and `tdf118361_RTLfootnoteSeparator` count as worse since 31 December 2026, when fields and leaders began to be written in text order: the comparison pairs them differently, no letter moved.
 - Got worse late on 31 December 2026, none exact before: `web/1ebab44a0849` (1,669 → 2,007 pt) and `792fb6aeacb9` (440 → 480), whose scaled text (`w:w`) has no placed letters yet, `3d1145d79238` (891 → 975, Latin letters in SimSun, same reason) and `30b4a39caa7d` (105 → 123, Arabic lines already off).
 - Saving a `.doc` as `.docx` drops what doesn't show, such as the text's language. 21 `.doc` files also print slightly differently afterwards, because Word starts new PDF strings where that changes and where its file has a new page of text, and the `.docx` has neither.
 - A damaged `.doc` with nonsense page sizes makes a table add pages without end (`Paginator::start_page` from `place_table`): `../quire-corpus/sweep/damaged/{1410,3749}.doc`. `docfuzz.py` and `emffuzz.py` there make damaged files and export them.

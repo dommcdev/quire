@@ -8,7 +8,7 @@ use quire_model::*;
 
 use quire_place::{LineBox as Parts, dots, Spacing, from_points, points, snap_points};
 
-use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
+use crate::shape::{Chinese, HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
 
 /// Paragraph properties resolved to points.
 #[derive(Clone, Debug, PartialEq)]
@@ -324,6 +324,8 @@ pub struct FieldWords {
 #[derive(Clone, Debug)]
 pub struct ObjPlace {
     pub line: u32,
+    /// Where it stands in the text.
+    pub at: u32,
     pub index: u16,
     /// Its field's words from here on this line, if there are more than one.
     pub field_words: Option<FieldWords>,
@@ -337,6 +339,8 @@ pub struct ObjPlace {
 #[derive(Clone, Debug)]
 pub struct TabLeaderPlace {
     pub line: u32,
+    /// Where it stands in the text. The hyphen ending a line is after it.
+    pub at: u32,
     pub x: f32,
     pub w: f32,
     pub style: u16,
@@ -685,6 +689,8 @@ enum Punct {
     Closing,
     /// On both sides.
     Middle,
+    /// On both sides, and at the end of a line it goes without what's after it.
+    Centred,
 }
 
 impl Punct {
@@ -693,7 +699,15 @@ impl Punct {
         if c.kind != Kind::Text || c.adv < shaped.styles[c.style as usize].size * 0.9 * shaped.styles[c.style as usize].scale_x {
             return Punct::None;
         }
-        match shaped.text[c.start as usize..].chars().next().unwrap_or(' ') {
+        let mark = shaped.text[c.start as usize..].chars().next().unwrap_or(' ');
+        // By the text's language, whatever its font (measured in Word with four fonts).
+        match (c.chinese, mark) {
+            (Some(Chinese::Traditional), '、' | '。' | '，' | '．' | '：' | '；') => return Punct::Centred,
+            (Some(Chinese::Simplified), '：' | '；' | '！') => return Punct::Closing,
+            (Some(_), '・') => return Punct::None,
+            _ => {}
+        }
+        match mark {
             '「' | '『' | '（' | '［' | '｛' | '【' | '〔' | '〈' | '《' | '〖' | '〘' | '〝' | '“' | '‘' => Punct::Opening,
             '、' | '。' | '，' | '．' | '」' | '』' | '）' | '］' | '｝' | '】' | '〕' | '〉' | '》' | '〗' | '〙' | '〟' | '”' | '’' => Punct::Closing,
             '・' | '：' | '；' => Punct::Middle,
@@ -705,7 +719,7 @@ impl Punct {
     fn closes_up(self, next: Punct) -> bool {
         match self {
             Punct::None => false,
-            Punct::Closing => next != Punct::None,
+            Punct::Closing | Punct::Centred => next != Punct::None,
             Punct::Opening | Punct::Middle => next == Punct::Opening,
         }
     }
@@ -736,7 +750,8 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     let width = |r: Range<usize>| r.map(|k| in_points(advs[k]) + geom.script_gap(&cl[k])).sum::<f32>();
     let full = x + width(line.end..end);
     let last = end - 1;
-    let closing = punct[last] == Punct::Closing;
+    let centred = punct[last] == Punct::Centred;
+    let closing = punct[last] == Punct::Closing || centred;
     let past_spaces = || (end..cl.len()).find(|&k| cl[k].kind != Kind::Space).unwrap_or(cl.len());
     let squeezes = geom.compress_punctuation && geom.east_asian;
     let style = |k: usize| &shaped.styles[cl[k].style as usize];
@@ -759,7 +774,7 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
         match punct[k] {
             Punct::Closing if free(k) => room.push((k, em / 2.0)),
             Punct::Opening if k > from && free(k - 1) => room.push((k - 1, em / 2.0)),
-            Punct::Middle => {
+            Punct::Middle | Punct::Centred => {
                 if k > from && free(k - 1) {
                     room.push((k - 1, em / 4.0));
                 }
@@ -773,7 +788,12 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     if squeezes && punct[last] == Punct::Opening && last > from {
         room.push((last - 1, cl[last].adv / 2.0));
     }
-    let total: f32 = room.iter().map(|r| r.1).sum();
+    let mut total: f32 = room.iter().map(|r| r.1).sum();
+    let over_all = full - right;
+    if squeezes && centred && last > from && (!geom.legacy || total > 0.0 && over_all - cl[last].adv / 4.0 > spaces + total) {
+        room.push((last - 1, cl[last].adv / 4.0));
+        total += cl[last].adv / 4.0;
+    }
     // Takes `over` out of the line.
     let squeeze = |advs: &mut [i32], over: f32| {
         let of_spaces = over.clamp(0.0, spaces);
@@ -786,24 +806,30 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     };
     // A mark closing the line can hang past the edge, but not in a table's cells.
     let justified = geom.align == Align::Justify;
-    let hangs = geom.hang_punctuation && !geom.in_cell && (justified && closing || geom.east_asian && (justified || geom.legacy) && cl[last].hangs)
+    let hangs = geom.hang_punctuation && !geom.in_cell && geom.east_asian && (justified || geom.legacy) && (closing || cl[last].hangs)
         // (In squeezed lines of older documents Western ones don't at the end of the paragraph, measured in Word.)
         && !(geom.legacy && squeezes && !closing && past_spaces() == cl.len());
-    // Where punctuation is squeezed a full-width one counts half.
-    let half = if closing && (squeezes || hangs) { cl[last].adv / 2.0 } else { 0.0 };
+    // Where punctuation is squeezed a full-width one counts half, or three quarters in the middle of its em.
+    let half = if closing && (squeezes || hangs) { cl[last].adv / if centred { 4.0 } else { 2.0 } } else { 0.0 };
     let over = full - half - right;
     if over <= EPS && half > 0.0 {
         // (It's only squeezed as far as it must when it can't hang.)
-        return Some((past_spaces(), units_of(if hangs { half } else { (full - right).max(0.0) })));
+        return Some((past_spaces(), units_of(if hangs { half } else { over_all.max(0.0) })));
     }
-    // Older documents do so for an East Asian letter if most of it is before the edge, and the marks
-    // after it come along whole if there's room.
+    // Older documents do so for an East Asian letter, an opening mark, or one in the middle of its em
+    // that can't hang, if most of it is before the edge (or would be right after the closing mark
+    // before it), and the marks after it come along whole if there's room.
+    let first = x + width(line.end..line.end + 1) - right;
+    let half_in = |room: f32| first <= cl[line.end].adv * (0.5 + room) + EPS;
     let near = match punct[line.end] {
-        Punct::None => !shaped.text[cl[line.end].start as usize..].chars().next().is_some_and(spreads) || x + width(line.end..line.end + 1) - right <= cl[line.end].adv / 2.0 + EPS,
+        Punct::Centred => hangs || half_in(if line.end > from && punct[line.end - 1] == Punct::Closing { 0.5 } else { 0.0 }),
+        Punct::Opening => half_in(0.0),
+        Punct::None => !shaped.text[cl[line.end].start as usize..].chars().next().is_some_and(spreads) || half_in(0.0),
         _ => true,
     };
-    if geom.legacy && squeezes && near && full - right <= spaces + total + EPS {
-        squeeze(advs, full - right);
+    // A mark that could hang is rather squeezed in whole. One that can't goes without its room.
+    if squeezes && (if geom.legacy { near && (hangs || !closing) } else { hangs && centred }) && over_all <= spaces + total + EPS {
+        squeeze(advs, over_all);
         return Some((past_spaces(), 0));
     }
     if squeezes {
@@ -814,13 +840,19 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
         let left = right - x + width(stop..line.end);
         let stretch = left / (stop - from).max(1) as f32;
         // (Spaces that are enough are left to the line's other rules.)
-        let fits = if geom.legacy { near && over <= spaces + total + EPS } else { over > spaces && over <= total + EPS && over <= marks * stretch * 33.0 };
-        if fits {
+        let fits = |over: f32| if geom.legacy { near && over <= spaces + total + EPS } else { over > spaces && over <= total + EPS && over <= marks * stretch * 33.0 };
+        if fits(over) {
             squeeze(advs, over);
             return Some((past_spaces(), units_of(half)));
         }
+        // The mark hangs past the edge whole, and the line is still squeezed for the rest.
+        let over = full - in_points(advs[last]) - right;
+        if hangs && closing && fits(over) {
+            let hung = advs[last];
+            squeeze(advs, over);
+            return Some((past_spaces(), hung));
+        }
     }
-    // The mark hangs past the edge whole.
     let over = full - in_points(advs[last]) - right;
     if hangs && over <= EPS + if closing && !(geom.legacy && squeezes) { 0.0 } else { spaces } {
         squeeze(advs, over.max(0.0));
@@ -1456,7 +1488,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += whole_units(add);
                 }
-            } else if align == Align::Justify && ((!seg_is_last || hung.is_some()) && (!broken || shift_return_justify) && free != 0 || packed)
+            // (Before Word 2013 a mark hanging past a line aligned left justifies it, measured.)
+            } else if (align == Align::Justify || geom.legacy && align == Align::Left && hung.is_some_and(|h| h > 0)) && ((!seg_is_last || hung.is_some()) && (!broken || shift_return_justify) && free != 0 || packed)
                 || tighten
             {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
@@ -2476,6 +2509,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             let rtl = cl[..=k].iter().rfind(|c| !shaped.text[c.start as usize..].starts_with('\u{AD}')).is_some_and(|c| c.is_rtl());
             leaders.extend((w > 0.0).then(|| TabLeaderPlace {
                 line: li as u32,
+                at: cl[k].end,
                 x: if rtl { xs[k] - w } else { xs[k] + advs[k] },
                 w,
                 style,
@@ -2501,7 +2535,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 frags.extend(cur.take());
                 let w = advs[k] - c.adv;
                 for x in crate::kashida::tatweels(&shaped.styles[c.style as usize], w) {
-                    leaders.push(TabLeaderPlace { line: li as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
+                    leaders.push(TabLeaderPlace { line: li as u32, at: c.start, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
                 }
             }
             // Keep the next glyph at the clamped origin instead of letting
@@ -2539,7 +2573,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     },
                 ).max(1);
                 let gap = Some(([xs[k], xs[k] + advs[k]], adv, pitch));
-                let mut place = TabLeaderPlace { line: li as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
+                let mut place = TabLeaderPlace { line: li as u32, at: c.start, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
                 let (x, text, extra) = place.on_page(0.0);
                 if !text.is_empty() {
                     place.x = x;
@@ -2572,7 +2606,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     words.parts += 1;
                     last.w = xs[k] + advs[k] - last.x;
                 } else {
-                    objs.push(ObjPlace { line: li as u32, index: o, field_words: None, x: xs[k], w: advs[k], rise });
+                    objs.push(ObjPlace { line: li as u32, at: c.start, index: o, field_words: None, x: xs[k], w: advs[k], rise });
                 }
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).

@@ -3277,6 +3277,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
     let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|i| fonts.get(i as usize).map(|f| FontRef::Name(f.as_str().into())));
     default_chars.fonts = Fonts { ascii, east_asia, h_ansi, cs };
+    // FibRgW97.lidFE, which its marks go by if their text has no language of its own.
+    if csw >= 14 {
+        default_chars.east_asian_lang = crate::languages::tag(u16_at(&word, 0x3C)).filter(|t| ["zh", "ja", "ko"].contains(&&t[..2])).map(Into::into);
+    }
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
     for (i, d) in std_defs.iter().enumerate() {

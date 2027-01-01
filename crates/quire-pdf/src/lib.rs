@@ -20,7 +20,7 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 use placed::PlacedGlyph;
 use quire_layout::math::Piece;
 use quire_layout::print::{Advances, Bar, PrintedLine, Printer};
-use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
+use quire_layout::{DocLayout, DrawStyle, Engine, Frag, Item, ObjBox, ObjPlace, ParaPlace, Relief, TabLeaderPlace};
 use quire_layout::geom::{Contour, Curve};
 use quire_model::{Document as Doc, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
@@ -87,6 +87,13 @@ fn pdf_widths(f: &parley::FontData, st: &DrawStyle) -> Option<Arc<[u16]>> {
         }
     }
     Some(widths.into())
+}
+
+/// What a line has, to draw in the order of its text.
+enum OnLine<'a> {
+    Leader(&'a TabLeaderPlace),
+    Text(&'a Frag),
+    Object(&'a ObjPlace),
 }
 
 /// A paragraph's characters on a page, for where Word cuts its text operations.
@@ -909,24 +916,6 @@ impl Ctx<'_> {
                     fill_rect(s, x, y, w, h, c);
                 }
             }
-            // Tab leaders go before the text; a hyphen ending the line after it, so text
-            // extraction and copying read "hyphen-" rather than "hyphen -".
-            let text_end = pl.frags.iter().filter(|f| f.line as usize == li).map(|f| f.x + f.w).fold(f32::MIN, f32::max);
-            let (after, before): (Vec<_>, Vec<_>) = pl.leaders.iter().filter(|ld| ld.line as usize == li).partition(|ld| ld.leader == quire_model::TabLeader::Hyphen && &*ld.text == "-" && ld.x >= text_end - 0.01);
-            for ld in &before {
-                let mut st = sh.styles[ld.style as usize].clone();
-                let (x, t, extra) = ld.on_page(pp.x);
-                if !self.turned && let Some(pitch) = ld.pitch() {
-                    // Word prints leaders 32 characters at a time, even if their grid pitch
-                    // equals the font advance (`docs/research/word-text.md`).
-                    let starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
-                    if self.placed_text(s, &t, &st, pp.printed_x(x, false), baseline, Advances::Step(pitch), &starts) {
-                        continue;
-                    }
-                }
-                st.letter_spacing += extra / st.scale_x;
-                self.text(s, &t, &st, pp.printed_x(x, self.turned), baseline);
-            }
             let printed = printer.as_mut().map(|(p, _)| p.line(li));
             let marked = printed.as_ref().map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
             if let Some(p) = &printed {
@@ -937,7 +926,27 @@ impl Ctx<'_> {
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
                 draw_halo(s, &halo, pp.x, baseline);
             }
-            for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+            // (Unless it was placed with its line.)
+            let hyphen = printed.as_ref().is_some_and(|p| p.glyphs.last().is_some_and(|g| g.cluster as usize == sh.clusters.len()));
+            // Word writes a line in the order of its text, with fields, note numbers and leaders at
+            // their places in it (read from its PDFs). It's also how the text is copied.
+            let mut pieces: Vec<(u32, OnLine)> = (pl.leaders.iter().filter(|l| l.line as usize == li && !(hyphen && l.ends_line())).map(|l| (l.at, OnLine::Leader(l))))
+                .chain(pl.frags.iter().filter(|f| f.line as usize == li).map(|f| (f.bytes.start, OnLine::Text(f))))
+                .chain(pl.objs.iter().filter(|o| o.line as usize == li).map(|o| (o.at, OnLine::Object(o))))
+                .collect();
+            pieces.sort_by_key(|p| p.0);
+            for (_, piece) in pieces {
+                let f = match piece {
+                    OnLine::Text(f) => f,
+                    OnLine::Leader(l) => {
+                        self.leader(s, pp, l, baseline);
+                        continue;
+                    }
+                    OnLine::Object(o) => {
+                        self.object(s, pp, o, printed.as_ref(), baseline);
+                        continue;
+                    }
+                };
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
                 let x = pp.printed_x(f.x, self.turned);
@@ -993,75 +1002,89 @@ impl Ctx<'_> {
             if let Some(p) = &printed {
                 pp.rules(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
             }
-            // (Unless it was placed with its line.)
-            let hyphen = printed.as_ref().is_some_and(|p| p.glyphs.last().is_some_and(|g| g.cluster as usize == sh.clusters.len()));
-            for ld in after.iter().filter(|_| !hyphen) {
-                let st = sh.styles[ld.style as usize].clone();
-                self.text(s, "-", &st, pp.x + ld.x, baseline);
+        }
+    }
+
+    /// A tab's leader, or the hyphen ending a line.
+    fn leader(&mut self, s: &mut Surface, pp: &ParaPlace, l: &TabLeaderPlace, baseline: f32) {
+        let mut st = pp.layout.shaped.styles[l.style as usize].clone();
+        let (x, t, extra) = l.on_page(pp.x);
+        if !self.turned && let Some(pitch) = l.pitch() {
+            // Word prints leaders 32 characters at a time, even if their grid pitch
+            // equals the font advance (`docs/research/word-text.md`).
+            let starts: Vec<usize> = (0..t.chars().count()).step_by(32).collect();
+            if self.placed_text(s, &t, &st, pp.printed_x(x, false), baseline, Advances::Step(pitch), &starts) {
+                return;
             }
-            for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-                let baseline = baseline - o.rise;
-                match sh.objects.get(o.index as usize) {
-                    Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
-                        let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { continue };
-                        let (media, adjust) = (media.clone(), *adjust);
-                        let clipped = cut.and_then(|[left, top, right, bottom]| Rect::from_ltrb(left, top, right.max(left + 0.01), bottom)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
-                        if let Some(c) = &clipped { s.push_clip_path(c, &FillRule::NonZero); }
-                        self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
-                        if clipped.is_some() { s.pop(); }
-                    }
-                    Some(ObjBox::Text { text, style, .. }) => {
-                        let st = sh.styles[*style as usize].clone();
-                        let x = pp.text_object_x(printed.as_ref(), o.index, o.x);
-                        let advances = ParaPlace::field_advances(printed.as_ref(), o);
-                        let words = o.field_words.as_ref().map_or(&**text, |w| &w.text);
-                        // (Word cuts a field's result as it does ordinary text.)
-                        let chars: Vec<char> = words.chars().collect();
-                        let starts = quire_place::pdf::operations(&chars, 0..chars.len(), &[0], !pl.geom.legacy, |_| false);
-                        if self.turned || !self.placed_text(s, words, &st, x, baseline, Advances::Each(&advances), &starts) {
-                            self.text_across(s, words, &st, x, baseline, None);
+        }
+        st.letter_spacing += extra / st.scale_x;
+        self.text(s, &t, &st, pp.printed_x(x, self.turned), baseline);
+    }
+
+    /// What stands on a line as one letter: a picture, a field's result, a formula.
+    fn object(&mut self, s: &mut Surface, pp: &ParaPlace, o: &ObjPlace, printed: Option<&PrintedLine>, baseline: f32) {
+        let pl = &pp.layout;
+        let sh = &pl.shaped;
+        let baseline = baseline - o.rise;
+        match sh.objects.get(o.index as usize) {
+            Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
+                let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { return };
+                let (media, adjust) = (media.clone(), *adjust);
+                let clipped = cut.and_then(|[left, top, right, bottom]| Rect::from_ltrb(left, top, right.max(left + 0.01), bottom)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
+                if let Some(c) = &clipped { s.push_clip_path(c, &FillRule::NonZero); }
+                self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
+                if clipped.is_some() { s.pop(); }
+            }
+            Some(ObjBox::Text { text, style, .. }) => {
+                let st = sh.styles[*style as usize].clone();
+                let x = pp.text_object_x(printed, o.index, o.x);
+                let advances = ParaPlace::field_advances(printed, o);
+                let words = o.field_words.as_ref().map_or(&**text, |w| &w.text);
+                // (Word cuts a field's result as it does ordinary text.)
+                let chars: Vec<char> = words.chars().collect();
+                let starts = quire_place::pdf::operations(&chars, 0..chars.len(), &[0], !pl.geom.legacy, |_| false);
+                if self.turned || !self.placed_text(s, words, &st, x, baseline, Advances::Each(&advances), &starts) {
+                    self.text_across(s, words, &st, x, baseline, None);
+                }
+            }
+            Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
+                let ruby = matches!(sh.objects.get(o.index as usize), Some(ObjBox::Ruby { .. }));
+                let x0 = pp.x + o.x;
+                let mut ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
+                for (px, py, piece) in parts.iter() {
+                    let (x, y) = (x0 + px, baseline + py);
+                    match piece {
+                        Piece::Text(t, st) => {
+                            let (t, st) = (t.to_string(), st.clone());
+                            if ruby {
+                                self.text(s, &t, &st, x, y);
+                            } else {
+                                self.text_across(s, &t, &st, x, y, None);
+                            }
                         }
-                    }
-                    Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
-                        let ruby = matches!(sh.objects.get(o.index as usize), Some(ObjBox::Ruby { .. }));
-                        let x0 = pp.x + o.x;
-                        let mut ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
-                        for (px, py, piece) in parts.iter() {
-                            let (x, y) = (x0 + px, baseline + py);
-                            match piece {
-                                Piece::Text(t, st) => {
-                                    let (t, st) = (t.to_string(), st.clone());
-                                    if ruby {
-                                        self.text(s, &t, &st, x, y);
-                                    } else {
-                                        self.text_across(s, &t, &st, x, y, None);
-                                    }
+                        Piece::Ink(c) => ink = *c,
+                        Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
+                        Piece::Fill(pts) => draw_poly(s, pdf_page_h(s, self.page.1), [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
+                        Piece::Line(pts, w) => {
+                            let mut pb = PathBuilder::new();
+                            for (i, p) in pts.iter().enumerate() {
+                                if i == 0 {
+                                    pb.move_to(x + p[0], y + p[1]);
+                                } else {
+                                    pb.line_to(x + p[0], y + p[1]);
                                 }
-                                Piece::Ink(c) => ink = *c,
-                                Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
-                                Piece::Fill(pts) => draw_poly(s, pdf_page_h(s, self.page.1), [x, y], pts, &[], true, Some(ink.0 << 8 | 0xFF), None),
-                                Piece::Line(pts, w) => {
-                                    let mut pb = PathBuilder::new();
-                                    for (i, p) in pts.iter().enumerate() {
-                                        if i == 0 {
-                                            pb.move_to(x + p[0], y + p[1]);
-                                        } else {
-                                            pb.line_to(x + p[0], y + p[1]);
-                                        }
-                                    }
-                                    if let Some(path) = pb.finish() {
-                                        s.set_fill(None);
-                                        s.set_stroke(Some(Stroke { paint: color(ink), width: w.max(0.3), ..Default::default() }));
-                                        s.draw_path(&path);
-                                        s.set_stroke(None);
-                                    }
-                                }
+                            }
+                            if let Some(path) = pb.finish() {
+                                s.set_fill(None);
+                                s.set_stroke(Some(Stroke { paint: color(ink), width: w.max(0.3), ..Default::default() }));
+                                s.draw_path(&path);
+                                s.set_stroke(None);
                             }
                         }
                     }
-                    _ => {}
                 }
             }
+            _ => {}
         }
     }
 
