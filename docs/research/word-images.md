@@ -66,6 +66,19 @@ Build in this order: geometry → horizontal placement & advance → vertical li
   5. **`exact`:** ignores metrics (`1/5` of height in `1/4096 pt`, floored, below baseline).
   6. **Image matrix `y`:** anchored to exact post-spacing baseline `base_pt = pdf_h - (top_dots + box.before + box.asc) * 0.12`; `top_pt = base_pt + H/20 + trunc(effB/635)/20`; `y_pt = top_pt - rendered_h`.
 
+### 1.3a In-line pictures from VML and DOC files · *built*
+- **Size:** Word keeps the picture's own size in whole twips and a scale in thousandths. For VML the own size is the object's `dxaOrig` and `dyaOrig`, otherwise the file's pixels at its dpi (96 without one), less the crop. The scale is the style's size over it, to the nearest thousandth. A DOC file stores both.
+- **Nothing is cut to twips:** the exact product takes its room on the line and is drawn, rounded to whole dots. 2677.5 twips give 1116 dots.
+- **Evidence:** read off Word's PDFs of real documents. VML: 31 of 34 sizes. Against cutting to twips (17 documents closer by over 5 pt) and rounding to them (25), the exact height got none worse.
+- **Sideways** it starts where the printer is, as a letter would: the line's start in whole dots, then the printed text before it or its share of the room. The room is whole dots less the picture's width in dots, and half a dot is cut when it's centred: 590 + (3700 − 3463) / 2 = 708. Of 425 pictures (without one document that repeats one 307 times) 414 left and 411 right edges are right, 374 and 326 before.
+- **Open:** a picture wider than 16 bits of twips (`ba12f8096f24`, 3069 pixels) keeps the style's width. Two heights are wrong: an EMF's in `tdf91122` and `e13e60c03d61` (2791 twips, the style says 2797).
+- Floating VML pictures take the style's size to the nearest twip.
+
+### 1.3b Pictures in text boxes are cut at the sides · *built*
+- An in-line DrawingML picture in a text box is cut at both sides of the room for the text, each rounded to a whole dot: 2398.75 gives 2399, 1452.92 gives 1453. All 11 pictures in Word's PDFs that reach a side are cut so, also by less than a dot.
+- Body text, headers and footers don't cut at the column (32 pictures go past it uncut, three of them in cells).
+- **Not built:** cells cut at 4652 dots with the text ending at 4609.17 (`9da68b8900ce`), and at 1768 from 1768.33 (`tdf81345`). Between columns Word cuts halfway: 2550 between 2502.5 and 2597.08 (`48c3c7417255`).
+
 ### 1.4 Picture crops (`a:srcRect`) · *confirmed*
 - **Functions:** `predict.py:parse_drawing`, `layout.py:crop_rect`, `predict.py:_keep_pic`
 - **Lab checks:** `r2cropm15` (66/66), `r2crop2m15/14/12/11` (21/21 each), `r2cropxf` (5/6)

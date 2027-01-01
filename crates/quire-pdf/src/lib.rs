@@ -1026,7 +1026,7 @@ impl Ctx<'_> {
                     Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
                         let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { continue };
                         let (media, adjust) = (media.clone(), *adjust);
-                        let clipped = cut.and_then(|[top, bottom]| Rect::from_ltrb(ix, top, ix + iw.max(0.01), bottom)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
+                        let clipped = cut.and_then(|[left, top, right, bottom]| Rect::from_ltrb(left, top, right.max(left + 0.01), bottom)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
                         if let Some(c) = &clipped { s.push_clip_path(c, &FillRule::NonZero); }
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                         if clipped.is_some() { s.pop(); }

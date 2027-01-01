@@ -625,13 +625,13 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, turned: bool, k: f32, out: &mut Ve
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { media, crop, adjust, floating: false, .. }) => {
                     let Some(([ix, iy, iw, ih], cut)) = pp.inline_picture(o) else { continue };
-                    let [top, bottom] = cut.unwrap_or([iy, iy + ih]);
-                    let y_rel = iy - top;
+                    let [left, top, right, bottom] = cut.unwrap_or([ix, iy, ix + iw, iy + ih]);
+                    let (x_rel, y_rel) = (ix - left, iy - top);
                     let mut els = Vec::new();
-                    picture_shadow_els(host, media, *crop, adjust, 0.0, y_rel, iw, ih, k, &mut els);
-                    els.push(turned_image_el(host, media, 0.0, y_rel, iw, ih, *crop, adjust, k));
-                    els.extend(picture_outline_el(adjust, 0.0, y_rel, iw, ih, k));
-                    let frame = el().absolute(ix * k, top * k).size((iw * k).max(0.1), ((bottom - top) * k).max(0.1));
+                    picture_shadow_els(host, media, *crop, adjust, x_rel, y_rel, iw, ih, k, &mut els);
+                    els.push(turned_image_el(host, media, x_rel, y_rel, iw, ih, *crop, adjust, k));
+                    els.extend(picture_outline_el(adjust, x_rel, y_rel, iw, ih, k));
+                    let frame = el().absolute(left * k, top * k).size(((right - left) * k).max(0.1), ((bottom - top) * k).max(0.1));
                     images.push(if cut.is_some() { frame.clip_soft(0.0) } else { frame }.children(els).inert());
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {

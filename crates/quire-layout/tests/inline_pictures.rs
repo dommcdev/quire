@@ -91,16 +91,25 @@ fn floating_picture_fits_xfrm_and_rounds_signed_effects() {
 }
 
 /// The drawn frame (left, top, right, bottom) of a picture alone in the first line, and its cut.
-fn drawn_alone(img: Image, margin: [i32; 2]) -> ([f32; 4], Option<[f32; 2]>) {
+fn drawn_alone(img: Image, margin: [i32; 2]) -> ([f32; 4], Option<[f32; 4]>) {
+    drawn(img, margin, None, Story::Body)
+}
+
+/// In a column of `column` twips and centred there, if given, as part of `story`.
+fn drawn(img: Image, margin: [i32; 2], column: Option<i32>, story: Story) -> ([f32; 4], Option<[f32; 4]>) {
     let mut p = Paragraph::new("", Default::default());
     (p.props.space_before, p.props.space_after) = (Some(0), Some(0));
+    p.props.align = column.map(|_| Align::Center);
     p.insert_object(0, Inline::Image(img), &Default::default());
     let mut doc = Document::default();
     doc.body = vec![Block::para(p)];
     let section = Arc::make_mut(&mut doc.final_section);
+    section.margin_right = column.map_or(section.margin_right, |w| section.page_w - margin[0] - w);
     (section.margin_left, section.margin_top) = (margin[0], margin[1]);
     let layout = Engine::new().layout(&doc);
     let Item::Para(pp) = &layout.pages[0].items[0] else { panic!("expected paragraph") };
+    let mut pp = pp.clone();
+    pp.story = story;
     let ([x, y, w, h], cut) = pp.inline_picture(&pp.layout.objs[0]).unwrap();
     ([x, y, x + w, y + h], cut)
 }
@@ -117,11 +126,37 @@ fn old_pictures_are_printed_on_whole_dots() {
     let (frame, cut) = drawn_alone(img, [3341, 2400]);
     near(&frame, &[167.05, 120.0, 252.6, 214.55]);
     assert_eq!(cut, None);
+    // 7500 × 4980 twips at 357 and 422 thousandths: 2677.5 twips are 1116 dots, not the 1115 of 2677.
+    let mut img = base_image(1_700_213, 1_334_516, [0; 2], [0; 4]);
+    img.adjust.vml = true;
+    let ([x0, _, x1, _], _) = drawn_alone(img, [2040, 2400]);
+    near(&[x0, x1], &[102.0, 235.9]);
+}
+
+#[test]
+fn old_pictures_start_where_the_printer_is() {
+    // A real DOC file: 3463.33 dots centred in 3700 from 590.42 are at 590 + 118 dots in Word, not at
+    // the 709 of their exact place.
+    let mut img = base_image(8312 * 635, 635_000, [0; 2], [0; 4]);
+    img.adjust.vml = true;
+    let ([x0, _, x1, _], _) = drawn(img, [1417, 2400], Some(8880), Story::Body);
+    near(&[x0, x1], &[84.95, 500.5]);
 }
 
 #[test]
 fn line_cuts_a_picture_at_whole_dots() {
     // A real document: Word cuts a picture that starts at about 76.29 pt off at 76.32 pt.
     let (_, cut) = drawn_alone(base_image(1140460, 824089, [1146258, 828279], [0, 0, 2540, 0]), [1417, 1526]);
-    near(&cut.unwrap()[..1], &[76.32]);
+    near(&cut.unwrap()[1..2], &[76.32]);
+}
+
+#[test]
+fn a_text_box_cuts_its_pictures_at_its_sides() {
+    // `n792778`: boxes of 2623 twips from 43.2 pt, with a picture that reaches past them. Word cuts it
+    // at 174.36 pt, 1453 dots. In the body it isn't cut.
+    let img = || base_image(1_662_430, 1_520_190, [0; 2], [19_050, 0, 0, 0]);
+    for (story, right) in [(Story::Comment(u32::MAX), 174.36), (Story::Body, 175.6)] {
+        let (frame, cut) = drawn(img(), [864, 2400], Some(2623), story);
+        near(&[frame[2], cut.unwrap()[2]], &[frame[0] + 130.9, right + frame[0] - 44.7]);
+    }
 }

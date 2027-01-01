@@ -1557,8 +1557,9 @@ impl Pictures<'_> {
         if shapes.first().is_some_and(|s| s.pib.is_none() && !s.art.text.is_empty()) {
             return None;
         }
-        let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
-        let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
+        // Word draws the exact product, not whole twips of it (measured in Word).
+        let size = |goal: i64, scale: i64| ((goal * scale * 635 + 500) / 1000).max(635);
+        let (cx, cy) = (size(goal_w - crop[0] - crop[2], mx), size(goal_h - crop[1] - crop[3], my));
         let media = self.add(format!("fc:{fc}"), &blip);
         let frac = |c: i64, goal: i64| if goal > 0 { crop_share(c as f64, goal as f64) } else { 0.0 };
         let crop = match shapes.first() {
@@ -1578,7 +1579,7 @@ impl Pictures<'_> {
         if let Some(s) = shapes.first() {
             (adjust.rot, adjust.flip_h, adjust.flip_v) = (s.turn(), s.flip_h, s.flip_v);
         }
-        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), xfrm: [0, 0], effect, alt: None, crop, adjust, anchor: None, source_xml: None })
+        Some(Image { media, cx, cy, xfrm: [0, 0], effect, alt: None, crop, adjust, anchor: None, source_xml: None })
     }
 
     /// The picture kept with the in-line OLE object `id`, as Word 95 and older files have them.
@@ -1586,10 +1587,10 @@ impl Pictures<'_> {
         let (blip, pic) = self.objects.get(&id)?;
         let v = |k: usize| u32_at(pic, k * 4) as i32 as i64;
         // Its size in twips, its scale in thousandths, and what's cut off it.
-        let size = |k: usize| ((v(5 + k) - v(13 + k) - v(15 + k)) * v(11 + k).max(1) / 1000).max(1) as i32;
+        let size = |k: usize| (((v(5 + k) - v(13 + k) - v(15 + k)) * v(11 + k).max(1) * 635 + 500) / 1000).max(635);
         let crop = [0, 1, 2, 3].map(|k| if v(5 + k % 2) > 0 { crop_share(v(13 + k) as f64, v(5 + k % 2) as f64) } else { 0.0 });
         let media = self.add(format!("ole:{id}"), blip);
-        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: None, crop, adjust: ImageAdjust { vml: true, ..Default::default() }, anchor: None, source_xml: None })
+        Some(Image { media, cx: size(0), cy: size(1), xfrm: [0, 0], effect: [0, 0, 0, 0], alt: None, crop, adjust: ImageAdjust { vml: true, ..Default::default() }, anchor: None, source_xml: None })
     }
 
     /// The WordArt whose `PICF` starts at `fc` in the Data stream.
