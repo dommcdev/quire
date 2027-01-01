@@ -332,6 +332,7 @@ below are the gaps as placed: a frame stored at `w:x="1441"` leaves a 1440-twip 
   modes and in mode 15 alike (its exact least gap wasn't measured: the table's own
   edges move with the mode, so a stored 480 twips holding none and 540 holding
   text in an old mode isn't a clean width).
+- **Two frames in old modes** (1 January 2027, random text beside two frames in mode 14, `gr14b`): when the paragraph before the frames wraps around the second frame, the first frame stays where it was first put, against the paragraph as laid out without the second frame; it doesn't move down with the paragraph's extra line. From Word 2013 it moves with the text. Lines right 924 → 949 of 995, documents wholly right 12 → 13 of 14; mode 15 unchanged. Not checked: three or more frames, or a frame before a picture that makes the text wrap.
 - Not checked: a frame inside a table cell (the probe's table width wasn't what it
   was meant to be), a floating table or a tight/through picture splitting a frame
   gap, and drop caps. A negative `hSpace` or `vSpace` is no space.
