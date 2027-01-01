@@ -16,8 +16,10 @@ use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 fn measured(c: char) -> bool {
     // The Latin ligatures U+FB00 to U+FB06 are ordinary letters of the line too: in
     // ec02bf643317 Word places the whole line containing `ﬀ` on dots, as it does the
-    // lines without one.
-    matches!(c, ' '..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2002}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}' | '\u{FB00}'..='\u{FB06}')
+    // lines without one. The same holds for the IPA letters U+0250 to U+02AF
+    // (`˂` in 24b9bcfe8fd5) and the narrow no-break space U+202F (e6b53978e305):
+    // one such letter otherwise leaves its whole piece at exact advances.
+    matches!(c, ' '..='\u{2AF}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}' | '\u{2002}' | '\u{2010}'..='\u{2027}' | '\u{202F}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{214F}' | '\u{FB00}'..='\u{FB06}')
         && c != '\u{AD}'
 }
 
