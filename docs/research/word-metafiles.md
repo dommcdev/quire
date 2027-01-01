@@ -120,3 +120,9 @@ So after WMF, the worth-building list is bitmaps, opaque text and turned text; p
   A non-empty rectangle is filled in the background colour (`EMR_SETBKCOLOR`, white by
   default); that case is not in the corpus and is not measured against Word. Text in an opaque
   background *mode* still stays a picture.
+- **`EMR_STRETCHDIBITS`** copying a whole uncompressed 24- or 32-bit bitmap (`SRCCOPY`,
+  RGB colours) is drawn as an image in the form at its destination rectangle, rows from the
+  bottom for a positive height. Word puts the bitmap in the form at its own size: 312 by 703
+  in `tdf109137`, whose destination is the whole frame. Cropped, paletted, compressed or
+  other-raster-operation bitmaps stay pictures; the alpha byte of a 32-bit bitmap is not
+  checked.

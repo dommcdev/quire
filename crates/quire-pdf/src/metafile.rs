@@ -576,10 +576,53 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 }
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Image { at, pixels } });
             }
+            81 => {
+                // `EMR_STRETCHDIBITS`: a whole bitmap copied to its rectangle (7 files in the
+                // corpus have this as their only uncovered record; Word puts the bitmap in the
+                // form at its own size, 312 by 703 in `tdf109137`).
+                if !dc.copies || n(15)? != 0xCC_0020u32 as i32 || n(14)? != 0 {
+                    return None;
+                }
+                let [x, y, w, h] = [n(4)?, n(5)?, n(16)?, n(17)?].map(f64::from);
+                let at = grid.area(dc.area([x, y, x + w, y + h])?);
+                let (bmi, bits) = (part(r, u32_at(r, 48)? as usize, u32_at(r, 52)? as usize)?, part(r, u32_at(r, 56)? as usize, u32_at(r, 60)? as usize)?);
+                let src = [n(6)?, n(7)?, n(8)?, n(9)?];
+                let pixels = dib(bmi, bits, src)?;
+                if at[2] <= at[0] || at[3] <= at[1] {
+                    return None;
+                }
+                ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Image { at, pixels } });
+            }
             _ => return None,
         }
     }
     Some(ops)
+}
+
+/// A whole uncompressed 24- or 32-bit bitmap, as `StretchDIBits` copies it: rows from the
+/// bottom unless the height is negative. Every length is checked; anything else stays a picture.
+fn dib(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
+    let (w, h) = (i32_at(bmi, 4)?, i32_at(bmi, 8)?);
+    let bpp = u32_at(bmi, 12)? >> 16;
+    if u32_at(bmi, 0)? < 40 || u32_at(bmi, 16)? != 0 || w <= 0 || h == 0 || src != [0, 0, w, h.abs()] || !matches!(bpp, 24 | 32) {
+        return None;
+    }
+    let (w, rows) = (w as usize, h.unsigned_abs() as usize);
+    if w.checked_mul(rows)? > 16_000_000 {
+        return None;
+    }
+    let stride = (w * bpp as usize).div_ceil(32) * 4;
+    let bits = part(bits, 0, stride.checked_mul(rows)?)?;
+    let bytes = (bpp / 8) as usize;
+    // Image rows go up from the bottom of the box: a positive height's rows already do.
+    let mut rgb = Vec::with_capacity(w * rows * 3);
+    for row in 0..rows {
+        let from = if h > 0 { row } else { rows - 1 - row };
+        for px in bits[from * stride..from * stride + w * bytes].chunks_exact(bytes) {
+            rgb.extend([px[2], px[1], px[0]]);
+        }
+    }
+    Some(Pixels { size: (w as u32, rows as u32), rgb, alpha: None })
 }
 
 /// A pen's width in units of the grid, and whether it is geometric. A cosmetic pen is a pixel
@@ -1140,6 +1183,23 @@ mod tests {
         assert_eq!(color, Rgb(0xFF_0000));
         assert_eq!(at[0], 0);
         assert!(matches!(text.what, What::Text(_)));
+    }
+
+
+    #[test]
+    fn stretch_dibits_copies_a_whole_bitmap() {
+        // `tdf109137`: a 312 by 703, 24-bit bitmap copied whole; here 2 by 2, rows padded to
+        // 8 bytes, the bottom row first in the file.
+        let bmi = [40, 2, 2, 1 | 24 << 16, 0, 16, 0, 0, 0, 0];
+        let bits = [0x0000FF, 0x00FF00, 0xFF0000, 0xFFFFFF];
+        let mut data = vec![0, 0, 1, 1, 0, 0, 0, 0, 2, 2, 80, 40, 120, 16, 0, 0xCC_0020u32 as i32, 2, 2];
+        data.extend(bmi);
+        data.extend(bits);
+        let d = read(&emf([1000, 1000], [100, 100, 25, 25], &[record(81, &data)])).unwrap();
+        let [Op { what: What::Image { pixels, .. }, .. }] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        assert_eq!(pixels.size, (2, 2));
+        // Bottom row (red, green) first, then the top row (blue, white), as red-green-blue.
+        assert_eq!(pixels.rgb, [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
     }
 
 
