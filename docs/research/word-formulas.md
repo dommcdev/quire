@@ -1,0 +1,37 @@
+# Formulas (Office Math)
+
+Rules measured in Word, mostly at 12 pt in Cambria Math, with small synthetic
+documents printed in Word (`nary-forms`, `frac-forms`, `delim-forms`,
+`delim-heights`, `advances`, `script-forms`, `bar-sizes`, `corr`) and checked
+against Word's stored PDFs of the corpus documents in issue #22. One printer
+dot is 0.12 pt.
+
+## Italic correction before a binary operator
+
+A letter's italic correction is kept before a binary operator, as before a
+relation or a closing fence; it is dropped only before a letter or digit.
+In `corr` at 12 pt, Word's 𝑥 in 𝑥+𝑦 advances 9.48 pt and in 𝑥×𝑦 9.48 pt:
+the letter's advance, its italic correction and the 4/18 em binary gap
+together. Quire dropped the correction there, so 𝑥 in the radical of
+`math-rad` and the sum of `math-nary` advanced 9.0 pt where Word has 9.36.
+Not checked: corrections before unary signs and punctuation at other sizes.
+
+## Fence height
+
+Word's bracket around a 2-row matrix at 12 pt is the 1.641 em form (ink
+19.6 pt tall in `delim-forms`), which Quire already chose. Sizing the fence
+by the enclosed box's ascent and descent instead chose 2.524 em and made
+six corpus documents worse in compare, so that was dropped. Excluding the
+fence from the line's height also made documents worse (`math-d`'s baseline
+moved), so that was dropped too. Not checked: assembled fences for 3- and
+4-row matrices, which Word builds from pieces, and fences drawn as glyphs
+rather than shapes.
+
+## Bars on printer dots
+
+The bars of fractions and roots and over/under bars are printed with their
+edges on whole 600 dpi dots, each edge rounded separately. At 12 pt Word's
+fraction, radical and over bars are all 0.84 pt (7 dots) thick in
+`bar-sizes` and the corpus documents; Quire drew the exact 0.78 pt
+(6.5 dots). Not checked: bars on turned pages, which keep exact edges, and
+bar widths, which follow the enclosed box.
