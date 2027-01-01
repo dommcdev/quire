@@ -594,11 +594,11 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 /// above, through the gap between them). Beside a wrapped object they end at its edge, with no
 /// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: Option<f32>, exact_frame: bool, grid: (f32, f32), join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
     let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
-        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid_x, join, before_after, out);
+        return decor_box(pl, lines, FREE, x, [top, bottom], [first, last], framed, exact_frame, grid, join, before_after, out);
     }
     // The part with a line's first text, and others with more of it.
     let parts = |l: &crate::LineBox| {
@@ -619,18 +619,18 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
         // Nor are they above a line that went below an object.
         if l.gap > 0.0 && !(k == 0 && dropped) {
             if k > 0 && start.0 < y {
-                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid_x, join, before_after, out);
+                decor_box(pl, start_line..li, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, exact_frame, grid, join, before_after, out);
             }
             start = (y + l.gap, k == 0);
             start_line = li;
         }
         for &part in parts(l).iter().skip(1) {
-            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid_x, join, before_after, out);
+            decor_box(pl, li..li + 1, part, x, [y + l.gap, below], [false; 2], framed, exact_frame, grid, join, before_after, out);
         }
         let end = k + 1 == chunk.len();
         if end || main(&chunk[k + 1]) != main(l) {
             let to = if end { bottom } else { below };
-            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid_x, join, before_after, out);
+            decor_box(pl, start_line..li + 1, main(l), x, [start.0, to], [first && start.1, last && end], framed, exact_frame, grid, join, before_after, out);
             start = (to, false);
             start_line = li + 1;
         }
@@ -665,10 +665,13 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
-    // Header and footer paragraphs lay out at x=0 and are moved to the margin later;
-    // snap their horizontal edges at the final page x, then store the local x back.
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: Option<f32>, exact_frame: bool, grid: (f32, f32), join: &BorderJoin, before_after: [f32; 2], out: &mut Vec<Item>) {
+    // Header and footer paragraphs lay out at (0, 0) and are moved to the margin and
+    // header/footer top later; snap their edges at the final page place, then store
+    // the local place back.
+    let (grid_x, grid_y) = grid;
     let x = x + grid_x;
+    let (top, bottom) = (top + grid_y, bottom + grid_y);
     let first_new = out.len();
     let g = &pl.geom;
     // A hanging first line (and its label) sits inside the box (Word).
@@ -708,22 +711,57 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let top = quire_place::from_points(top - before);
         parts.highlight(top, parts.baseline(top, after), after).0
     };
-    // The border box's top rounds with the line's baseline parts, border room
-    // included; shading's top does not (measured in Word).
-    let box_text_top = if !first || join.joined || join.gap_above != 0.0 {
-        text_top
-    } else {
+    // A top border hangs from the first line's highlight top, with the
+    // border's room counted in the space before: the space above the text
+    // and any lead from "at least" spacing round together in whole dots
+    // from the exact start, capped at the printed baseline less the ascent
+    // without the lead, and the border sits its gap and thickness above
+    // that. The lead itself is above the border, not inside it (measured
+    // in Word: all 180 top borders in the reviewer's random documents,
+    // modes 15 and 14, line spacing 220-360 and "at least" 330, exact;
+    // the earlier printed-box inset put "at least" borders up to 61 dots
+    // too high and five others a dot too high).
+    let box_text_top = {
+        let after = quire_place::from_points(if pl.lines.len() == 1 { before_after[1] } else { 0.0 });
         let parts = quire_place::LineBox { before: quire_place::from_points(before_after[0]), ..parts };
-        let base = parts.baseline(quire_place::from_points(top - before_after[0]), quire_place::from_points(if last && lines.len() == 1 { before_after[1] } else { 0.0 }));
-        base - quire_place::dots(parts.ascent - parts.lead)
+        let top = quire_place::from_points(top - before_after[0]);
+        // The highlight top, without its one-dot shortening when nothing
+        // follows the line: a border does not take that (measured in Word:
+        // a preceding paragraph's space after stepped by one twip, with no
+        // space after the bordered paragraph, was exact only without it).
+        let above = quire_place::dots(parts.before + parts.lead);
+        if above == 0 {
+            quire_place::dots(top)
+        } else {
+            (quire_place::dots(top) + above)
+                .min(parts.baseline(top, after) - quire_place::dots(parts.ascent - parts.lead))
+        }
     };
     let last_line = lines.end.saturating_sub(1).min(pl.lines.len().saturating_sub(1));
     let last_top = top + (pl.lines[last_line].top - pl.lines[first_line].top);
     let at_line_bottom = (last_top + pl.lines[last_line].height - bottom).abs() < 0.01;
     let last_parts = pl.lines[last_line].parts;
+    // A bottom border stands on the last line's printed box end, inset by
+    // the extra from multiple spacing and the space after (the border's
+    // room included) rounded together in whole dots, then let back down
+    // by the extra alone in whole dots, and a dot lower when the line's
+    // parts in whole dots exceed its height in whole dots; its gap and
+    // thickness go below that. The extra is inside the border, unlike
+    // "at least" lead at the top (measured in Word: 88 of 88 bottom
+    // borders in the even-numbered review documents and 92 of 94 in the
+    // odd ones, modes 15 and 14, exact; the one document missed, in both
+    // modes, is a dot too high here. The earlier rule, with rule 14's
+    // baseline adjustment copied in, put 11 of them a dot too low).
     let pbot = {
-        let base = last_parts.baseline(quire_place::from_points(last_top), 0.0);
-        base + quire_place::dots(last_parts.descent) + quire_place::dots(last_parts.extra)
+        let before = if last_line == pl.lead { before_after[0] } else { 0.0 };
+        let after = quire_place::from_points(if last { before_after[1] } else { 0.0 });
+        let parts = quire_place::LineBox { before: quire_place::from_points(before), ..last_parts };
+        let height = parts.height() + quire_place::snap(after);
+        let end = quire_place::dots(quire_place::from_points(last_top - before) + height);
+        let below = quire_place::dots(parts.extra + after);
+        let over = quire_place::dots(height) < quire_place::dots(parts.before + parts.lead)
+            + quire_place::dots(parts.ascent - parts.lead) + quire_place::dots(parts.descent) + below;
+        end - below + over as i32 + quire_place::dots(parts.extra)
     };
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
@@ -826,10 +864,11 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], grid_box, out);
     }
     box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), grid_box, out);
-    if grid_x != 0.0 {
+    if grid != (0.0, 0.0) {
         for it in &mut out[first_new..] {
-            if let Item::Rect { x, grid: true, .. } | Item::Pattern { x, grid: true, .. } | Item::Line { x, grid: true, .. } = it {
+            if let Item::Rect { x, y, grid: true, .. } | Item::Pattern { x, y, grid: true, .. } | Item::Line { x, y, grid: true, .. } = it {
                 *x -= grid_x;
+                *y -= grid_y;
             }
         }
     }
@@ -858,6 +897,36 @@ fn box_lines([x0, y0, mut x1, mut y1]: [f32; 4], sides: [Option<Border>; 4], bet
     let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
     let (ix0, ix1) = (x0 + inner(l, true), x1 - inner(r, false));
     let (iy0, iy1) = (y0 + inner(t, true), y1 - inner(b, false));
+    // Around a paragraph with all four sides, Word paints each corner as a
+    // square of its own, twice, and the bars and sides start after it
+    // (measured in Word: a box with sz=4 sides has squares at the corners
+    // twice each, then the top bar between them). Only simple sides are
+    // measured; compound, relief and dotted or dashed boxes keep the
+    // general path below.
+    if grid && between.is_none() {
+        if let [Some(l), Some(t), Some(r), Some(b)] = [l, t, r, b] {
+            let simple = |b: Border| compound(b).is_none() && relief(b).is_none()
+                && matches!(b.style.drawn(), BorderStyle::Single | BorderStyle::Thick);
+            if [l, t, r, b].into_iter().all(simple) {
+                let (lw, tw, rw, bw) = (width(l), width(t), width(r), width(b));
+                let mut rect = |x: f32, y: f32, w: f32, h: f32, b: Border| {
+                    if w > 0.0 && h > 0.0 {
+                        out.push(Item::Line { x, y, w, h, color: b.color.rgb().unwrap_or(Rgb::BLACK), style: crate::print::Rule::Plain(BorderStyle::Single), grid });
+                    }
+                };
+                for (y, h, bar) in [(y0, tw, t), (y1 - bw, bw, b)] {
+                    rect(x0, y, lw, h, bar);
+                    rect(x0, y, lw, h, bar);
+                    rect(x0 + lw, y, x1 - rw - (x0 + lw), h, bar);
+                    rect(x1 - rw, y, rw, h, bar);
+                    rect(x1 - rw, y, rw, h, bar);
+                }
+                rect(x0, y0 + tw, lw, y1 - bw - (y0 + tw), l);
+                rect(x1 - rw, y0 + tw, rw, y1 - bw - (y0 + tw), r);
+                return;
+            }
+        }
+    }
     let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, stroke: usize, corners: (f32, f32)| {
         let color = match (relief(b), b.color) {
             (Some(c), _) => c[stroke],
@@ -967,6 +1036,9 @@ pub(crate) struct Frame {
     /// Page x of this box's left edge for horizontal grid snapping in headers and footers;
     /// zero when layout x is already page x or the box is placed later.
     pub grid_x: f32,
+    /// Page y of this box's top for vertical grid snapping in headers and footers,
+    /// as `grid_x` across.
+    pub grid_y: f32,
 }
 
 /// The anchor of the object at `at` in one of a text frame's own paragraphs.
@@ -1250,7 +1322,7 @@ impl TextFrame {
             return (width, h);
         }
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
-        let base = Frame { text_frame: Some(least), frame_h_space: self.h_space, grid_x: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
+        let base = Frame { text_frame: Some(least), frame_h_space: self.h_space, grid_x: 0.0, grid_y: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
         // Page and column breaks do nothing in a frame, as in a cell.
         let in_cell = std::mem::replace(&mut eng.in_cell, true);
@@ -3266,9 +3338,9 @@ fn layout_unpaged_pass(
                 // measured how Word snaps paragraph borders and shading inside them
                 // (7a2f80e62428, fdo76979).
                 let exact_frame = fr.text_frame.is_some_and(|least| least > 0.0);
-                let grid_x = if in_cell || !prefix.is_empty() { 0.0 } else { fr.grid_x };
+                let grid = if in_cell || !prefix.is_empty() { (0.0, 0.0) } else { (fr.grid_x, fr.grid_y) };
                 let after = space_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && i + 1 == blocks.len(), style_after.as_ref());
-                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.filter(|_| !in_cell).map(|_| fr.frame_h_space), exact_frame, grid_x, &join, [wrap_before + join.top_pad, after + join.bottom_pad], &mut decor);
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.filter(|_| !in_cell).map(|_| fr.frame_h_space), exact_frame, grid, &join, [wrap_before + join.top_pad, after + join.bottom_pad], &mut decor);
                 if eng.shade_from_text {
                     decor = shade_from_text(&pl, top, decor);
                 }
@@ -4995,7 +5067,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even, grid_x: 0.0 };
+        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even, grid_x: 0.0, grid_y: 0.0 };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -5042,6 +5114,7 @@ impl<'a> Paginator<'a> {
             }
             fr.oy = top(height);
             fr.grid_x = fr.ox;
+            fr.grid_y = fr.oy;
             measure(eng, &fr, Some(&mut hf_excl));
             pushed
         };
@@ -5163,7 +5236,7 @@ impl<'a> Paginator<'a> {
         // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
         // going on on it (measured in Word).
         let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, frame_h_space: 0.0, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, frame_h_space: 0.0, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0, grid_y: 0.0 }).unwrap_or_default()
     }
 
     /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
@@ -6898,7 +6971,7 @@ impl<'a> Paginator<'a> {
                 } else {
                     let decor_before = own_before + if lead == 0 { join.top_pad } else { 0.0 };
                     let decor_after = space_after(doc, &pl, next, false, None) + join.bottom_pad;
-                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, None, false, 0.0, &join, [decor_before, decor_after], &mut decor);
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, None, false, (0.0, 0.0), &join, [decor_before, decor_after], &mut decor);
                     if end == n {
                         run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
                     }
@@ -8648,7 +8721,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x, grid_y: pt(sect.header_dist) };
                 layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -8657,11 +8730,12 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x, grid_y: 0.0 };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
                 fr.oy = top;
+                fr.grid_y = top;
                 tmp.clear();
                 layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, top)));

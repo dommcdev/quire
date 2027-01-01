@@ -375,11 +375,11 @@ impl CellShade {
 pub struct RuleGrid {
     pub offset: f32,
     pub float: Option<RuleFloat>,
-    /// A nested table, or a floating one with no measured float rule: its
-    /// column boundaries round where they fall on the page, not from the
-    /// table's own left edge, so a horizontal bar ends at the side stroke
-    /// below it instead of a dot short of it (`table-style-conf-nested`,
-    /// `fdo76741`).
+    /// A floating table with no measured float rule (centred or right-aligned,
+    /// for example): its column boundaries round where they fall on the page.
+    /// Nested and column-anchored floating tables instead round from their
+    /// anchor like ordinary tables (measured in Word, stepping the outer
+    /// column and tblpX by one twip).
     pub absolute: bool,
 }
 
