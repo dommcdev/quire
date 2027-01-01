@@ -7917,7 +7917,16 @@ impl<'a> Paginator<'a> {
                                         if ly1 > ly0 + EPS {
                                             let (lead, down) = reach(*x, *y, *h);
                                             let up = lead + if ly0 <= y_lo { opened_h } else { 0.0 };
-                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style: *style, grid: *grid });
+                                            // A side stroke's main piece starts
+                                            // below the strip above its row;
+                                            // a part that begins lower down
+                                            // the row has no strip above it
+                                            // (`76963cd67e92` page 2).
+                                            let mut style = *style;
+                                            if let crate::print::Rule::Down { top, .. } = &mut style {
+                                                *top = (*top - (ly0 - y)).max(0.0);
+                                            }
+                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style, grid: *grid });
                                         }
                                     } else if *y >= y_lo - EPS && *y <= y_hi + EPS && !row.inner.iter().any(|r| goes_on && r.parts_from(y_hi, [*x, *y, *w]) || cut_y > EPS && r.parts_from(y_lo, [*x, *y, *w])) {
                                         self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style, grid: *grid });
