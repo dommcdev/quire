@@ -311,6 +311,19 @@ pub struct ShapeEffects {
     pub ink: Option<Rgb>,
     /// It's one of Word 2010's text boxes (`wps:txbx`), not VML's or a binary `.doc`'s.
     pub text_box: Option<TextBox>,
+    /// A chart part Word draws on whole dots of a 600 dpi printer, wherever the chart sits on
+    /// the page (measured in Word).
+    pub dots: Dots,
+}
+
+/// Which of a chart part's edges sit on printer dots: an interior gridline's place across the
+/// plot, or a bar's edges but the one on the baseline (`Edges` is left, top, right, bottom).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dots {
+    #[default]
+    None,
+    Line,
+    Edges([bool; 4]),
 }
 
 /// What Word 2010's text boxes have of their own.

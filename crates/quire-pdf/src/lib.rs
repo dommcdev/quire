@@ -1666,7 +1666,10 @@ impl Ctx<'_> {
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
-            let paths = quire_layout::geom::part_paths(part, pw, ph);
+            let mut paths = quire_layout::geom::part_paths(part, pw, ph);
+            if part.effects.dots != quire_model::Dots::None {
+                quire_layout::geom::snap_dots(&mut paths, part.effects.dots, [px, py], 1.0);
+            }
             let lw = part.line_w.max(THINNEST);
             let clip = part.effects.clip.and_then(|[cx, cy, cw, ch]| Rect::from_xywh(x + cx * w, y + cy * h, cw * w, ch * h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {

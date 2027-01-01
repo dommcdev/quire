@@ -1579,6 +1579,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     // Text without a colour is black, in charts read from a document.
     let ink = if look.fonts.is_some() { 0x000000FF } else { INK };
     let (bg_fill, bg_line) = sp_pr_style(cs.child("c:spPr"), color);
+    // The background is white unless the chart space gives it a fill of its own (measured in Word).
+    let bg_fill = bg_fill.or_else(|| {
+        cs.child("c:spPr")
+            .is_none_or(|p| ["a:noFill", "a:solidFill", "a:gradFill", "a:pattFill", "a:blipFill"].iter().all(|f| p.child(f).is_none()))
+            .then_some(0xFFFFFFFF)
+    });
     let bg_line = if bg_line.is_none() { line_of(Some(cs), color, theme_line).map(|(c, w)| (c, w, LineDash::Solid)) } else { bg_line };
     let filled = |sp: Option<&El>| sp.is_some_and(|p| p.child("a:gradFill").is_some() || p.child("a:pattFill").is_some());
     if bg_fill.is_some() || bg_line.is_some() || filled(cs.child("c:spPr")) {
@@ -2135,16 +2141,37 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     (cx, cy)
                 };
                 let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy + rr * a.sin());
-                let mut d = String::new();
-                for k in 0..=n {
-                    let (x, y) = pt(a0 + sweep * k as f32 / n as f32, r);
-                    d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
-                }
-                if hole > 0.0 {
-                    for k in (0..=n).rev() {
-                        let (x, y) = pt(a0 + sweep * k as f32 / n as f32, r * hole);
-                        d.push_str(&format!("L{x} {y} "));
+                // The rim is cubic arcs split at quadrant boundaries, as Word draws it
+                // (a 45° slice is one cubic, a 315° slice four, in outside_long_data_label).
+                let arc = |d: &mut String, from: f32, to: f32, rr: f32| {
+                    let quarter = std::f32::consts::FRAC_PI_2;
+                    let step = if to > from { quarter } else { -quarter };
+                    let mut cuts = vec![from];
+                    let mut q = (from / quarter).round() * quarter;
+                    if (q - from) * step <= 0.0 {
+                        q += step;
                     }
+                    while (to - q) * step > 0.0001 {
+                        cuts.push(q);
+                        q += step;
+                    }
+                    cuts.push(to);
+                    for w in cuts.windows(2) {
+                        let (a, b) = (w[0], w[1]);
+                        let k = 4.0 / 3.0 * ((b - a) / 4.0).tan() * rr;
+                        let (x0, y0) = pt(a, rr);
+                        let (x1, y1) = pt(b, rr);
+                        d.push_str(&format!("C{} {} {} {} {x1} {y1} ", x0 - k * a.sin(), y0 + k * a.cos(), x1 + k * b.sin(), y1 - k * b.cos()));
+                    }
+                };
+                let mut d = String::new();
+                let (x, y) = pt(a0, r);
+                d.push_str(&format!("M{x} {y} "));
+                arc(&mut d, a0, a1, r);
+                if hole > 0.0 {
+                    let (x, y) = pt(a1, r * hole);
+                    d.push_str(&format!("L{x} {y} "));
+                    arc(&mut d, a1, a0, r * hole);
                 } else {
                     d.push_str(&format!("L{cx} {cy} "));
                 }
@@ -2807,7 +2834,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     if let Some((c, lw)) = grid {
                         match tilt {
                             Some(_) => cv.path(format!("M{p} {} L{} {} L{} {}", py + ph, p + back, py + ph - up, p + back, py - up), None, Some(c), lw),
-                            None => cv.line(p, py, p, py + ph, c, lw),
+                            None => {
+                                cv.line(p, py, p, py + ph, c, lw);
+                                // Interior gridlines sit on printer dots; the plot's edges don't.
+                                cv.last().dots = if v > vmin && v < vmax { Dots::Line } else { Dots::None };
+                            }
                         }
                     }
                     if show_vals {
@@ -2819,7 +2850,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         let (near, far) = if back < 0.0 { (px + pw, px) } else { (px, px + pw) };
                         match tilt {
                             Some(_) => cv.path(format!("M{near} {p} L{} {} L{} {}", near + back, p - up, far + back, p - up), None, Some(c), lw),
-                            None => cv.line(px, p, px + pw, p, c, lw),
+                            None => {
+                                cv.line(px, p, px + pw, p, c, lw);
+                                cv.last().dots = if v > vmin && v < vmax { Dots::Line } else { Dots::None };
+                            }
                         }
                     }
                     if show_vals {
@@ -2996,6 +3030,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                 cv.outlined_rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), fill, outline);
                             }
                             if tilt.is_none() && eye.is_none() {
+                                // A bar's edges sit on printer dots, but not the baseline edge.
+                                cv.last().dots = Dots::Edges(if horizontal {
+                                    [a.min(b) != 0.0, true, a.max(b) != 0.0, true]
+                                } else {
+                                    [true, a.max(b) != 0.0, true, a.min(b) != 0.0]
+                                });
                                 cv.last().clip = outline.map(|_| plot_clip);
                                 if fill == s.color && !s.hollow {
                                     cv.gradient(s.sp, color);
@@ -3787,5 +3827,30 @@ mod tests {
         assert!(wt.contains(&"Cash Flow".to_string()) && wt.contains(&"Net".to_string()), "waterfall title & categories: {wt:?}");
         assert!(wf_parts.iter().any(|p| p.fill == Some(accents[2])), "subtotal bar should use accent 2");
         assert!(wf_parts.iter().any(|p| p.effects.line_dash == LineDash::Dash), "waterfall should draw dashed connector lines");
+    }
+
+    #[test]
+    fn chart_background_is_white_and_pie_rims_are_cubic_arcs() {
+        // Measured in Word (issue #19): the background is white with no spPr fill, unfilled
+        // with a:noFill; a 45° pie slice is one cubic and a 315° slice four.
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let pie = |sp: &str| {
+            let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:pieChart>{}</c:pieChart></c:plotArea></c:chart>{sp}</c:chartSpace>"#, ser(0, "Share", &[1.0, 7.0]));
+            chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 200.0, 200.0, &none, accents)
+        };
+        let parts = pie("");
+        assert_eq!(parts[0].fill, Some(0xFFFFFFFF), "white background");
+        let cubics: Vec<usize> = parts
+            .iter()
+            .filter_map(|p| match &p.geom {
+                Geom::Paths(ps) => Some(ps.iter().map(|(_, _, d, _, _)| d.matches('C').count()).sum()),
+                _ => None,
+            })
+            .filter(|n| *n > 0)
+            .collect();
+        assert_eq!(cubics, [1, 4], "cubic arcs per slice");
+        let parts = pie(r#"<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>"#);
+        assert!(parts.iter().all(|p| p.fill != Some(0xFFFFFFFF)), "noFill background");
     }
 }

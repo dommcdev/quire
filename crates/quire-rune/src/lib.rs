@@ -853,7 +853,10 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let [rx, ry, rw, rh] = part.rect;
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
         let mut sh = rune::Shape::new();
-        let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
+        let mut paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
+        if part.effects.dots != quire_model::Dots::None {
+            quire_layout::geom::snap_dots(&mut paths, part.effects.dots, [px, py], k);
+        }
         let lw = (part.line_w * k).max(0.75);
         shadow_els(part, px, py, pw, ph, k, out);
         if let Some(media) = &part.image
