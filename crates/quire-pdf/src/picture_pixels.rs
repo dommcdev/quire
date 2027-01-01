@@ -452,7 +452,9 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
 }
 
 /// Header check for PNG downsampling: accepts non-animated 8-bit/palette PNGs
-/// (excluding 16-bit and 1-bit grayscale, which Word keeps as 1-bit lossless).
+/// (excluding 16-bit and 1-bit grayscale/palette, which Word keeps as 1-bit
+/// lossless at full size: a 2032x1173 1-bit palette picture drawn 453.6 pt
+/// wide stays 2032x1173, where the plain rule would shrink it to 1259x727).
 pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     let mut decoder = png::Decoder::new(Cursor::new(source));
     decoder.set_transformations(Transformations::EXPAND);
@@ -460,7 +462,7 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     let info = reader.info();
     if info.animation_control.is_some()
         || info.bit_depth == BitDepth::Sixteen
-        || (info.color_type == ColorType::Grayscale && info.bit_depth == BitDepth::One)
+        || info.bit_depth == BitDepth::One
     {
         return None;
     }
@@ -1108,6 +1110,25 @@ mod tests {
         assert_eq!(&alpha[2 * 333 + 223..2 * 333 + 229], &[91, 115, 142, 166, 193, 218]);
         assert_eq!(&rgb[(9 * 333 + 93) * 3..(9 * 333 + 94) * 3], &[179, 148, 37]);
         assert_eq!(&rgb[(2 * 333 + 226) * 3..(2 * 333 + 227) * 3], &[32, 142, 57]);
+    }
+
+    #[test]
+    fn one_bit_palette_png_is_not_downsampled() {
+        // Word keeps a 2032x1173 1-bit palette picture at full size drawn
+        // 453.6 pt wide; the plain rule would shrink it to 1259x727.
+        let mut png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png, 2032, 1173);
+            enc.set_color(ColorType::Indexed);
+            enc.set_depth(BitDepth::One);
+            enc.set_palette(vec![0, 0, 0, 255, 255, 255]);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![0u8; 254 * 1173]).unwrap();
+        }
+        assert_eq!(png_resample_info(&png), None);
+        let (size, _, alpha) = png_lossless_info(&png).unwrap();
+        assert_eq!(size, (2032, 1173));
+        assert!(!alpha);
     }
 
     #[test]
