@@ -8987,10 +8987,19 @@ impl<'a> Paginator<'a> {
                                             // below the strip above its row;
                                             // a part that begins lower down
                                             // the row has no strip above it
-                                            // (`76963cd67e92` page 2).
+                                            // (`76963cd67e92` page 2). Where
+                                            // the row goes on over a page,
+                                            // the square stands in the
+                                            // opening strip and the main
+                                            // piece below it, as in the
+                                            // first row on a later page.
                                             let mut style = *style;
                                             if let crate::print::Rule::Down { top, .. } = &mut style {
-                                                *top = (*top - (ly0 - y)).max(0.0);
+                                                *top = if opened_h > 0.0 && y_lo > EPS && ly0 <= y_lo + EPS {
+                                                    opened_h
+                                                } else {
+                                                    (*top - (ly0 - y)).max(0.0)
+                                                };
                                             }
                                             self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style, grid: *grid });
                                         }

@@ -274,7 +274,18 @@ impl RowOut {
     pub fn opening(&self, doc: &Document) -> Option<RowOut> {
         let p = self.parted.as_ref()?;
         let by = p.open_w - p.top_w;
-        let items = self.items[..p.lines_at].iter().chain(&p.others).map(|it| sunk(doc, it, by)).chain(p.open.iter().cloned()).collect();
+        // The side strokes' main pieces start below the opening strip,
+        // whose height is the table's top border, not the row's own top
+        // border (measured in Word on tables going on over a page: the
+        // square stands in the strip, the main piece below it).
+        let others = p.others.iter().map(|it| {
+            let mut it = it.clone();
+            if p.open_w > 0.0 && let Item::Line { style: crate::print::Rule::Down { top, .. }, .. } = &mut it {
+                *top = p.open_w;
+            }
+            it
+        });
+        let items = self.items[..p.lines_at].iter().cloned().chain(others).map(|it| sunk(doc, &it, by)).chain(p.open.iter().cloned()).collect();
         Some(self.sunk(items, by))
     }
 
