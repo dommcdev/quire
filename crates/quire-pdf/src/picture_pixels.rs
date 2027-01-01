@@ -15,6 +15,62 @@ const TINY_INDEXED_MAX_PIXELS: u64 = 265;
 /// (`r2x_thr418..421` probes).
 pub(super) const LARGE_REGIME_MIN: u32 = 420;
 
+include!("cmyk_lut.rs");
+
+/// Word's CMYK-to-RGB conversion of one pixel: quadrilinear interpolation
+/// over the measured table in `cmyk_lut.rs`.
+fn cmyk_to_rgb(cmyk: [u8; 4]) -> [u8; 3] {
+    let axis = |v: u8| -> (usize, f32) {
+        let v = f32::from(v);
+        let p = if v <= 64.0 {
+            v / 64.0
+        } else if v <= 128.0 {
+            1.0 + (v - 64.0) / 64.0
+        } else if v <= 192.0 {
+            2.0 + (v - 128.0) / 64.0
+        } else {
+            3.0 + (v - 192.0) / 63.0
+        };
+        let lo = (p as usize).min(3);
+        (lo, p - lo as f32)
+    };
+    let axes = cmyk.map(axis);
+    let mut out = [0f32; 3];
+    for corner in 0..16usize {
+        let mut weight = 1.0f32;
+        let mut index = 0usize;
+        for (ch, &(lo, frac)) in axes.iter().enumerate() {
+            let high = (corner >> ch) & 1 == 1;
+            weight *= if high { frac } else { 1.0 - frac };
+            index = index * 5 + lo + usize::from(high);
+        }
+        for c in 0..3 {
+            out[c] += weight * f32::from(CMYK_RGB[index][c]);
+        }
+    }
+    out.map(|v| v.round().clamp(0.0, 255.0) as u8)
+}
+
+/// Decode a CMYK/YCCK JPEG to RGB with Word's conversion, or `None` if it
+/// is not one. Word converts CMYK pictures to `/DeviceRGB` and shrinks
+/// them by the plain rule, where Quire used to pass them through.
+fn jpeg_cmyk_rgb(source: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let decoder = Decoder::new(source).ok()?;
+    if !matches!(decoder.jpeg_color_space(), ColorSpace::Cmyk | ColorSpace::Ycck) {
+        return None;
+    }
+    let image = decoder.with_output_format(PixelFormat::Cmyk).decode_image().ok()?;
+    if image.precision != 8 || !image.warnings.is_empty() {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(image.width * image.height * 3);
+    for px in image.data.chunks_exact(4) {
+        // The decoder returns Adobe's inverted samples (255 is no ink).
+        rgb.extend_from_slice(&cmyk_to_rgb([255 - px[0], 255 - px[1], 255 - px[2], 255 - px[3]]));
+    }
+    Some((rgb, image.width as u32, image.height as u32))
+}
+
 /// Source pixel slice kept for an `a:srcRect` crop (`r3_p7_*` Word probes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CropRect {
@@ -304,6 +360,10 @@ pub(super) fn jpeg_cropped_resized(
     if decoder.exif_orientation().is_some_and(|o| o != 1) {
         return None;
     }
+    if let Some((rgb, w, h)) = jpeg_cmyk_rgb(source) {
+        let out = fant_crop_resize::<3>(&rgb, (w, h), rect, dst);
+        return compress(&out, dst.0 as usize, dst.1 as usize, PixelFormat::Rgb, 75, Subsampling::S420).ok();
+    }
     let (format, subsampling, channels) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
         ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
@@ -457,8 +517,9 @@ pub(super) fn probe_raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Header check for JPEG downsampling: skips CMYK/YCCK, non-8-bit and
-/// EXIF-rotated JPEGs.
+/// Header check for JPEG downsampling: skips non-8-bit and EXIF-rotated
+/// JPEGs. CMYK/YCCK convert to RGB (see `cmyk_to_rgb`) and shrink by the
+/// plain rule, as Word does.
 pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColorspace)> {
     let info = probe(source).ok()?;
     if info.precision != 8 || info.exif_orientation.is_some_and(|o| o != 1) {
@@ -466,7 +527,9 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
     }
     let cs = match info.color_space {
         ColorSpace::Grayscale => ImageColorspace::Luma,
-        ColorSpace::Rgb | ColorSpace::YCbCr => ImageColorspace::Rgb,
+        ColorSpace::Rgb | ColorSpace::YCbCr | ColorSpace::Cmyk | ColorSpace::Ycck => {
+            ImageColorspace::Rgb
+        }
         _ => return None,
     };
     Some(((info.width as u32, info.height as u32), cs))
@@ -622,6 +685,10 @@ pub(super) fn png_onebit_resized(source: &[u8], dst: (u32, u32)) -> Result<WordL
 
 pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
     if source.starts_with(&[0xFF, 0xD8]) {
+        // Adjusted CMYK pictures are not measured; keep them full size.
+        if probe(source).is_ok_and(|i| matches!(i.color_space, ColorSpace::Cmyk | ColorSpace::Ycck)) {
+            return None;
+        }
         return jpeg_resample_info(source).map(|(size, _)| size);
     }
     if source.starts_with(b"\x89PNG") {
@@ -637,12 +704,15 @@ pub(super) fn adjusted_shrink_size(source: &[u8]) -> Option<(u32, u32)> {
 
 pub(super) fn jpeg(source: &[u8]) -> Option<Vec<u8>> {
     let decoder = Decoder::new(source).ok()?;
-    // CMYK conversion and EXIF rotations have not been measured.
+    // EXIF rotations have not been measured.
     if decoder
         .exif_orientation()
         .is_some_and(|orientation| orientation != 1)
     {
         return None;
+    }
+    if let Some((rgb, w, h)) = jpeg_cmyk_rgb(source) {
+        return compress(&rgb, w as usize, h as usize, PixelFormat::Rgb, 75, Subsampling::S420).ok();
     }
     let (format, subsampling) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444),
@@ -873,6 +943,10 @@ pub(super) fn jpeg_resized(source: &[u8], dst: (u32, u32)) -> Option<Vec<u8>> {
     if decoder.exif_orientation().is_some_and(|o| o != 1) {
         return None;
     }
+    if let Some((rgb, w, h)) = jpeg_cmyk_rgb(source) {
+        let resized = word_resize::<3>(&rgb, w, h, dst.0, dst.1);
+        return compress(&resized, dst.0 as usize, dst.1 as usize, PixelFormat::Rgb, 75, Subsampling::S420).ok();
+    }
     let (format, subsampling, channels) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
         ColorSpace::Rgb | ColorSpace::YCbCr => (PixelFormat::Rgb, Subsampling::S420, 3),
@@ -896,6 +970,10 @@ pub(super) fn jpeg_cropped(source: &[u8], rect: CropRect) -> Option<Vec<u8>> {
     let decoder = Decoder::new(source).ok()?;
     if decoder.exif_orientation().is_some_and(|o| o != 1) {
         return None;
+    }
+    if let Some((rgb, w, _)) = jpeg_cmyk_rgb(source) {
+        let sliced = slice_bytes(&rgb, w as usize, rect, 3);
+        return compress(&sliced, rect.w as usize, rect.h as usize, PixelFormat::Rgb, 75, Subsampling::S420).ok();
     }
     let (format, subsampling, bpp) = match decoder.jpeg_color_space() {
         ColorSpace::Grayscale => (PixelFormat::Grayscale, Subsampling::S444, 1),
@@ -1388,6 +1466,21 @@ mod tests {
         assert_eq!(&rgb[(2 * 333 + 226) * 3..(2 * 333 + 227) * 3], &[32, 142, 57]);
     }
 
+    #[test]
+    fn cmyk_conversion_matches_word_patches() {
+        // Flat patches printed in Word (cmyk5.docx, cmyk-heldout.docx).
+        assert_eq!(cmyk_to_rgb([255, 0, 0, 0]), [0, 158, 214]);
+        assert_eq!(cmyk_to_rgb([0, 255, 0, 0]), [232, 37, 131]);
+        assert_eq!(cmyk_to_rgb([0, 0, 255, 0]), [255, 240, 15]);
+        assert_eq!(cmyk_to_rgb([0, 0, 0, 255]), [23, 23, 23]);
+        assert_eq!(cmyk_to_rgb([0, 0, 0, 0]), [255, 255, 253]);
+        // Held-out patches, not in the table: Word gives [186, 173, 165]
+        // and [48, 126, 112]; interpolation lands within a few levels.
+        for (cmyk, word) in [([42, 42, 42, 42], [186, 173, 165]), ([212, 42, 127, 42], [48, 126, 112])] {
+            let rgb = cmyk_to_rgb(cmyk);
+            assert!(rgb.iter().zip(word).all(|(a, b)| a.abs_diff(b) <= 5), "{cmyk:?} -> {rgb:?}, Word {word:?}");
+        }
+    }
 
     #[test]
     fn dense_onebit_pictures_shrink_to_words_size() {
