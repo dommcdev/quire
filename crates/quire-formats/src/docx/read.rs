@@ -1707,7 +1707,8 @@ impl Reader<'_> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
                             return Some(FontRef::Theme(t));
                         }
-                        e.attr(name).map(|n| FontRef::Name(n.into()))
+                        // An empty name is no font: what the style says stands (measured in Word).
+                        e.attr(name).filter(|n| !n.trim().is_empty()).map(|n| FontRef::Name(n.into()))
                     };
                     // LibreOffice writes some twice: a second one only changes what it names
                     // (measured in Word).
