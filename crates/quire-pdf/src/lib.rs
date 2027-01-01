@@ -1635,7 +1635,9 @@ impl Ctx<'_> {
         if let Some(tile) = fill.tile {
             // Word's PDF pattern uses image pixels as its local units. Only
             // its matrix converts from those pixels to the tile's point size.
-            let Some(img) = self.image(media) else { return };
+            // The tile's picture is shrunk as a plain picture of the tile's
+            // size is (a 1024px page tile at 122.88pt is 341px in Word).
+            let Some(img) = self.image_for_size(media, tile.size[0], tile.size[1]) else { return };
             let (tw, th) = img.size();
             let (tw, th) = (tw as f32, th as f32);
             let Some(size) = Size::from_wh(tw, th) else { return };
@@ -1963,7 +1965,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let mut background = doc.settings.print_page_color().map(color);
         if let Some(Item::Image { media, w, h, src: None, .. }) = header.first()
             && doc.settings.background_tile.as_ref().is_some_and(|(name, _, _)| name == media)
-            && let Some(img) = ctx.image(media)
+            && let Some(img) = ctx.image_for_size(media, *w, *h)
         {
             let (cols, rows) = img.size();
             let (cols, rows) = (cols as f32, rows as f32);
