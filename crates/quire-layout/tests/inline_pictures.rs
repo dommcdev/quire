@@ -92,12 +92,19 @@ fn floating_picture_fits_xfrm_and_rounds_signed_effects() {
 
 /// The drawn frame (left, top, right, bottom) of a picture alone in the first line, and its cut.
 fn drawn_alone(img: Image, margin: [i32; 2]) -> ([f32; 4], Option<[f32; 2]>) {
+    drawn(img, margin, None)
+}
+
+/// Centred in a column of `centred` twips, if given.
+fn drawn(img: Image, margin: [i32; 2], centred: Option<i32>) -> ([f32; 4], Option<[f32; 2]>) {
     let mut p = Paragraph::new("", Default::default());
     (p.props.space_before, p.props.space_after) = (Some(0), Some(0));
+    p.props.align = centred.map(|_| Align::Center);
     p.insert_object(0, Inline::Image(img), &Default::default());
     let mut doc = Document::default();
     doc.body = vec![Block::para(p)];
     let section = Arc::make_mut(&mut doc.final_section);
+    section.margin_right = centred.map_or(section.margin_right, |w| section.page_w - margin[0] - w);
     (section.margin_left, section.margin_top) = (margin[0], margin[1]);
     let layout = Engine::new().layout(&doc);
     let Item::Para(pp) = &layout.pages[0].items[0] else { panic!("expected paragraph") };
@@ -122,6 +129,16 @@ fn old_pictures_are_printed_on_whole_dots() {
     img.adjust.vml = true;
     let ([x0, _, x1, _], _) = drawn_alone(img, [2040, 2400]);
     near(&[x0, x1], &[102.0, 235.9]);
+}
+
+#[test]
+fn old_pictures_start_where_the_printer_is() {
+    // A real DOC file: 3463.33 dots centred in 3700 from 590.42 are at 590 + 118 dots in Word, not at
+    // the 709 of their exact place.
+    let mut img = base_image(8312 * 635, 635_000, [0; 2], [0; 4]);
+    img.adjust.vml = true;
+    let ([x0, _, x1, _], _) = drawn(img, [1417, 2400], Some(8880));
+    near(&[x0, x1], &[84.95, 500.5]);
 }
 
 #[test]

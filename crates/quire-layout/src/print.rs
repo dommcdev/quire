@@ -730,7 +730,7 @@ impl<'a> Printer<'a> {
         let mut whole = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty();
         let mut stretched = false;
         let mut end = 0.0;
-        let mut pics: Vec<(usize, bool)> = Vec::new();
+        let mut pics: Vec<(usize, bool, bool)> = Vec::new();
         let mut pictures_ok = !(li == pl.lead && pl.label.is_some()) && line.beside.is_empty()
             && matches!(geom.align, Align::Left | Align::Center | Align::Right | Align::Justify)
             && geom.fill == 1.0 && !line.hyphen;
@@ -744,8 +744,8 @@ impl<'a> Printer<'a> {
             let ch = sh.text[c.start as usize..].chars().next().unwrap_or(' ');
             let is_picture = match c.kind {
                 Kind::Object(idx) if !st.hidden => match sh.objects.get(idx as usize) {
-                    Some(ObjBox::Image { floating, .. }) => {
-                        pics.push((k, !*floating));
+                    Some(ObjBox::Image { floating, adjust, .. }) => {
+                        pics.push((k, !*floating, adjust.vml));
                         true
                     }
                     _ => {
@@ -888,10 +888,14 @@ impl<'a> Printer<'a> {
                     seq.push((k, g, false, false));
                 }
             }
-            for &(k, sync) in &pics {
+            for &(k, sync, old) in &pics {
                 let twips = (f64::from(pl.advs[k]) * 20.0).round() as i64;
-                let exact = twips as f64 / 2.4;
-                let native = (exact + 1e-9).floor() as i32;
+                let (mut exact, mut native) = (twips as f64 / 2.4, (twips * 5).div_euclid(12) as i32);
+                if old {
+                    // (A VML or DOC picture is as wide as it's drawn.)
+                    exact = from_points(pl.advs[k]);
+                    native = dots(exact);
+                }
                 // A floating anchor takes no room in the text line; Word's correction window
                 // runs straight across it.
                 let g = if sync { Glyph { exact, native, space: false } } else { Glyph { exact: 0.0, native: 0, space: true } };
@@ -913,9 +917,11 @@ impl<'a> Printer<'a> {
                 let shift = quire_place::place_with_pictures(&glyphs, &picture, &sync_at, &line, &mut printed);
                 let mut x = left + shift;
                 let mut ti = 0;
-                for (i, &(k, _, is_picture, _)) in seq.iter().enumerate() {
+                for (i, &(k, _, is_picture, sync)) in seq.iter().enumerate() {
                     let adv = printed[i];
-                    if !is_picture {
+                    if sync {
+                        out.edges[k - range.start] = [x, x + adv];
+                    } else if !is_picture {
                         let g = &mut out.glyphs[ti];
                         (g.x, g.advance) = (x, adv);
                         let rel = k - range.start;

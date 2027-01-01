@@ -116,8 +116,9 @@ impl ParaPlace {
     /// line's printed box, which cut it off.
     ///
     /// Measured in Word on real documents: the cut is on whole dots, and right for 470 of 488
-    /// pictures. A VML picture isn't cut. It stands on the printed baseline, a whole number of
-    /// dots wide and high, written in twips (right for 1,212 of 1,279 tops and bottoms).
+    /// pictures. A VML or DOC picture isn't cut. It stands on the printed baseline and starts where
+    /// the printer is, a whole number of dots wide and high, written in twips (right for 411 to 414
+    /// of 425 edges on each side).
     pub fn inline_picture(&self, o: &para::ObjPlace) -> Option<([f32; 4], Option<[f32; 2]>)> {
         let &shape::ObjBox::Image { h, dx, dy, dw, dh, ref adjust, floating: false, .. } = self.layout.shaped.objects.get(o.index as usize)? else { return None };
         let li = o.line as usize;
@@ -125,7 +126,10 @@ impl ParaPlace {
         let dots = |v: f32| (f64::from(v) / quire_place::DOT).round();
         if adjust.vml && adjust.rot == 0.0 {
             let twips = |d: f64| ((d * 2.4).round() / 20.0) as f32;
-            let (left, bottom) = (dots(self.x + o.x + dx), dots(self.baseline(li) - o.rise - (h - dy - dh)));
+            let line = self.layout.printed(li);
+            let at = l.clusters.clone().position(|k| self.layout.shaped.clusters[k as usize].kind == shape::Kind::Object(o.index));
+            let x = at.and_then(|i| line.edges.get(i)).map_or(from_points(self.x + o.x), |e| f64::from(self.edge() + e[0]));
+            let (left, bottom) = ((x + from_points(dx)).round(), dots(self.baseline(li) - o.rise - (h - dy - dh)));
             let (x, y) = (twips(left), twips(bottom - dots(dh)));
             return Some(([x, y, twips(left + dots(dw)) - x, twips(bottom) - y], None));
         }

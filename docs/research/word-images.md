@@ -70,6 +70,7 @@ Build in this order: geometry → horizontal placement & advance → vertical li
 - **Size:** Word keeps the picture's own size in whole twips and a scale in thousandths. For VML the own size is the object's `dxaOrig` and `dyaOrig`, otherwise the file's pixels at its dpi (96 without one), less the crop. The scale is the style's size over it, to the nearest thousandth. A DOC file stores both.
 - **Nothing is cut to twips:** the exact product takes its room on the line and is drawn, rounded to whole dots. 2677.5 twips give 1116 dots.
 - **Evidence:** read off Word's PDFs of real documents. VML: 31 of 34 sizes. Against cutting to twips (17 documents closer by over 5 pt) and rounding to them (25), the exact height got none worse.
+- **Sideways** it starts where the printer is, as a letter would: the line's start in whole dots, then the printed text before it or its share of the room. The room is whole dots less the picture's width in dots, and half a dot is cut when it's centred: 590 + (3700 − 3463) / 2 = 708. Of 425 pictures (without one document that repeats one 307 times) 414 left and 411 right edges are right, 374 and 326 before.
 - **Open:** a picture wider than 16 bits of twips (`ba12f8096f24`, 3069 pixels) keeps the style's width. Two heights are wrong: an EMF's in `tdf91122` and `e13e60c03d61` (2791 twips, the style says 2797).
 - Floating VML pictures take the style's size to the nearest twip.
 
