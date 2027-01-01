@@ -7587,6 +7587,30 @@ impl<'a> Paginator<'a> {
                                 .or_else(|| blocks.iter().map(|b| b.2).filter(|b| *b > cut_y + EPS).reduce(f32::min));
                             slice_h = next.map_or(remaining_h, |b| (b - cut_y).min(remaining_h));
                         }
+                        // A line taller than the space left is forced whole onto
+                        // the page, and the cut falls below it (measured in Word;
+                        // research word-row-splits rule 2).
+                        if slice_h < remaining_h - EPS {
+                            let ends = row.items.iter().filter_map(|it| match it {
+                                Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize]
+                                    .iter()
+                                    .map(|l| pp.oy + l.top + l.height)
+                                    .filter(|b| *b > cut_y + EPS)
+                                    .reduce(f32::min),
+                                _ => None,
+                            }).reduce(f32::min);
+                            if let Some(end) = ends
+                                && end > cut_y + slice_h + EPS
+                                && !row.items.iter().any(|it| match it {
+                                    Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize]
+                                        .iter()
+                                        .any(|l| pp.oy + l.top + l.height > cut_y + EPS && pp.oy + l.top + l.height <= cut_y + slice_h + EPS),
+                                    _ => false,
+                                })
+                            {
+                                slice_h = (end - cut_y).min(remaining_h);
+                            }
+                        }
                         // An at-least height is clamped to the page area on each part
                         // (measured in Word; research word-row-splits rule 8): once every
                         // line is on this page, the empty rest of the least height does
