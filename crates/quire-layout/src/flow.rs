@@ -1873,11 +1873,12 @@ fn floating_images(
             }
             effects = spare;
         }
-        // An aligned VML picture is as large as the nearest whole pixels on its far sides, like a
-        // VML shape with no outline (measured in Word: 101pt centred in the margins starts at
-        // 247.0pt, right-aligned ends 0.25pt short of the margin; a 338.1pt watermark centred
-        // down the page starts at 251.8pt).
-        if (a.align_x.is_some() || a.align_y.is_some())
+        // An aligned or wrapped VML picture is as large as the nearest whole pixels on its far
+        // sides, like a VML shape with no outline (measured in Word: 101pt centred in the margins
+        // starts at 247.0pt, right-aligned ends 0.25pt short of the margin, and text beside a
+        // square-wrapped one at the margin starts at 182.3pt, its 9pt distance past 173.25pt; a
+        // 338.1pt watermark centred down the page starts at 251.8pt).
+        if (a.align_x.is_some() || a.align_y.is_some() || a.wrap != Wrap::None)
             && matches!(obj, Inline::Image(img) if img.adjust.vml && !img.adjust.on_side)
         {
             let more = |size: f32| ((size / 0.75).round() * 0.75 - size).max(0.0);
