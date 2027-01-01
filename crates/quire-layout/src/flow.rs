@@ -1935,6 +1935,10 @@ fn floating_images(
                 y = within(y, top + pad[1], bottom - h - pad[3]);
             }
         }
+        // Before Word 2013 a wrapped object is at a whole twip down the page (measured in Word).
+        if legacy && a.wrap != Wrap::None {
+            y = ((y * 20.0 + 0.5).floor()) / 20.0;
+        }
         // An object that may not overlap (`allowOverlap="0"`), or one meeting it, moves beside the
         // earlier one or below it. Text wraps around both or neither. Before Word 2013 their boxes are
         // a twip smaller for this (measured in Word).
