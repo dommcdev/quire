@@ -493,3 +493,12 @@ fn toggle_property_xor_in_char_style() {
     );
     assert_eq!(r2.italic, Some(true));
 }
+
+/// Measured in Word, which prints modes 11, 12, 14 and 15 like this.
+#[test]
+fn highlights_have_the_webs_colours_from_word_2010_on() {
+    let shown = |mode, name| Highlight::from_name(name).shown(&Settings { compat_mode: mode, ..Default::default() }).unwrap().0;
+    for (name, old, new) in [("lightGray", 0xC0C0C0, 0xD3D3D3), ("darkGreen", 0x008000, 0x006400), ("darkMagenta", 0x800080, 0x800080)] {
+        assert_eq!([11, 12, 14, 15].map(|m| shown(m, name)), [old, old, new, new], "{name}");
+    }
+}

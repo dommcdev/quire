@@ -467,6 +467,24 @@ impl Highlight {
             .map_or(Highlight::None, |(_, v)| Highlight::Rgb(Rgb(*v)))
     }
 
+    /// The colour Word shows, `None` for no highlight. In modes 14 and 15 six of the names have the
+    /// web's colours (measured in Word: modes 11, 12, 14 and 15; in the text and in boxes).
+    pub fn shown(self, settings: &crate::Settings) -> Option<Rgb> {
+        let Highlight::Rgb(c) = self else { return None };
+        if settings.no_compat_mode || (1..14).contains(&settings.compat_mode) {
+            return Some(c);
+        }
+        Some(Rgb(match c.0 {
+            0x000080 => 0x00008B,
+            0x008080 => 0x008B8B,
+            0x008000 => 0x006400,
+            0x800000 => 0x8B0000,
+            0x808080 => 0xA9A9A9,
+            0xC0C0C0 => 0xD3D3D3,
+            other => other,
+        }))
+    }
+
     /// The Word highlight name for an exact palette match.
     pub fn name(self) -> Option<&'static str> {
         match self {
