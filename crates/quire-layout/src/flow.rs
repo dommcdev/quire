@@ -7364,7 +7364,39 @@ impl<'a> Paginator<'a> {
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
                                 });
-                                over.map(|b| b.1).filter(|top| top - cut_y > EPS).reduce(f32::min)
+                                // A cut at a paragraph boundary falls at the end of the
+                                // paragraph above, with its space after it: the next
+                                // paragraph keeps only the rest of its space before on
+                                // the new page (measured in Word; research
+                                // word-row-splits rule 4).
+                                over.map(|b| {
+                                    let bottom = blocks
+                                        .iter()
+                                        .filter(|o| o.0 == b.0 && o.2 <= b.1 + EPS && o.2 > cut_y + EPS)
+                                        .map(|o| o.2)
+                                        .reduce(f32::max)
+                                        .filter(|bottom| *bottom < b.1 - EPS);
+                                    // Only where the gap is the next paragraph's space
+                                    // before beyond the last one's space after.
+                                    let paras: Vec<_> = row
+                                        .items
+                                        .iter()
+                                        .filter_map(|it| match it {
+                                            Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) => Some(p),
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    let at = paras.iter().position(|p| (p.oy + p.layout.lines[p.lines.start as usize].top - b.1).abs() <= EPS);
+                                    match (bottom, at) {
+                                        (Some(bottom), Some(i)) if i > 0 => {
+                                            let residual = (paras[i].layout.geom.before - paras[i - 1].layout.geom.after).max(0.0);
+                                            if (b.1 - bottom - residual).abs() <= 1.0 { bottom } else { b.1 }
+                                        }
+                                        _ => b.1,
+                                    }
+                                })
+                                .filter(|top| top - cut_y > EPS)
+                                .reduce(f32::min)
                             };
                             slice_h = up(cut_y + slice_h).map_or(slice_h, |top| top - cut_y);
                             // Rows of tables in its cells close above the cut too.
