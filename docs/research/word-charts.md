@@ -62,3 +62,16 @@ with no space, in the legend and wherever its name is shown
 documents that store "Series 1" in `c:tx` keep the space). Not checked:
 the name in a data-label series-name field, and other UI languages.
 
+
+## The category axis can turn its labels
+
+`c:catAx/c:txPr/a:bodyPr` `rot` turns the category labels by that many
+60000ths of a degree (`-60000000` is Word's "not turned", on 24 of the 36
+category axes in the test documents; the one turned example,
+`layout__xaxis-labelbreak`, is -5400000, upright). Upright labels wrap
+where they would take more than half the height left for plot and labels:
+in that document the 432×183 pt chart's single long label wraps into three
+lines of 78.5 pt, the plot takes the other half (81.2 pt tall, its bottom
+163.12 pt on the page), and the label lines stand at x 279.81, 290.80 and
+301.79 pt. Not checked: slanted explicit angles (-45°/45°) against Word,
+turned value-axis labels, and turned labels on bar charts.

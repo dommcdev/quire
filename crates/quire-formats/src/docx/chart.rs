@@ -2579,19 +2579,34 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 .filter_map(|i| cats.get(i))
                 .map(|c| text_w(c, cface))
                 .fold(0.0f32, f32::max);
+            // The category axis may turn its labels itself (`a:bodyPr` rot, in 60000ths of a
+            // degree; -60000000 is Word's "not turned"). Turned labels wrap where they would
+            // take more than half the height left for plot and labels (measured in Word).
+            let cat_rot = cat_ax
+                .and_then(|a| a.child("c:txPr"))
+                .and_then(|t| t.child("a:bodyPr"))
+                .and_then(|b| b.int("rot"))
+                .map(|r| r as f32 / 60_000.0)
+                .filter(|r| *r != 0.0 && r.abs() <= 90.0);
             let auto_rot = !horizontal
                 && kind != Kind::Scatter
                 && show_cats
                 && dtable.is_none()
-                && auto_plot
-                && max_cat_word_w > est_slot * tick_lbl_skip as f32;
+                && (cat_rot.is_some() || auto_plot && max_cat_word_w > est_slot * tick_lbl_skip as f32);
             let s45 = std::f32::consts::FRAC_1_SQRT_2;
             // Names that don't fit are slanted, or stand upright if even those would touch and none
             // is too long for that.
-            let upright = est_slot * (tick_lbl_skip as f32) < line_h(cface) / s45 && max_cat_w <= h * 0.5 - 23.0;
+            let upright = cat_rot.map_or(est_slot * (tick_lbl_skip as f32) < line_h(cface) / s45 && max_cat_w <= h * 0.5 - 23.0, |r| r.abs() >= 67.5);
             // Slanted ones are cut where they'd reach half way up the chart; the dots don't count.
-            let cats: Vec<String> = if auto_rot && !upright { cats.iter().map(|c| cut(c, cface, (h * 0.5 - 23.0) / s45)).collect() } else { cats };
-            let max_cat_w = if auto_rot && !upright { cats.iter().step_by(tick_lbl_skip).map(|c| text_w(c.trim_end_matches(DOTS), cface)).fold(0.0f32, f32::max) } else { max_cat_w };
+            let cats: Vec<String> = if auto_rot && !upright && cat_rot.is_none() { cats.iter().map(|c| cut(c, cface, (h * 0.5 - 23.0) / s45)).collect() } else { cats };
+            let cat_wrap = (cat_rot.is_some() && upright).then(|| (ph / 2.0).max(line_h(cface)));
+            let max_cat_w = if let Some(cap) = cat_wrap {
+                cats.iter().step_by(tick_lbl_skip).flat_map(|c| wrapped(c, cface, cap)).fold(0.0f32, f32::max)
+            } else if auto_rot && !upright {
+                cats.iter().step_by(tick_lbl_skip).map(|c| text_w(c.trim_end_matches(DOTS), cface)).fold(0.0f32, f32::max)
+            } else {
+                max_cat_w
+            };
             let turned_h = if upright { max_cat_w + csize * 0.64 } else { max_cat_w * s45 + csize * 1.5 };
             // The groups of categories with several levels, and how many lines each level takes.
             let cat_levels: Vec<(Vec<(usize, String)>, usize)> = cat_groups(group)
@@ -2955,11 +2970,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         let x = if at_zero { zero } else { px };
                         cv.text(&name, x + side[0] - name_w - csize * 0.925 - 1.0, y + side[1] + lower + slot / 2.0 - csize * 0.81, name_w + 1.0, csize * 1.5, cface, c_ink, false, Align::Right);
                     } else if auto_rot && upright {
-                        let (lw, lh) = (text_w(&name, cface) + 2.0, line_h(cface));
+                        let lines = cat_wrap.map_or(vec![text_w(&name, cface)], |cap| wrapped(&name, cface, cap));
+                        let (lw, lh) = (lines.iter().fold(0.0f32, |a, b| a.max(*b)) + 2.0, lines.len() as f32 * line_h(cface));
                         cv.text(&name, cat_x(i) - lw / 2.0, py + ph + cat_gap + (lw - 2.0 - lh) / 2.0, lw, lh, cface, c_ink, false, Align::Center);
                         if let Some(p) = cv.parts.last_mut() {
-                            p.rot = 270.0;
-                            p.no_wrap = true;
+                            p.rot = if cat_rot.is_some_and(|r| r > 0.0) { 90.0 } else { 270.0 };
+                            p.no_wrap = cat_wrap.is_none();
                         }
                     } else if auto_rot {
                         let lw = text_w(&name, cface) + 2.0;
@@ -2968,12 +2984,13 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         let tx = cat_x(i);
                         let ty = py + ph + csize * 1.07;
                         let s45 = std::f32::consts::FRAC_1_SQRT_2;
-                        let cx_b = tx - (lw * 0.5 - dots) * s45;
+                        let sign = if cat_rot.is_some_and(|r| r > 0.0) { 1.0 } else { -1.0 };
+                        let cx_b = tx + sign * (lw * 0.5 - dots) * s45;
                         let cy_b = ty + (lw * 0.5 - dots) * s45;
                         let before = cv.parts.len();
-                        cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, cface, c_ink, false, Align::Right);
+                        cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, cface, c_ink, false, if sign > 0.0 { Align::Left } else { Align::Right });
                         if let Some(p) = cv.parts.get_mut(before) {
-                            p.rot = 315.0;
+                            p.rot = cat_rot.map_or(315.0, |r| r.rem_euclid(360.0));
                             p.no_wrap = true;
                         }
                     } else {
