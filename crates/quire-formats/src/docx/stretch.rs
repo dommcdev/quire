@@ -106,19 +106,12 @@ impl Stretch {
     }
 
     fn inline(&mut self, parent: &El, rels: &[Rel]) -> Known {
-        // (Saving splits a run at a bookmark, which mustn't look like two that were there.)
-        let mut marked = false;
         for e in parent.elements() {
-            if matches!(e.name.as_str(), "w:bookmarkStart" | "w:bookmarkEnd") {
-                marked = true;
-                continue;
-            }
-            let after_mark = std::mem::take(&mut marked);
             match e.name.as_str() {
                 "w:r" => {
                     let len = run_len(e)?;
                     self.field_marks(e);
-                    if len > 0 && self.run(len) && !after_mark {
+                    if len > 0 && self.run(len) {
                         self.starts.insert(e as *const El as usize);
                     }
                 }

@@ -303,7 +303,7 @@ fn check_operations(data: &str) -> (usize, usize) {
     let right = data.lines().filter(|row| {
         let f: Vec<&str> = row.split('\t').collect();
         let (text, line): (Vec<char>, Vec<usize>) = (f[3].chars().collect(), numbers(f[2]));
-        pdf::operations(&text, line[0]..line[1], &numbers(f[1]), f[0] == "1")
+        pdf::operations(&text, line[0]..line[1], &numbers(f[1]), f[0] == "1", |_| false)
             == numbers::<usize>(f[4])
     });
     (right.count(), data.lines().count())
@@ -485,7 +485,7 @@ fn dashes_and_no_break_spaces_start_new_pdf_operations() {
         ("ab’cd", &[0]),
     ] {
         let chars: Vec<_> = text.chars().collect();
-        assert_eq!(pdf::operations(&chars, 0..chars.len(), &[0], true), starts);
+        assert_eq!(pdf::operations(&chars, 0..chars.len(), &[0], true, |_| false), starts);
     }
 }
 
@@ -501,7 +501,7 @@ fn leading_spaces_print_in_their_own_pdf_operation() {
         ] {
             let chars: Vec<_> = text.chars().collect();
             assert_eq!(
-                pdf::operations(&chars, 0..chars.len(), runs, mode15),
+                pdf::operations(&chars, 0..chars.len(), runs, mode15, |_| false),
                 starts
             );
         }

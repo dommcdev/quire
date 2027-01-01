@@ -114,6 +114,8 @@ struct Chars {
     chars: Vec<char>,
     /// Where the runs start, in order. What goes on from the page before starts one.
     runs: Vec<usize>,
+    /// Whether each has a border; empty if none has.
+    framed: Vec<bool>,
 }
 
 impl Chars {
@@ -142,7 +144,14 @@ impl Chars {
                 }
             }
         }
-        Self { runs, chars }
+        let mut framed = Vec::new();
+        if sh.styles.iter().any(|st| st.framed) {
+            framed.resize(chars.len(), false);
+            for c in sh.clusters.iter().filter(|c| sh.styles[c.style as usize].framed) {
+                framed[at(c.start as usize)..at(c.end as usize)].fill(true);
+            }
+        }
+        Self { runs, chars, framed }
     }
 
     /// The glyphs each operation starts with, and their number.
@@ -152,7 +161,7 @@ impl Chars {
         let same = sh.clusters.len() == self.chars.len();
         let char_of = |k: usize| if same { k } else { sh.text[..sh.clusters.get(k).map_or(sh.text.len(), |c| c.start as usize)].chars().count() };
         let from = char_of(clusters.start);
-        let starts = quire_place::pdf::operations(&self.chars, char_of(line.first)..char_of(clusters.end), &self.runs, !pp.layout.geom.legacy);
+        let starts = quire_place::pdf::operations(&self.chars, char_of(line.first)..char_of(clusters.end), &self.runs, !pp.layout.geom.legacy, |i| self.framed.get(i) == Some(&true));
         let mut cuts = vec![0];
         cuts.extend(starts.into_iter().filter(|&c| c > from).map(|c| glyphs.partition_point(|g| char_of(g.cluster as usize) < c)));
         cuts.push(glyphs.len());
@@ -576,7 +585,12 @@ impl Ctx<'_> {
                 let text = if k == cl.len() {
                     b - a..text.len()
                 } else {
-                    let next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
+                    let mut next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
+                    // Marks of no width aren't text of the letter before them: with them it would be
+                    // drawn by itself, wherever it stands in the document.
+                    while next > k + 1 && cl[next - 1].adv == 0.0 {
+                        next -= 1;
+                    }
                     cl[k].start as usize - a..cl[next - 1].end as usize - a
                 };
                 // (A damaged font may lack the glyph it names.)
@@ -1024,7 +1038,7 @@ impl Ctx<'_> {
                         let words = o.field_words.as_ref().map_or(&**text, |w| &w.text);
                         // (Word cuts a field's result as it does ordinary text.)
                         let chars: Vec<char> = words.chars().collect();
-                        let starts = quire_place::pdf::operations(&chars, 0..chars.len(), &[0], !pl.geom.legacy);
+                        let starts = quire_place::pdf::operations(&chars, 0..chars.len(), &[0], !pl.geom.legacy, |_| false);
                         if self.turned || !self.placed_text(s, words, &st, x, baseline, Advances::Each(&advances), &starts) {
                             self.text_across(s, words, &st, x, baseline, None);
                         }

@@ -95,9 +95,14 @@ fn a_saved_document_has_the_same_stretches() {
     let again = docx::read(&docx::write(&d).unwrap()).unwrap();
     assert_eq!(starts(&d), [484, 996]);
     assert_eq!(starts(&d), starts(&again));
+    // So does a stretch that starts right after a bookmark (Word cuts there in three real documents).
+    let d = read(&format!(r#"<w:p>{}<w:bookmarkStart w:id="1" w:name="a"/>{}<w:bookmarkEnd w:id="1"/></w:p>"#, letters(508), letters(700)));
+    assert_eq!(starts(&d), [508, 1020]);
+    let again = docx::read(&docx::write(&d).unwrap()).unwrap();
+    assert_eq!(starts(&d), starts(&again));
 }
 
-/// Where saving changes a length, or splits a run, no run is kept apart, so that a document looks the
+/// Where saving changes a length, no run is kept apart, so that a document looks the
 /// same when it's opened again.
 #[test]
 fn nothing_is_counted_past_what_saving_changes() {
@@ -107,6 +112,4 @@ fn nothing_is_counted_past_what_saving_changes() {
         let d = read(&format!("<w:p>{what}</w:p><w:p>{}</w:p>", letters(1200)));
         assert_eq!(starts(&d), [0; 0], "{what}");
     }
-    let d = read(&format!(r#"<w:p>{}<w:bookmarkStart w:id="1" w:name="a"/>{}<w:bookmarkEnd w:id="1"/></w:p>"#, letters(508), letters(700)));
-    assert_eq!(starts(&d), [1020]);
 }

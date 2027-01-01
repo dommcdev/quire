@@ -112,13 +112,11 @@ where
                 .unwrap();
 
             let range = g.text_range().clone();
-            let whole = text;
-            let text = &whole[range.clone()];
+            let text = &text[range.clone()];
             let codepoints = pdf_font.get_codepoints(pdf_glyph);
-            // Spaces of different kinds often share one glyph. Word's PDFs use a simple WinAnsi font for
-            // Latin-1 text, so there they stay in one text operation; other scripts split at them.
+            // Spaces of different kinds often share one glyph. Word doesn't split text at them for that.
             let blank = |a: &str| a.chars().all(char::is_whitespace);
-            let same_space = codepoints.is_some_and(|c| c != text && blank(c)) && blank(text) && whole.chars().all(|c| c <= '\u{FF}');
+            let same_space = codepoints.is_some_and(|c| c != text && blank(c)) && blank(text);
             // Check if the glyph has already been assigned codepoints that don't match the
             // one we are seeing right now.
             let incompatible_codepoint = codepoints.is_some_and(|c| c != text) && !same_space;
