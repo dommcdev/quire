@@ -832,8 +832,19 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     }
     let left_outer = left_inner - ink(b.left);
     let right_outer = right_inner + ink(b.right);
+    // With no top (or bottom) line of its own, a side runs through the
+    // paragraph's own space before (or after), but no further into a
+    // neighbour's larger spacing (measured in Word: a sides-only
+    // paragraph between 400-twip spacings, its own 100 each way, has
+    // sides 2345 to 2498 dots). A shaded paragraph's sides instead end
+    // with its shading (measured in Word: the same paragraph shaded has
+    // sides 683 to 796 dots, its shading's own extent).
     let box_top = if first && !join.joined && takes_room(top_line).is_some() {
         box_text_top - gap(top_line) - ink(top_line)
+    } else if first && !join.joined && takes_room(b.top).is_none() && g.shading.is_some() {
+        text_top
+    } else if first && !join.joined && takes_room(b.top).is_none() {
+        dot(top - (before_after[0] - join.top_pad).max(0.0))
     } else if first {
         dot(top - join.top_pad - join.gap_above)
     } else {
@@ -841,6 +852,10 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     };
     let box_bottom = if last && takes_room(bottom_line).is_some() {
         bottom_dot + gap(bottom_line) + ink(bottom_line)
+    } else if last && !join.joined_next && takes_room(b.bottom).is_none() && g.shading.is_some() {
+        text_bottom
+    } else if last && !join.joined_next && takes_room(b.bottom).is_none() {
+        dot(bottom + (before_after[1] - join.bottom_pad).max(0.0))
     } else if last {
         dot(bottom + join.bottom_pad + join.gap_below)
     } else {
