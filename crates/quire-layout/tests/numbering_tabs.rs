@@ -74,3 +74,22 @@ fn a_bullet_is_bold_only_by_its_level() {
     assert_eq!(look(label_style(NumFormat::Bullet, |l| l.chars.bold = Some(true))), (true, false));
     assert_eq!(look(label_style(NumFormat::Decimal, |_| ())), (true, true));
 }
+
+/// Wingdings draws `▪` small at A0 and as Word's default square bullet at A7, 937 units wide. The code in
+/// the file counts, in a list (`620bcc1e435f`) as in text.
+#[test]
+fn a_symbol_keeps_its_own_code() {
+    let square = Some('\u{F0A7}');
+    assert_eq!(label_style(NumFormat::Bullet, |l| (l.text, l.symbol) = ("▪".into(), Some(("Wingdings".into(), "\u{F0A7}".into())))).code, square);
+    let width = |code| {
+        let symbol = Some(Arc::new(Symbol { font: "Wingdings".into(), code, text: false }));
+        let props = CharProps { fonts: Fonts::all("Wingdings"), size: Some(20), symbol, ..Default::default() };
+        let mut doc = Document::default();
+        doc.body = vec![Block::para(Paragraph::new("▪", Arc::new(props)))];
+        let layout = Engine::new().layout(&doc);
+        let adv = |item: &Item| if let Item::Para(p) = item { Some(p.layout.shaped.clusters[0].adv) } else { None };
+        layout.pages[0].items.iter().find_map(adv).unwrap()
+    };
+    assert!((width(0xF0A7) - 9.37 / 2.048).abs() < 0.01, "{}", width(0xF0A7));
+    assert!((width(0xF0A0) - 6.41 / 2.048).abs() < 0.01, "{}", width(0xF0A0));
+}
