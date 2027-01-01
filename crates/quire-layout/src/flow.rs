@@ -9734,7 +9734,10 @@ impl<'a> Paginator<'a> {
                 AnchorRel::Margin => (mt, ph - mb),
                 _ => (s.y, s.y),
             };
-            let (y_align, inset) = float_table_y_align(f, s.frame().even);
+            // Anchored to the text, a vertical alignment (`w:tblpYSpec`) is ignored: the table
+            // starts at its anchor, offset by `w:tblpY` alone (measured in Word, modes 14 and
+            // 15, every alignment; random lab seed 1).
+            let (y_align, inset) = if f.v_anchor == AnchorRel::Paragraph { (None, 0.0) } else { float_table_y_align(f, s.frame().even) };
             let mut y0 = place(v0 + inset, v1 - inset, height, y_align, units::placed_to_pt(f.y, f.v_anchor == AnchorRel::Paragraph)).max(0.0);
             // First-page chunk: all rows when unbroken, or the prefix of rows (at least one)
             // fitting in the remaining body height `bottom - y` (or `bottom - y0` for text-anchored
@@ -9756,7 +9759,7 @@ impl<'a> Paginator<'a> {
                 }
                 (n, h)
             };
-            if s.pageless_w.is_none() && f.y_align.is_none() && y0 + chunk_h > ph + EPS {
+            if s.pageless_w.is_none() && y_align.is_none() && y0 + chunk_h > ph + EPS {
                 y0 = (ph - chunk_h).max(0.0);
             }
             (y0, chunk_rows)
