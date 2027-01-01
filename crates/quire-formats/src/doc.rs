@@ -2233,12 +2233,20 @@ impl Ctx<'_> {
                             _ => {}
                         }
                     }
+                    if live_field.is_none() && page_ref.is_none() && !in_instr.contains(&true) {
+                        // Word prints the stored field result separately, even when the text on
+                        // either side has the same character properties.
+                        print_cuts.push(p.len() + buf.len());
+                    }
                     continue;
                 }
                 0x15 => {
                     field_depth = field_depth.saturating_sub(1);
                     let in_instr_only = in_instr.pop() == Some(true);
                     let code = codes.pop();
+                    if code.is_some() && !in_instr_only && live_field.is_none() && page_ref.is_none() && !in_instr.contains(&true) {
+                        print_cuts.push(p.len() + buf.len());
+                    }
                     if let Some((_, result, props)) = page_ref.take_if(|r| r.0 == codes.len() + 1)
                         && let Some((code, own)) = code
                     {
