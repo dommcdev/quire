@@ -918,7 +918,7 @@ impl Shaper {
             _ => c.shading.map_or(self.ink, ink_on),
         };
         let highlight = match c.highlight {
-            Some(Highlight::Rgb(h)) => Some(h),
+            Some(h @ Highlight::Rgb(_)) => h.shown(&doc.settings),
             _ => c.shading,
         };
         // Suggestions: the author's colour, insertions underlined, deletions struck through.

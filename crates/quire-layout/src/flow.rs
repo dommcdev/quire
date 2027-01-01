@@ -427,7 +427,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     // the number (measured in Word).
     if chars.highlight.is_none() && !style.shaded && chars.style.is_some() {
         let plain = CharProps { style: None, ..chars.clone() };
-        style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
+        style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| h.shown(&doc.settings));
     }
     style.underline = level.chars.underline.unwrap_or_default().drawn();
     // (A paragraph hidden down to its mark shows nothing.)
