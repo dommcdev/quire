@@ -2807,7 +2807,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     if let Some((c, lw)) = grid {
                         match tilt {
                             Some(_) => cv.path(format!("M{p} {} L{} {} L{} {}", py + ph, p + back, py + ph - up, p + back, py - up), None, Some(c), lw),
-                            None => cv.line(p, py, p, py + ph, c, lw),
+                            None => {
+                                cv.line(p, py, p, py + ph, c, lw);
+                                // Interior gridlines sit on printer dots; the plot's edges don't.
+                                cv.last().dots = if v > vmin && v < vmax { Dots::Line } else { Dots::None };
+                            }
                         }
                     }
                     if show_vals {
@@ -2819,7 +2823,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         let (near, far) = if back < 0.0 { (px + pw, px) } else { (px, px + pw) };
                         match tilt {
                             Some(_) => cv.path(format!("M{near} {p} L{} {} L{} {}", near + back, p - up, far + back, p - up), None, Some(c), lw),
-                            None => cv.line(px, p, px + pw, p, c, lw),
+                            None => {
+                                cv.line(px, p, px + pw, p, c, lw);
+                                cv.last().dots = if v > vmin && v < vmax { Dots::Line } else { Dots::None };
+                            }
                         }
                     }
                     if show_vals {
@@ -2996,6 +3003,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                 cv.outlined_rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), fill, outline);
                             }
                             if tilt.is_none() && eye.is_none() {
+                                // A bar's edges sit on printer dots, but not the baseline edge.
+                                cv.last().dots = Dots::Edges(if horizontal {
+                                    [a.min(b) != 0.0, true, a.max(b) != 0.0, true]
+                                } else {
+                                    [true, a.max(b) != 0.0, true, a.min(b) != 0.0]
+                                });
                                 cv.last().clip = outline.map(|_| plot_clip);
                                 if fill == s.color && !s.hollow {
                                     cv.gradient(s.sp, color);

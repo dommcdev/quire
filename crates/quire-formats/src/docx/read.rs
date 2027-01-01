@@ -3876,6 +3876,7 @@ impl Reader<'_> {
                 text_rect: None,
                 ink: None,
                 text_box: None,
+                dots: Dots::None,
             };
 
             ShapePart {
