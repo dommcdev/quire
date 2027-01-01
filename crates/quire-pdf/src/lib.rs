@@ -1366,8 +1366,8 @@ impl Ctx<'_> {
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let raster = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
-        let untouched = || *adjust == quire_model::ImageAdjust { vml: adjust.vml, ..Default::default() };
-        if !raster && !cropped && untouched() && pdf_h.is_some() && self.draw_metafile(s, media, x, y, w, h) {
+        let untouched = || *adjust == quire_model::ImageAdjust { vml: adjust.vml, back: adjust.back, ..Default::default() };
+        if !raster && !cropped && untouched() && pdf_h.is_some() && self.draw_metafile(s, media, [x, y, w, h], adjust.back) {
             return;
         }
         let (sx, sy) = (1.0 - crop[0] - crop[2], 1.0 - crop[1] - crop[3]);

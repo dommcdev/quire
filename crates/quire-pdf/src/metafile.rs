@@ -3,12 +3,17 @@
 //!
 //! Word plays a metafile into a PDF form with a grid of its own. The size below fits the forms of 38 EMFs
 //! in Word's PDFs of 28 real documents (7 in 3 others are of another size, not yet understood), the rest
-//! every number in the forms of the 8 documents whose EMFs have text and icons alone:
+//! every number in the forms of the 12 documents whose EMFs are covered whole and now exact:
 //! - The frame is `frame / 100 mm * szlDevice / szlMillimeters` pixels, with the whole millimetres, not
 //!   the micrometres after them. The form is one pixel larger each way.
 //! - A pixel is 1/dpi inch: the EMF+ header's dpi, or without one that of `szlDevice / szlMillimeters`.
 //! - The grid has the fewest units in a pixel that make 2880 or more an inch (600 dpi: 3000).
-//! - The picture is stretched to the form's size in whole pixels, and every place is then rounded to the grid.
+//! - The picture is stretched to the form's size in whole pixels, and every place is then rounded to the
+//!   grid, from sixteenths of a unit.
+//!
+//! - Of a file with both EMF+ and plain records, GDI+ plays the EMF+ ones, and plain ones only after a `GetDC`.
+//! - Word calculates in 32-bit floats, and the form's size comes out two ten-millionths smaller than it is
+//!   (in 7 of 8 forms with a clip to measure it by). That decides how halves are rounded.
 //!
 //! A file with anything else in it stays a picture: [`read`] has nothing for it.
 
@@ -18,25 +23,51 @@ use std::sync::Arc;
 
 use krilla::geom::{Path, PathBuilder, Rect, Size, Transform};
 use krilla::image::{Image, ImageColorspace, WordLossless};
-use krilla::paint::{Fill, FillRule};
+use krilla::paint::{Fill, FillRule, LineCap, LineJoin, Stroke};
 use krilla::surface::Surface;
 use quire_formats::gdi_fonts;
 use quire_model::{CharProps, Color, Document as Doc, FontRef, Fonts, Rgb};
 
 use crate::{Ctx, pdf_num, pre_add};
 
-/// What a metafile draws, in units of `unit` points from the top left of a form of `size` points.
+/// What a metafile draws, in units of the grid from the top left of a form of `size` points.
 pub struct Drawing {
-    pub size: [f64; 2],
-    pub unit: [f64; 2],
-    pub ops: Vec<Op>,
+    size: [f32; 2],
+    /// Units in an inch.
+    per_inch: [f32; 2],
+    ops: Vec<Op>,
+}
+
+impl Drawing {
+    /// A length or place across in points, calculated in the order that rounds 4 of 5 halves as Word does.
+    fn across(&self, v: i32) -> f32 {
+        v as f32 * (1.0 / self.per_inch[0]) * 72.0
+    }
+
+    /// A height.
+    fn tall(&self, v: i32) -> f32 {
+        v as f32 * (1.0 / self.per_inch[1]) * 72.0
+    }
+
+    /// A place down, counted up from the bottom.
+    fn up(&self, v: i32) -> f32 {
+        self.size[1] - self.tall(v)
+    }
 }
 
 /// Left, top, right, bottom.
 type Box4 = [i32; 4];
 
-pub enum Op {
+pub struct Op {
+    pub clip: Option<Box4>,
+    pub what: What,
+}
+
+pub enum What {
     Text(Text),
+    Fill { at: Box4, color: Rgb },
+    /// From a point across or down to another.
+    Line { from: [i32; 2], to: [i32; 2], width: i32, color: Rgb },
     /// Its rows go up from the bottom of the box.
     Image { at: Box4, pixels: Pixels },
 }
@@ -59,7 +90,6 @@ pub struct Text {
     pub text: String,
     /// One for each character.
     pub advances: Vec<i32>,
-    pub clip: Option<Box4>,
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -75,7 +105,20 @@ fn part(b: &[u8], at: usize, len: usize) -> Option<&[u8]> {
 }
 
 fn whole(v: f64) -> i32 {
-    (v + 0.5).floor() as i32
+    ((v * 16.0).round() / 16.0 + 0.5).floor() as i32
+}
+
+/// A `COLORREF`, whose highest byte says only where it is from.
+fn color(c: u32) -> Rgb {
+    let [r, g, b, _] = c.to_le_bytes();
+    Rgb(u32::from_be_bytes([0, r, g, b]))
+}
+
+fn meet(a: Option<Box4>, b: Option<Box4>) -> Option<Box4> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]),
+        (a, b) => a.or(b),
+    }
 }
 
 /// A matrix: `x' = a x + c y + e`, `y' = b x + d y + f`.
@@ -105,12 +148,39 @@ struct Font {
 }
 
 #[derive(Clone)]
+enum Object {
+    Font(Font),
+    /// A solid pen's width and colour.
+    Pen(f64, u32),
+    /// A solid brush.
+    Brush(u32),
+    Nothing(Kind),
+    /// Dashed pens, hatched brushes and the like.
+    Other(Kind),
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Pen,
+    Brush,
+    Palette,
+}
+
+#[derive(Clone)]
 struct Dc {
     world: Matrix,
     map_mode: u32,
     window: [[f64; 2]; 2],
     viewport: [[f64; 2]; 2],
     font: Option<Font>,
+    pen: Object,
+    brush: Object,
+    /// The current point.
+    at: [f64; 2],
+    /// Of what's drawn, from `EMR_SETMETARGN` and since.
+    clip: [Option<Box4>; 2],
+    /// The raster operation is the usual one.
+    copies: bool,
     color: u32,
     align: u32,
     opaque: bool,
@@ -121,9 +191,63 @@ struct Grid {
     /// The frame's left and top in pixels.
     origin: [f64; 2],
     scale: [f64; 2],
+    /// Its size in units.
+    size: [i32; 2],
+}
+
+impl Grid {
+    /// The place across (`i` 0) or down (1) of `v` pixels.
+    fn at(&self, v: f64, i: usize) -> i32 {
+        whole((v - self.origin[i]) * self.scale[i])
+    }
+
+    /// A box of pixels.
+    fn area(&self, b: [f64; 4]) -> Box4 {
+        [self.at(b[0], 0), self.at(b[1], 1), self.at(b[2], 0), self.at(b[3], 1)]
+    }
+
+    /// The part of `b` on the form.
+    fn cut(&self, b: Box4) -> Box4 {
+        [b[0].max(0), b[1].max(0), b[2].min(self.size[0]), b[3].min(self.size[1])]
+    }
 }
 
 impl Dc {
+    /// The logical box `b` in pixels.
+    fn area(&self, [l, t, r, b]: [f64; 4]) -> Option<[f64; 4]> {
+        let [[sx, dx], [sy, dy]] = self.upright()?;
+        Some([l * sx + dx, t * sy + dy, r * sx + dx, b * sy + dy])
+    }
+
+    fn select(&mut self, o: Object) {
+        match o {
+            Object::Font(f) => self.font = Some(f),
+            Object::Pen(..) | Object::Nothing(Kind::Pen) | Object::Other(Kind::Pen) => self.pen = o,
+            Object::Brush(_) | Object::Nothing(Kind::Brush) | Object::Other(Kind::Brush) => self.brush = o,
+            Object::Nothing(Kind::Palette) | Object::Other(Kind::Palette) => {}
+        }
+    }
+
+    /// Selects one of Windows' own objects.
+    fn select_stock(&mut self, id: u32) {
+        self.select(match id {
+            0 => Object::Brush(0xFF_FFFF),
+            1 => Object::Brush(0xC0_C0C0),
+            2 => Object::Brush(0x80_8080),
+            3 => Object::Brush(0x40_4040),
+            4 => Object::Brush(0),
+            5 => Object::Nothing(Kind::Brush),
+            6 => Object::Pen(0.0, 0xFF_FFFF),
+            7 => Object::Pen(0.0, 0),
+            8 => Object::Nothing(Kind::Pen),
+            15 => Object::Other(Kind::Palette),
+            _ => {
+                self.font = None;
+                return;
+            }
+        });
+    }
+
     /// From logical coordinates to the file's pixels.
     fn matrix(&self) -> Option<Matrix> {
         let [[wx, wy], [ww, wh]] = self.window;
@@ -143,21 +267,80 @@ impl Dc {
     }
 }
 
-/// The EMF+ records that draw nothing: header, end, `GetDC`, modes, saved states and transforms.
-fn draws_nothing(emf_plus: u16) -> bool {
-    matches!(emf_plus, 0x4001 | 0x4002 | 0x4004 | 0x401D..=0x4026 | 0x402A..=0x4031)
+/// The state of an EMF+ player, as far as it matters.
+#[derive(Default)]
+struct Plus {
+    /// Whether it plays the plain records that follow.
+    gives_way: bool,
+    world: Option<Matrix>,
+    /// The regions of the file that hide nothing.
+    open_regions: Vec<u16>,
 }
 
-/// The EMF+ records of a comment, if it has any: their types and data.
-fn emf_plus(comment: &[u8]) -> Option<Vec<(u16, &[u8])>> {
-    let mut left = comment.get(4..)?.strip_prefix(b"EMF+")?;
+impl Plus {
+    /// Plays the records of a comment: only the colour of the whole form is drawn, and nothing may clip it.
+    fn play(&mut self, records: &[(u16, u16, &[u8])], grid: &Grid, ops: &mut Vec<Op>) -> Option<()> {
+        let floats = |b: &[u8], at: usize| -> Option<[f64; 4]> {
+            let mut out = [0.0; 4];
+            for (i, v) in out.iter_mut().enumerate() {
+                *v = f64::from(f32::from_bits(u32_at(b, at + i * 4)?));
+            }
+            Some(out)
+        };
+        let whole_form = |world: &Option<Matrix>, [x, y, w, h]: [f64; 4]| {
+            let m = world.filter(|m| m[1] == 0.0 && m[2] == 0.0)?;
+            let area = grid.area([x * m[0] + m[4], y * m[3] + m[5], (x + w) * m[0] + m[4], (y + h) * m[3] + m[5]]);
+            (grid.cut(area) == [0, 0, grid.size[0], grid.size[1]]).then_some(())
+        };
+        for &(ty, flags, data) in records {
+            self.gives_way = ty == 0x4004;
+            match ty {
+                // Header, end, `GetDC`, modes, saved states.
+                0x4001 | 0x4002 | 0x4004 | 0x401D..=0x4025 | 0x4031 => {}
+                // An object: a region is the whole plane or a rectangle.
+                0x4008 => {
+                    self.open_regions.retain(|r| *r != flags & 0xFF);
+                    let open = flags >> 8 == 4 && match u32_at(data, 8)? {
+                        0x1000_0003 => true,
+                        0x1000_0000 => whole_form(&Some(SAME), floats(data, 12)?).is_some(),
+                        _ => false,
+                    };
+                    if open {
+                        self.open_regions.push(flags & 0xFF);
+                    }
+                }
+                // `FillRects` in a colour of its own.
+                0x400A if flags == 0x8000 && u32_at(data, 4)? == 1 && u32_at(data, 0)? >> 24 == 0xFF => {
+                    whole_form(&self.world, floats(data, 8)?)?;
+                    ops.push(Op { clip: None, what: What::Fill { at: [0, 0, grid.size[0], grid.size[1]], color: Rgb(u32_at(data, 0)? & 0xFF_FFFF) } });
+                }
+                0x402A => {
+                    let (a, b) = (floats(data, 0)?, floats(data, 8)?);
+                    self.world = Some([a[0], a[1], a[2], a[3], b[2], b[3]]);
+                }
+                0x402B => self.world = Some(SAME),
+                0x4026 | 0x402C..=0x402F => self.world = None,
+                // Pages in pixels.
+                0x4030 if flags == 2 && u32_at(data, 0)? == 1f32.to_bits() => {}
+                0x4032 if flags == 0 => whole_form(&Some(SAME), floats(data, 0)?)?,
+                0x4034 if flags >> 8 == 0 && self.open_regions.contains(&flags) => {}
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+}
+
+/// The EMF+ records of a comment, if it has any: their types, flags and data.
+fn emf_plus(comment: &[u8]) -> Option<Vec<(u16, u16, &[u8])>> {
+    let mut left = part(comment, 4, u32_at(comment, 0)? as usize)?.strip_prefix(b"EMF+")?;
     let mut out = Vec::new();
     while left.len() >= 12 {
-        let (ty, size) = (u32_at(left, 0)? as u16, u32_at(left, 4)? as usize);
+        let (ty, flags, size) = (u32_at(left, 0)? as u16, (u32_at(left, 0)? >> 16) as u16, u32_at(left, 4)? as usize);
         if size < 12 || size > left.len() {
             break;
         }
-        out.push((ty, &left[12..size]));
+        out.push((ty, flags, &left[12..size]));
         left = &left[size..];
     }
     Some(out)
@@ -187,7 +370,8 @@ pub fn read(b: &[u8]) -> Option<Drawing> {
     }
     let mut dpi = [0, 1].map(|i| pixels[i] * 25.4 / mm[i]);
     let plus = records(b).take(3).filter(|r| r.0 == 70).find_map(|r| emf_plus(&r.1[8..])?.into_iter().find(|p| p.0 == 0x4001));
-    if let Some((_, header)) = plus {
+    let mixed = plus.is_some();
+    if let Some((.., header)) = plus {
         let own = [f64::from(u32_at(header, 8)?), f64::from(u32_at(header, 12)?)];
         if own.contains(&0.0) {
             return None;
@@ -197,19 +381,37 @@ pub fn read(b: &[u8]) -> Option<Drawing> {
     let across = [0, 1].map(|i| pixels[i] / mm[i] / 100.0);
     let frame = [(right - left) * across[0], (bottom - top) * across[1]];
     let parts = dpi.map(|d| (2880.0 / d).ceil());
-    let grid = Grid { origin: [left * across[0], top * across[1]], scale: [0, 1].map(|i| (frame[i] + 1.5).floor() * parts[i] / frame[i]) };
-    let unit = [0, 1].map(|i| 72.0 / dpi[i] / parts[i]);
-    let size = [0, 1].map(|i| (frame[i] + 1.0) * 72.0 / dpi[i]);
-    Some(Drawing { size, unit, ops: play(b, &grid)? })
+    let units = [0, 1].map(|i| (frame[i] + 1.5).floor() * parts[i]);
+    let grid = Grid { origin: [left * across[0], top * across[1]], scale: [0, 1].map(|i| units[i] / frame[i]), size: units.map(|u| u as i32) };
+    let size = [0, 1].map(|i| ((frame[i] + 1.0) * 72.0 / dpi[i] * (1.0 - 2e-7)) as f32);
+    Some(Drawing { size, per_inch: [0, 1].map(|i| (dpi[i] * parts[i]) as f32), ops: play(b, &grid, mixed)? })
 }
 
-fn play(b: &[u8], grid: &Grid) -> Option<Vec<Op>> {
+/// `mixed`: it has EMF+ records too.
+fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
     let mut ops = Vec::new();
-    let mut dc = Dc { world: SAME, map_mode: 1, window: [[0.0; 2], [1.0; 2]], viewport: [[0.0; 2], [1.0; 2]], font: None, color: 0, align: 0, opaque: true };
+    let mut dc = Dc {
+        world: SAME,
+        map_mode: 1,
+        window: [[0.0; 2], [1.0; 2]],
+        viewport: [[0.0; 2], [1.0; 2]],
+        font: None,
+        pen: Object::Pen(0.0, 0),
+        brush: Object::Brush(0xFF_FFFF),
+        at: [0.0; 2],
+        clip: [None; 2],
+        copies: true,
+        color: 0,
+        align: 0,
+        opaque: true,
+    };
     let mut saved: Vec<Dc> = Vec::new();
-    // (`None`: a pen, brush or palette.)
-    let mut objects: HashMap<u32, Option<Font>> = HashMap::new();
+    let mut objects: HashMap<u32, Object> = HashMap::new();
+    let mut plus = Plus { gives_way: !mixed, ..Default::default() };
     for (ty, r) in records(b).skip(1) {
+        if !plus.gives_way && !matches!(ty, 14 | 70) {
+            continue;
+        }
         let n = |i: usize| i32_at(r, 8 + i * 4);
         let point = || Some([f64::from(n(0)?), f64::from(n(1)?)]);
         match ty {
@@ -218,9 +420,24 @@ fn play(b: &[u8], grid: &Grid) -> Option<Vec<Op>> {
             10 => dc.window[0] = point()?,
             11 => dc.viewport[1] = point()?,
             12 => dc.viewport[0] = point()?,
-            // Modes of what isn't drawn here: brush origin, mapper flags, polygons, raster operation,
-            // stretching, mitres, colour management; and the current point.
-            13 | 16 | 19 | 20 | 21 | 27 | 58 | 98 => {}
+            // Modes of what isn't drawn here: brush origin, mapper flags, polygons, stretching, mitres and
+            // colour management.
+            13 | 16 | 19 | 21 | 58 | 98 => {}
+            20 => dc.copies = n(0)? == 13,
+            27 => dc.at = point()?,
+            28 => dc.clip = [meet(dc.clip[0], dc.clip[1]), None],
+            30 => {
+                let area = dc.area([f64::from(n(0)?), f64::from(n(1)?), f64::from(n(2)?), f64::from(n(3)?)])?;
+                dc.clip[1] = meet(dc.clip[1], Some(grid.area(area)));
+            }
+            // A region in pixels takes the clip's place, if it's one box; without one there's none.
+            75 if n(1)? == 5 => {
+                dc.clip[1] = match n(0)? {
+                    0 => None,
+                    _ if n(4)? == 1 => Some(grid.area([f64::from(n(10)?), f64::from(n(11)?), f64::from(n(12)?), f64::from(n(13)?)])),
+                    _ => return None,
+                }
+            }
             17 => dc.map_mode = n(0)? as u32,
             18 => dc.opaque = n(0)? == 2,
             22 => dc.align = n(0)? as u32,
@@ -248,15 +465,26 @@ fn play(b: &[u8], grid: &Grid) -> Option<Vec<Op>> {
             }
             37 => {
                 let id = n(0)? as u32;
-                if id & 0x8000_0000 == 0 {
-                    if let Some(font) = objects.get(&id)? {
-                        dc.font = Some(font.clone());
-                    }
-                } else if matches!(id & 0xFF, 10..=14 | 16 | 17) {
-                    dc.font = None;
-                }
+                if id & 0x8000_0000 == 0 { dc.select(objects.get(&id)?.clone()) } else { dc.select_stock(id & 0xFF) }
             }
-            38 | 39 | 49 | 95 => _ = objects.insert(n(0)? as u32, None),
+            38 => {
+                let pen = match n(1)? {
+                    0 | 6 => Object::Pen(f64::from(n(2)?), n(4)? as u32),
+                    5 => Object::Nothing(Kind::Pen),
+                    _ => Object::Other(Kind::Pen),
+                };
+                objects.insert(n(0)? as u32, pen);
+            }
+            39 => {
+                let brush = match n(1)? {
+                    0 => Object::Brush(n(2)? as u32),
+                    1 => Object::Nothing(Kind::Brush),
+                    _ => Object::Other(Kind::Brush),
+                };
+                objects.insert(n(0)? as u32, brush);
+            }
+            49 => _ = objects.insert(n(0)? as u32, Object::Other(Kind::Palette)),
+            95 => _ = objects.insert(n(0)? as u32, Object::Other(Kind::Pen)),
             40 => _ = objects.remove(&(n(0)? as u32)),
             48 => {}
             82 => {
@@ -269,31 +497,68 @@ fn play(b: &[u8], grid: &Grid) -> Option<Vec<Op>> {
                     face: String::from_utf16(&face.collect::<Vec<_>>()).ok()?,
                     plain: n(2)? == 0 && n(3)? == 0 && style[1] == 0 && style[2] == 0,
                 };
-                objects.insert(n(0)? as u32, Some(font));
+                objects.insert(n(0)? as u32, Object::Font(font));
             }
             70 => {
-                if emf_plus(&r[8..]).is_some_and(|plus| plus.iter().any(|p| !draws_nothing(p.0))) {
-                    return None;
+                if let Some(records) = emf_plus(&r[8..]) {
+                    plus.play(&records, grid, &mut ops)?;
                 }
             }
-            84 => ops.push(Op::Text(text(r, &dc, grid)?)),
-            114 => {
-                let [[sx, dx], [sy, dy]] = dc.upright()?;
+            54 => {
+                let to = point()?;
+                let what = line(&dc, grid, dc.at, to)?;
+                dc.at = to;
+                ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what });
+            }
+            76 => {
+                const NOTHING: i32 = 0xAA_0029;
+                const PATTERN: i32 = 0xF0_0021;
+                let at = match (n(8)?, &dc.brush) {
+                    (NOTHING, _) | (PATTERN, Object::Nothing(_)) => continue,
+                    (PATTERN, Object::Brush(brush)) => Some(*brush),
+                    _ => None,
+                };
                 let [x, y, w, h] = [n(4)?, n(5)?, n(6)?, n(7)?].map(f64::from);
-                let at = |v: f64, i: usize, scale: f64, by: f64| whole((v * scale + by - grid.origin[i]) * grid.scale[i]);
+                let area = grid.area(dc.area([x, y, x + w, y + h])?);
+                ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Fill { at: area, color: color(at?) } });
+            }
+            84 => {
+                let (text, clip) = text(r, &dc, grid)?;
+                ops.push(Op { clip: meet(meet(dc.clip[0], dc.clip[1]), clip), what: What::Text(text) });
+            }
+            114 => {
+                let [x, y, w, h] = [n(4)?, n(5)?, n(6)?, n(7)?].map(f64::from);
+                let at = grid.area(dc.area([x, y, x + w, y + h])?);
                 let (bmi, bits) = (part(r, u32_at(r, 84)? as usize, u32_at(r, 88)? as usize)?, part(r, u32_at(r, 92)? as usize, u32_at(r, 96)? as usize)?);
                 let src = [i32_at(r, 44)?, i32_at(r, 48)?, i32_at(r, 100)?, i32_at(r, 104)?];
                 let pixels = (n(8)? as u32 >> 16 == 0x1FF).then(|| blended(bmi, bits, src))??;
-                let at = [at(x, 0, sx, dx), at(y, 1, sy, dy), at(x + w, 0, sx, dx), at(y + h, 1, sy, dy)];
                 if at[2] <= at[0] || at[3] <= at[1] {
                     return None;
                 }
-                ops.push(Op::Image { at, pixels });
+                ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Image { at, pixels } });
             }
             _ => return None,
         }
     }
     Some(ops)
+}
+
+/// `EMR_LINETO` with a solid pen of a pixel, across to the right or down: from the middle of its first pixel
+/// to the middle of its last, which is the one before its end (77 lines in 5 documents).
+fn line(dc: &Dc, grid: &Grid, from: [f64; 2], to: [f64; 2]) -> Option<What> {
+    let Object::Pen(width, pen) = dc.pen else { return None };
+    let [[sx, dx], [sy, dy]] = dc.upright()?;
+    let [x0, y0, x1, y1] = [from[0] * sx + dx, from[1] * sy + dy, to[0] * sx + dx, to[1] * sy + dy];
+    if !dc.copies || width * sx > 1.0 || !(y0 == y1 && x1 > x0 || x0 == x1 && y1 > y0) {
+        return None;
+    }
+    let (shorter, lower) = if y0 == y1 { (1.0, 0.0) } else { (0.0, 1.0) };
+    Some(What::Line {
+        from: [grid.at(x0 + 0.5, 0), grid.at(y0 + 0.5, 1)],
+        to: [grid.at(x1 + 0.5 - shorter, 0), grid.at(y1 + 0.5 - lower, 1)],
+        width: whole(grid.scale[0]),
+        color: color(pen),
+    })
 }
 
 /// The bitmap `AlphaBlend` draws, if it's a whole one with an alpha channel. Word keeps its rows and its
@@ -316,8 +581,8 @@ fn blended(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
     Some(Pixels { size, rgb, alpha: alpha.iter().any(|a| *a != 255).then_some(alpha) })
 }
 
-/// The text of an `EMR_EXTTEXTOUTW` record.
-fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<Text> {
+/// The text of an `EMR_EXTTEXTOUTW` record, and its own clip.
+fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
     const CLIPPED: u32 = 4;
     const WITHOUT_RECTANGLE: u32 = 0x100;
     let font = dc.font.as_ref().filter(|f| f.plain && f.height != 0.0)?;
@@ -333,7 +598,6 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<Text> {
     if text.chars().count() != count || text.chars().any(char::is_control) {
         return None;
     }
-    let at = |v: f64, i: usize, scale: f64, by: f64| whole((v * scale + by - grid.origin[i]) * grid.scale[i]);
     let (x, y) = (f64::from(n(0)?), f64::from(n(1)?));
     // Letters have their places at the file's own size: whole advances and a whole ascent, stretched.
     // Every advance is rounded by itself (142 letters), and centred text starts half its width in whole
@@ -352,37 +616,40 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<Text> {
         8 => tall().map(|t| t.ascent - t.height)?,
         _ => tall()?.ascent,
     };
-    let [r8, g8, b8, _] = dc.color.to_le_bytes();
     let rect = [n(5)?, n(6)?, n(7)?, n(8)?].map(f64::from);
-    Some(Text {
+    let clip = if options & CLIPPED != 0 { Some(grid.area(dc.area(rect)?)) } else { None };
+    let text = Text {
         advances: steps.iter().map(|s| whole(f64::from(*s) * sx * grid.scale[0])).collect(),
-        at: [at(x, 0, sx, dx), at(y, 1, sy, dy + down)],
+        at: [grid.at(x * sx + dx, 0), grid.at(y * sy + dy + down, 1)],
         em: whole(em * sy * grid.scale[1]),
         face: font.face.clone(),
         bold: font.bold,
         italic: font.italic,
-        color: Rgb(u32::from_be_bytes([0, r8, g8, b8])),
+        color: color(dc.color),
         text,
-        clip: (options & CLIPPED != 0).then(|| [at(rect[0], 0, sx, dx), at(rect[1], 1, sy, dy), at(rect[2], 0, sx, dx), at(rect[3], 1, sy, dy)]),
-    })
+    };
+    Some((text, clip))
 }
 
 /// A [`Drawing`] with its fonts found.
 pub(crate) struct Ready {
     /// Of the form, in points.
-    size: [f64; 2],
-    ops: Vec<ReadyOp>,
+    size: [f32; 2],
+    ops: Vec<(Option<Path>, ReadyOp)>,
 }
 
 enum ReadyOp {
-    Text { font: krilla::text::Font, size: f32, at: [f32; 2], fill: Fill, text: String, glyphs: Vec<(u32, Range<usize>, i32, f32)>, clip: Option<Path> },
+    Text { font: krilla::text::Font, size: f32, at: [f32; 2], fill: Fill, text: String, glyphs: Vec<(u32, Range<usize>, i32, f32)> },
+    Fill(Path, Fill),
+    Line(Path, Stroke),
     /// Left, top, width and height.
     Image { image: Image, at: [f32; 4] },
 }
 
 impl Ctx<'_> {
-    /// Draws the metafile `media` in the box at `(x, y)` as Word does, if all of it is covered.
-    pub(crate) fn draw_metafile(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32) -> bool {
+    /// Draws the metafile `media` in the box at `(x, y)` as Word does, on the colour `back`, if all of it is
+    /// covered.
+    pub(crate) fn draw_metafile(&mut self, s: &mut Surface, media: &Arc<str>, [x, y, w, h]: [f32; 4], back: Option<Rgb>) -> bool {
         let page_h = self.page.1;
         if !self.metafiles.contains_key(media) {
             let ready = self.doc.media(media).and_then(|m| read(&m.data)).and_then(|d| self.metafile_ready(d));
@@ -398,20 +665,50 @@ impl Ctx<'_> {
         let lean = |at: f32| -((72.0 * at).abs().next_up() - (72.0 * at).abs()) / 5184.0;
         // Each step by itself as in Word's PDF, for readers to multiply and round them in the same order.
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, page_h));
+        if let Some(back) = back {
+            // The picture's box, and again the form's.
+            s.set_fill(Some(Fill { paint: crate::color(back), ..Default::default() }));
+            s.set_stroke(None);
+            for [x, y] in [[pdf_num(x.into()), pdf_num(f64::from(page_h) - f64::from(y) - f64::from(h))], [left, bottom]] {
+                let mut path = PathBuilder::new();
+                if let Some(r) = Rect::from_xywh(x, y, pdf_num(w.into()), pdf_num(h.into())) {
+                    path.push_rect(r);
+                }
+                if let Some(path) = path.finish() {
+                    s.draw_path(&path);
+                }
+            }
+        }
         s.push_space(&Transform::from_row(inches(w), lean(bottom), lean(left), inches(h), left, bottom));
-        s.push_space(&Transform::from_scale(pdf_num(72.0 / ready.size[0]), pdf_num(72.0 / ready.size[1])));
-        for op in &ready.ops {
+        s.push_space(&Transform::from_scale(pdf_num((72.0 / ready.size[0]).into()), pdf_num((72.0 / ready.size[1]).into())));
+        let form = Rect::from_xywh(0.0, 0.0, ready.size[0], ready.size[1]).and_then(|r| {
+            let mut path = PathBuilder::new();
+            path.push_rect(r);
+            path.finish()
+        });
+        if let Some(form) = &form {
+            s.push_clip_path(form, &FillRule::NonZero);
+        }
+        for (clip, op) in &ready.ops {
+            if let Some(clip) = clip {
+                s.push_clip_path(clip, &FillRule::NonZero);
+            }
             match op {
-                ReadyOp::Text { font, size, at, fill, text, glyphs, clip } => {
-                    if let Some(clip) = clip {
-                        s.push_clip_path(clip, &FillRule::NonZero);
-                    }
+                ReadyOp::Text { font, size, at, fill, text, glyphs } => {
                     s.set_fill(Some(fill.clone()));
                     s.set_stroke(None);
                     crate::placed::draw_free(s, font, *size, *at, text, glyphs);
-                    if clip.is_some() {
-                        s.pop();
-                    }
+                }
+                ReadyOp::Fill(path, fill) => {
+                    s.set_fill(Some(fill.clone()));
+                    s.set_stroke(None);
+                    s.draw_path(path);
+                }
+                ReadyOp::Line(path, stroke) => {
+                    s.set_fill(None);
+                    s.set_stroke(Some(stroke.clone()));
+                    s.draw_path(path);
+                    s.set_stroke(None);
                 }
                 ReadyOp::Image { image, at: [x, y, w, h] } => {
                     // (krilla's own images hang from their top left corner.)
@@ -420,50 +717,64 @@ impl Ctx<'_> {
                     s.pop();
                 }
             }
+            if clip.is_some() {
+                s.pop();
+            }
         }
-        (0..3).for_each(|_| s.pop());
+        (0..3 + usize::from(form.is_some())).for_each(|_| s.pop());
         true
     }
 
-    fn metafile_ready(&mut self, d: Drawing) -> Option<Ready> {
-        let across = |v: i32| f64::from(v) * d.unit[0];
-        let up = |v: i32| d.size[1] - f64::from(v) * d.unit[1];
+    fn metafile_ready(&mut self, mut d: Drawing) -> Option<Ready> {
+        let num = |v: f32| pdf_num(v.into());
         let mut ops = Vec::new();
         // (The document's own defaults have no say in a picture.)
         let plain = Doc::default();
-        for op in d.ops {
-            ops.push(match op {
-                Op::Image { at: [l, t, r, b], pixels: p } => {
-                    let at = [across(l), up(t), across(r) - across(l), up(t) - up(b)].map(pdf_num);
+        let drawn = std::mem::take(&mut d.ops);
+        let area = |[l, t, r, b]: Box4| {
+            let mut path = PathBuilder::new();
+            path.push_rect(Rect::from_xywh(num(d.across(l)), num(d.up(b)), num(d.across(r.saturating_sub(l))), num(d.tall(b.saturating_sub(t))))?);
+            path.finish()
+        };
+        let solid = |c: Rgb| Fill { paint: crate::color(c), ..Default::default() };
+        for Op { clip, what } in drawn {
+            // (What nothing of is left shows nothing.)
+            let empty = |b: &Box4| b[2] <= b[0] || b[3] <= b[1];
+            if clip.as_ref().is_some_and(empty) || matches!(&what, What::Fill { at, .. } if empty(at)) {
+                continue;
+            }
+            let op = match what {
+                What::Fill { at, color } => ReadyOp::Fill(area(at)?, solid(color)),
+                What::Line { from, to, width, color } => {
+                    let mut path = PathBuilder::new();
+                    path.move_to(num(d.across(from[0])), num(d.up(from[1])));
+                    path.line_to(num(d.across(to[0])), num(d.up(to[1])));
+                    let stroke = Stroke { paint: crate::color(color), width: num(d.across(width)), line_cap: LineCap::Square, line_join: LineJoin::Round, ..Default::default() };
+                    ReadyOp::Line(path.finish()?, stroke)
+                }
+                What::Image { at: [l, t, r, b], pixels: p } => {
+                    let at = [d.across(l), d.up(t), d.across(r.saturating_sub(l)), d.tall(b.saturating_sub(t))].map(num);
                     let (size, has_alpha) = (p.size, p.alpha.is_some());
                     let word = WordLossless { color: p.rgb, bpc: 8, palette: None, alpha: p.alpha, alpha_bpc: 8, black_matte: has_alpha };
                     let key = [&word.color[..], word.alpha.as_deref().unwrap_or_default()].concat();
                     ReadyOp::Image { image: Image::from_word_lossless(key.into(), size, ImageColorspace::Rgb, has_alpha, 0, move |_| Ok(word)), at }
                 }
-                Op::Text(t) => {
+                What::Text(t) => {
                     let name = Some(FontRef::Name(t.face.as_str().into()));
                     let props = CharProps { fonts: Fonts { ascii: name.clone(), h_ansi: name, ..Default::default() }, bold: Some(t.bold), italic: Some(t.italic), color: Some(Color::Rgb(t.color)), ..Default::default() };
                     let (style, _) = self.engine.shaper.draw_style(&plain, None, &props);
-                    let size = pdf_num(f64::from(t.em) * d.unit[0]);
+                    let size = num(d.across(t.em));
                     let runs = self.engine.shaper.glyph_runs(&t.text, &style);
                     let [run] = &runs[..] else { return None };
                     if size <= 0.0 || run.embolden || run.skew != 0.0 || !style.prints(&t.text) || run.glyphs.len() != t.advances.len() {
                         return None;
                     }
                     let (font, widths) = self.font(&run.font, &style)?;
-                    let glyphs = run.glyphs.iter().zip(&t.advances).map(|(g, a)| (g.0, g.4.clone(), widths.get(g.0 as usize).copied().unwrap_or(0).into(), (f64::from(*a) * d.unit[0]) as f32));
-                    let clip = match t.clip {
-                        None => None,
-                        Some([l, t, r, b]) => {
-                            let corners = [across(l), up(b), across(r), up(t)].map(|v| v as f32);
-                            let mut path = PathBuilder::new();
-                            path.push_rect(Rect::from_ltrb(corners[0], corners[1], corners[2], corners[3])?);
-                            path.finish()
-                        }
-                    };
-                    ReadyOp::Text { font, size, at: [pdf_num(across(t.at[0])), pdf_num(up(t.at[1]))], fill: Fill { paint: crate::color(t.color), ..Default::default() }, glyphs: glyphs.collect(), text: t.text, clip }
+                    let glyphs = run.glyphs.iter().zip(&t.advances).map(|(g, a)| (g.0, g.4.clone(), widths.get(g.0 as usize).copied().unwrap_or(0).into(), d.across(*a)));
+                    ReadyOp::Text { font, size, at: [num(d.across(t.at[0])), num(d.up(t.at[1]))], fill: solid(t.color), glyphs: glyphs.collect(), text: t.text }
                 }
-            });
+            };
+            ops.push((if let Some(c) = clip { Some(area(c)?) } else { None }, op));
         }
         Some(Ready { size: d.size, ops })
     }
@@ -513,34 +824,85 @@ mod tests {
     #[test]
     fn text_is_on_the_grid_of_words_form() {
         let d = read(&label()).unwrap();
-        let points = |v: i32, i: usize| f64::from(v) * d.unit[i];
-        let near = |a: f64, b: f64| assert!((a - b).abs() < 0.0006, "{a} isn't {b}");
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.0006, "{a} isn't {b}");
         near(d.size[0], 104.436);
         near(d.size[1], 67.926);
-        let [Op::Text(t)] = &d.ops[..] else { panic!() };
+        let [Op { clip, what: What::Text(t) }] = &d.ops[..] else { panic!() };
         // Word: `11.173 Tf`, `40.228 8.9605 Tm`, a clip 102.61 by 67.09 from the top.
-        near(points(t.em, 0), 11.173);
-        near(points(t.at[0], 0), 40.228);
-        near(d.size[1] - points(t.at[1], 1), 8.9605);
-        let clip = t.clip.unwrap();
-        near(points(clip[2], 0) / 10.0, 10.261);
-        near(points(clip[3], 1), 67.09);
+        near(d.across(t.em), 11.173);
+        near(d.across(t.at[0]), 40.228);
+        near(d.up(t.at[1]), 8.9605);
+        let clip = clip.unwrap();
+        near(d.across(clip[2]) / 10.0, 10.261);
+        near(d.tall(clip[3]), 67.09);
         // Each rounded by itself: `TJ` numbers 18, 50, 50 and 14 after the first four letters.
         assert_eq!(t.advances, [247, 82, 82, 247, 247]);
         assert_eq!(t.text, "Slide");
     }
 
+    /// `tdf122594`: a sheet's grid, in a file of 96 dpi with EMF+ records, whose plain ones count after a
+    /// `GetDC` only.
+    fn sheet() -> Vec<u8> {
+        let plus = |records: &[[i32; 7]]| {
+            let data: Vec<i32> = records.iter().flat_map(|r| r[..(r[1] / 4) as usize].to_vec()).collect();
+            record(70, &[&[data.len() as i32 * 4 + 4, i32::from_le_bytes(*b"EMF+")][..], &data].concat())
+        };
+        let header = [0x1_4001, 28, 16, 0xDBC0_1002u32 as i32, 1, 96, 96];
+        let get_dc = [0x4004, 12, 0, 0, 0, 0, 0];
+        let line = |from: [i32; 2], to: [i32; 2]| [record(27, &from), record(54, &to)].concat();
+        let fill = |[x, y, w, h]: [i32; 4]| record(76, &[0, 0, 0, 0, x, y, w, h, 0xF0_0021, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        emf([5108, 1084], [1024, 768, 271, 203], &[
+            plus(&[header]),
+            fill([0, 0, 9, 9]),
+            plus(&[get_dc]),
+            record(30, &[0, 0, 193, 41]),
+            record(39, &[2, 0, 0xD4_D4D4, 0]),
+            record(37, &[2]),
+            record(38, &[3, 0, 0, 0, 0xD4_D4D4]),
+            record(37, &[3]),
+            line([0, 20], [192, 20]),
+            fill([0, 20, 192, 1]),
+            line([64, 0], [64, 41]),
+            plus(&[[0x4002, 12, 0, 0, 0, 0, 0]]),
+            fill([0, 0, 9, 9]),
+        ])
+    }
+
+    #[test]
+    fn grid_lines_are_where_word_has_them() {
+        let d = read(&sheet()).unwrap();
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.0051, "{a} isn't {b}");
+        let [across, fill, down] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        let clip = across.clip.unwrap();
+        near(d.across(clip[2]), 145.5);
+        near(d.tall(clip[3]), 31.5);
+        // `0.75 w`, `0.375 15.758 m 144.35 15.758 l`, `48.625 31.133 m 48.625 0.40783 l`.
+        let line = |op: &Op, want: [f32; 4]| {
+            let What::Line { from, to, width, .. } = op.what else { panic!() };
+            near(d.across(width), 0.75);
+            [d.across(from[0]), d.up(from[1]), d.across(to[0]), d.up(to[1])].into_iter().zip(want).for_each(|(a, b)| near(a, b));
+        };
+        line(across, [0.375, 15.758, 144.35, 15.758]);
+        line(down, [48.625, 31.133, 48.625, 0.40783]);
+        // `0 15.383 144.75 0.75 re`: its top is 614.48 units down, which is 614.5 in sixteenths.
+        let What::Fill { at: [l, t, r, b], .. } = fill.what else { panic!() };
+        assert_eq!((l, t), (0, 615));
+        near(d.up(b), 15.383);
+        near(d.across(r), 144.75);
+    }
+
     #[test]
     fn damaged_metafiles_and_others_stay_pictures() {
-        let whole = label();
-        for end in 0..whole.len() {
-            read(&whole[..end]);
-        }
-        for at in 0..whole.len() {
-            for byte in [0, 0x7F, 0xFF] {
-                let mut b = whole.clone();
-                b[at] = byte;
-                read(&b);
+        for whole in [label(), sheet()] {
+            for end in 0..whole.len() {
+                read(&whole[..end]);
+            }
+            for at in 0..whole.len() {
+                for byte in [0, 0x7F, 0xFF] {
+                    let mut b = whole.clone();
+                    b[at] = byte;
+                    read(&b);
+                }
             }
         }
         // A record that isn't covered (`EMR_PAINTRGN`).
