@@ -227,6 +227,7 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and 
 
 ## Unexplained
 
+- **No-break spaces in justified lines** usually keep their own width, but in some documents they stretch like the others. In ten copies of one such document, each with one thing changed, they stopped only in mode 15 and when the default `w:rFonts` named `minorHAnsi` instead of `minorEastAsia` as `eastAsiaTheme`. `w:useFELayout`, the run's East Asian font and `w:lang` made no difference there, nor did the setting and the font in 96 lines of a document without that theme font. Of four such spaces in real documents with `minorEastAsia` before mode 15, three stretch and one, in a run of its own on a line with very wide spaces, doesn't. Quire never stretches them.
 - **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
 - **Column edges on an exact half dot in mode 15** (1 in 12 for arbitrary twips): 13 of 19 are right, the others one dot off. No sum of rounded widths, spaces and margins gave more than 15. In older modes all 51 are right.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
