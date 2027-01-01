@@ -285,6 +285,10 @@ fn shade_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb, pattern: 
 }
 
 fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern) {
+    fill_pattern_with(s, x, y, w, h, p, Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 0.0));
+}
+
+fn fill_pattern_with(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern, transform: Transform) {
     let mut pb = PathBuilder::new();
     Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).into_iter().for_each(|r| pb.push_rect(r));
     let (Some(path), Some(size)) = (pb.finish(), Size::from_wh(ShadePattern::SIZE, ShadePattern::SIZE)) else { return };
@@ -295,12 +299,11 @@ fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern
     let mut builder = s.stream_builder();
     let mut one = builder.surface();
     // Upright in the file as Word's are: viewers round them alike.
-    let flip = |by| Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, by);
-    one.push_transform(&flip(ShadePattern::SIZE));
+    one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, ShadePattern::SIZE));
     one.draw_image(Image::from_rgba8(dots.collect(), 8, 8), size);
     one.pop();
     one.finish();
-    let pattern = krilla::paint::Pattern { stream: builder.finish(), transform: flip(0.0), width: ShadePattern::SIZE, height: ShadePattern::SIZE };
+    let pattern = krilla::paint::Pattern { stream: builder.finish(), transform, width: ShadePattern::SIZE, height: ShadePattern::SIZE };
     s.set_fill(Some(Fill { paint: pattern.into(), ..Default::default() }));
     s.set_stroke(None);
     s.draw_path(&path);
@@ -606,7 +609,7 @@ impl Ctx<'_> {
     fn grid_pattern(&self, s: &mut Surface, edges: [i32; 4], pattern: ShadePattern) {
         let [x, y, w, h] = self.page.0.bar_f32(edges);
         s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, self.page.1));
-        fill_pattern(s, x, y, w, h, pattern);
+        fill_pattern_with(s, x, y, w, h, pattern, Transform::from_translate(0.0, self.page.1));
         s.pop();
     }
 
@@ -1510,15 +1513,18 @@ impl Ctx<'_> {
         // A stroke-only shape has no area for a stretched or tiled picture.
         let Some(outline) = pb.finish() else { return };
         if let Some(tile) = fill.tile {
-            // A pattern's tile has a unit for each of its pixels, as Word's do: viewers round them alike.
+            // A pattern's tile has a unit for each of its pixels, upright as Word writes it.
             let k = if tile.on_page { 16.0 / tile.size[0] } else { 1.0 };
-            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tile.size[0] * k, tile.size[1] * k)) else { return };
+            let (tw, th) = (tile.size[0] * k, tile.size[1] * k);
+            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tw, th)) else { return };
             let mut builder = s.stream_builder();
             let mut one = builder.surface();
+            one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, th));
             one.draw_image(img, size);
+            one.pop();
             one.finish();
             let stream = builder.finish();
-            // From the first tile to the turned box, about its centre.
+            // From the first tile to the turned box, about its centre, then upright in PDF space.
             let (ox, oy) = if tile.on_page {
                 // The one above the box's corner, on the page's grid.
                 ((fx / tile.size[0]).floor() * tile.size[0], ((fy / tile.size[1]).floor() - 1.0) * tile.size[1])
@@ -1529,9 +1535,47 @@ impl Ctx<'_> {
             let (sn, cs) = rot.to_radians().sin_cos();
             let (mx, my) = (if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 });
             let (a, b, c, d) = (cs * mx, sn * mx, -sn * my, cs * my);
-            let transform = Transform::from_row(a / k, b / k, c / k, d / k, cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
-            let pattern = krilla::paint::Pattern { stream, transform, width: tile.size[0] * k, height: tile.size[1] * k };
+            let (tx, ty) = (cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
             let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
+            if let Some(pdf_h) = pdf_page_h(s, self.page.1) {
+                let mut npb = PathBuilder::new();
+                for cont in paths.iter().flatten().filter(|cont| cont.fill && cont.points.len() >= 3) {
+                    if let Some(corners) = cont.curves.is_empty().then(|| quire_layout::geom::box_corners(&cont.points, cont.closed)).flatten() {
+                        let x0 = pdf_num(f64::from(x) + f64::from(corners[0][0]));
+                        let y_bot = f64::from(y) + f64::from(corners[0][1]);
+                        let y_top = f64::from(y) + f64::from(corners[2][1]);
+                        let rw = pdf_num(f64::from(corners[2][0]) - f64::from(corners[0][0]));
+                        let rh = pdf_num(y_bot - y_top);
+                        let y0 = pdf_num(f64::from(pdf_h) - y_bot);
+                        npb.move_to(x0, y0);
+                        npb.line_to(x0 + rw, y0);
+                        npb.line_to(x0 + rw, y0 + rh);
+                        npb.line_to(x0, y0 + rh);
+                        npb.close();
+                    } else {
+                        let map = |p: [f32; 2]| (pdf_num(f64::from(x) + f64::from(p[0])), pdf_num(f64::from(pdf_h) - (f64::from(y) + f64::from(p[1]))));
+                        let (x0, y0) = map(cont.points[0]);
+                        npb.move_to(x0, y0);
+                        for &p in &cont.points[1..] {
+                            let (px, py) = map(p);
+                            npb.line_to(px, py);
+                        }
+                        npb.close();
+                    }
+                }
+                if let Some(native_outline) = npb.finish() {
+                    let transform = Transform::from_row(a / k, -b / k, -c / k, d / k, tx + c / k * th, pdf_h - (ty + d / k * th));
+                    let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
+                    s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, pdf_h));
+                    s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
+                    s.set_stroke(None);
+                    s.draw_path(&native_outline);
+                    s.pop();
+                    return;
+                }
+            }
+            let transform = Transform::from_row(a / k, b / k, -c / k, -d / k, tx + c / k * th, ty + d / k * th);
+            let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
             s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
             s.set_stroke(None);
             s.draw_path(&outline);
