@@ -3483,7 +3483,7 @@ fn float_row(doc: &Document, props: &RowProps) -> RowProps {
 fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
     let raised = row.raised(doc);
     let row = raised.as_ref().unwrap_or(row);
-    !matches!(props.height, Some((_, HeightRule::Exact)))
+    !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
         && !(legacy(doc) && props.cant_split)
         && row_blocks(true, doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
 }
@@ -3784,7 +3784,7 @@ fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32,
 /// The least space that can start a row: either the whole row or its minimum
 /// height with enough room for the first lines.
 fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowProps, cell_depth: usize) -> f32 {
-    if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
+    if props.cant_split || matches!(props.specified_height(), Some((_, HeightRule::Exact))) {
         return row.height;
     }
     let raised = row.raised(doc);
@@ -3792,7 +3792,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     // (Below the lines goes the row's bottom margin; its height is for the text between margins and
     // below its top border.)
     let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
-    let specified = if props.height.is_some() { row.whole } else { 0.0 };
+    let specified = if props.specified_height().is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it
@@ -7179,7 +7179,15 @@ impl<'a> Paginator<'a> {
             // next one with them if they're in the paragraph it opens with, and is put below them
             // there. With others it stays where it is, and what's after it goes on to the next page
             // (measured in Word).
-            let mut moves_on = std::mem::take(&mut stayed);
+            // `pageBreakBefore` on the first paragraph of the first cell moves
+            // the whole row to the next page; on later paragraphs or in other
+            // columns Word ignores it, and at a page top it does nothing
+            // (measured in Word; research word-row-splits rule 6).
+            let break_before = !self.at_top
+                && self.pageless_w.is_none()
+                && ri > 0
+                && matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).page_break_before == Some(true));
+            let mut moves_on = std::mem::take(&mut stayed) || break_before;
             let mut aside_own = Own::default();
             if let Some((objects, from, own_from, items)) = before
                 && let Some(y) = pushed(self, ri, from)
@@ -7316,7 +7324,7 @@ impl<'a> Paginator<'a> {
                     // One taller than a page has to split there.
                     let tall = row.height > self.bottom - self.top - EPS
                         && !(props.cant_split && legacy(doc))
-                        && !matches!(props.height, Some((_, HeightRule::Exact)))
+                        && !matches!(props.specified_height(), Some((_, HeightRule::Exact)))
                         && row.items.iter().any(|it| matches!(it, Item::Para(_)));
                     split = overflows(self, row, extra) && (tall || (inline_header || row_by_row && !self.at_top) && can_split_row(self, row, need));
                 }
@@ -7373,7 +7381,39 @@ impl<'a> Paginator<'a> {
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
                                 });
-                                over.map(|b| b.1).filter(|top| top - cut_y > EPS).reduce(f32::min)
+                                // A cut at a paragraph boundary falls at the end of the
+                                // paragraph above, with its space after it: the next
+                                // paragraph keeps only the rest of its space before on
+                                // the new page (measured in Word; research
+                                // word-row-splits rule 4).
+                                over.map(|b| {
+                                    let bottom = blocks
+                                        .iter()
+                                        .filter(|o| o.0 == b.0 && o.2 <= b.1 + EPS && o.2 > cut_y + EPS)
+                                        .map(|o| o.2)
+                                        .reduce(f32::max)
+                                        .filter(|bottom| *bottom < b.1 - EPS);
+                                    // Only where the gap is the next paragraph's space
+                                    // before beyond the last one's space after.
+                                    let paras: Vec<_> = row
+                                        .items
+                                        .iter()
+                                        .filter_map(|it| match it {
+                                            Item::Para(p) if p.path.get(cell_depth) == Some(&b.0) => Some(p),
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    let at = paras.iter().position(|p| (p.oy + p.layout.lines[p.lines.start as usize].top - b.1).abs() <= EPS);
+                                    match (bottom, at) {
+                                        (Some(bottom), Some(i)) if i > 0 => {
+                                            let residual = (paras[i].layout.geom.before - paras[i - 1].layout.geom.after).max(0.0);
+                                            if (b.1 - bottom - residual).abs() <= 1.0 { bottom } else { b.1 }
+                                        }
+                                        _ => b.1,
+                                    }
+                                })
+                                .filter(|top| top - cut_y > EPS)
+                                .reduce(f32::min)
                             };
                             slice_h = up(cut_y + slice_h).map_or(slice_h, |top| top - cut_y);
                             // Rows of tables in its cells close above the cut too.
@@ -7411,7 +7451,7 @@ impl<'a> Paginator<'a> {
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
-                        let least = props.height.map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
+                        let least = props.specified_height().map_or(0.0, |(h, _)| snap_points(units::twips_to_pt(h))) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)

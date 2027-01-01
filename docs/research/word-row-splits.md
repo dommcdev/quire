@@ -20,6 +20,10 @@ Lab scripts, Word PDFs and the reference predictor live in `quire-corpus/sweep/o
 
 - **Next (for a stronger model):** Revert/narrow the old-mode `vAlign="bottom"` clamp to `atLeast > area` only, then resolve the remaining ~10 edge-case interactions documented under [Unknowns and handoff data](#unknowns-and-handoff-data).
 
+## Built
+
+Checked against Quire with 52 synthetic documents printed in Word (January 2027): most confirmed rules were already built. Three differences were fixed: `hRule="auto"` and zero `trHeight` values are automatic (rule 8); `pageBreakBefore` on the first paragraph of a later row's first cell moves that row (rule 6); a cut at a paragraph boundary falls at the end of the paragraph above with its `spaceAfter`, so the next paragraph keeps the rest of its `spaceBefore` on the new page (rule 4). Not built: a repeated header over an `atLeast` row whose height exceeds the area under the header — Word prints the header alone, then one fragment under a repeated header and omits the rest; Quire splits the row under repeated headers.
+
 ## Units
 
 Same units as [word-text.md](word-text.md): layout arithmetic uses exact 1/4096 pt (expressed in dots where 1 dot = 0.12 pt = 2.4 twips); `tw(v) = snap(v / 2.4)` dots; `dots(v)` rounds half-up to a whole printer dot.

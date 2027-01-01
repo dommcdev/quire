@@ -17,6 +17,7 @@ mod page_ends;
 mod page_ink;
 mod paragraph_decor;
 mod placed_objects;
+mod row_splits;
 mod tab_leaders;
 mod table_ink;
 mod text_alignment;

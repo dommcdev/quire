@@ -7,7 +7,7 @@ Each file holds rules measured in Word under the [reference environment](../refe
 | [Plain text](word-text.md): sizes, letters, lines, page ends | Blind | Built. The four plain pages are exact |
 | [Pages](word-pages.md): paper, headers, footers, sections, notes, document grid | Blind, 61 of 62 typical documents on text and pages | Page scale, the document grid, most note rules and left-aligned field results are built. Vertical alignment, right and centred field results and how notes split aren't |
 | [Pictures](word-images.md): size, position, wrapping, pixels | Blind, 59 of 64 on placement | Size, position, crops, JPEG and transparency are built. Shrinking large pictures, palettes and GIF masks are built too. Wrapping, text boxes, shrinking small or cropped pictures, and recolouring aren't |
-| [Rows split across pages](word-row-splits.md) | Blind, 44 of 60 on lines. Each rule says whether it is confirmed | Not built |
+| [Rows split across pages](word-row-splits.md) | Blind, 44 of 60 on lines. Each rule says whether it is confirmed | Mostly built: splitting, widow/keep, `cantSplit`, `trHeight`, headers, `vMerge` and cut borders were already in; auto/zero row heights, row `pageBreakBefore`, and paragraph spacing at a cut were built from this file. A repeated header over a tall `atLeast` row is not |
 | [Lists, tabs, indents, paragraph borders](word-lists.md) | Mostly blind | Labels, tabs, leaders, paragraph borders and shading are built |
 | [Table widths](word-table-widths.md) | Partly blind | Autofit widths are built. Nested tables are unmeasured |
 | [Table rows](word-table-rows.md) | Partly blind, 790 of 828 baselines | Row heights, solid borders and cell shading are mostly built |

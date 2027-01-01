@@ -1574,6 +1574,15 @@ pub struct RowProps {
     pub extra: Extra,
 }
 
+impl RowProps {
+    /// The row height Word goes by: an `auto` rule, or a value of zero, is
+    /// automatic whatever the rule says (measured in Word; research
+    /// word-row-splits rule 8). The stored value is kept for saving.
+    pub fn specified_height(&self) -> Option<(Twips, HeightRule)> {
+        self.height.filter(|&(h, rule)| h > 0 && rule != HeightRule::Auto)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub props: RowProps,
