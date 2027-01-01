@@ -95,6 +95,15 @@ Work through the [common set](docs/features.md) from the bottom up: characters, 
 
 **Done when** every feature in the common set is exact on unseen cases. Then score fresh real documents, which decides whether the approach works.
 
+**When an area is finished** (decided with Dominic, 1 January 2027): "better" isn't "done". Improvements may still go in step by step, but an area stays open until Quire passes its whole exam, and finished areas are reported before the number of exact documents. An exam has:
+
+1. **The full list:** every setting of the area with every value, every pair of settings, the compatibility modes, and extremes, such as a row taller than a page. Written down before more is fixed.
+2. **Surprises:** random mixes the builder has never seen, made by someone else, with new seeds each time. They show what the list forgot.
+
+It passes with **zero** differences from Word and no visible word missing, in many small documents, so that one error doesn't push everything after it out of place. Speed, typing in the app and saving are tested too, and the old guesses are gone from the code. A passed exam runs before every later merge. A real document that still fails adds its case to the exam.
+
+Nothing merged so far is tested again just for this, unless its area comes up. Builders run the whole review themselves before they open a pull request.
+
 **Mismatch finder** (tried and dropped by Dominic, 30 December 2026): random documents compared with Word and shrunk without AI. It found 5 of 14 known errors again, and 61% of its differences were known already. Common errors hid the rare ones. Its 14 best new finds are test cases for phase 3, in `quire-corpus/leads/finder/`. The tool and its scorecard stay on the unmerged branch `mismatch-finder`.
 
 **Progress, 1 January 2027:** 998 of 2,235 real documents are exact. What is measured and what is built is listed in [docs/research/README.md](docs/research/README.md).
