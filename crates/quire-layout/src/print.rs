@@ -312,6 +312,8 @@ pub struct CellShade {
     pub(crate) row_bottom: f32,
     pub(crate) next_top: f32,
     pub(crate) lines: Vec<(f32, f32)>,
+    /// Before Word 2013 (compatibility modes 11 and 14).
+    pub(crate) old: bool,
 }
 
 fn dot(pt: f32) -> i32 {
@@ -333,7 +335,12 @@ impl CellShade {
         let layout = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32));
         let half = |width| quire_place::snap_points(units::twips_to_pt(twips(width) as i32 / 2));
         let origin = dot(x - self.offset);
-        let l = dot(x + half(left));
+        // Before Word 2013 the box's left edge rounds in twips, a half dot up:
+        // at a 1417-twip margin it falls on exactly 547.5 dots, which Word
+        // prints at 548 (65.784 pt in tdf123757, 137.78 for tdf138093's second
+        // cell), where rounding the f32 points gave 547. Mode 15 rounds that
+        // half dot down (tdf109184).
+        let l = if self.old { grid(x + half(left)) } else { dot(x + half(left)) };
         let r = dot(x + (w - half(right)));
         let content_top = dot(y + self.row_top);
         let content_bottom = dot(y + h - self.row_bottom - bottom);
