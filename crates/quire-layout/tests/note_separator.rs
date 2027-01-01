@@ -127,6 +127,45 @@ fn note_mark_uses_native_script_advance() {
 }
 
 #[test]
+fn note_mark_letters_are_not_kerned() {
+    // Word, Arial 14 pt body: the superscript mark "11" (9 pt effective) takes 42 dots
+    // a digit, as "12" to "22" do, not the kerned 36 dots of ordinary text.
+    let style = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(28),
+        ..Default::default()
+    });
+    let sup = Arc::new(CharProps {
+        fonts: Fonts::all("Arial"),
+        size: Some(28),
+        vert_align: Some(VertAlign::Super),
+        ..Default::default()
+    });
+    let mut body = Paragraph::new("B", style.clone());
+    body.insert_object(body.len(), Inline::FootnoteRef(1), &sup);
+    let doc = Document {
+        body: vec![Block::para(body)],
+        footnotes: Arc::new(vec![Note {
+            id: 1,
+            mark: Some("11".into()),
+            blocks: vec![Block::para(Paragraph::new("N", style))],
+        }]),
+        ..Default::default()
+    };
+    let layout = Engine::new().layout(&doc);
+    let pp = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(pp) => Some(pp.clone()),
+            _ => None,
+        })
+        .expect("body paragraph");
+    let line = pp.layout.printed(0);
+    assert_eq!(line.fields.first().map(|f| f.advances.as_slice()), Some([42, 42].as_slice()));
+}
+
+#[test]
 fn footnote_numbering_ignores_document_settings() {
     let style = Arc::new(CharProps::default());
     let sup = Arc::new(CharProps {
