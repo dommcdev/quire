@@ -475,10 +475,9 @@ pub(super) fn jpeg_resample_info(source: &[u8]) -> Option<((u32, u32), ImageColo
 }
 
 /// Header check for PNG downsampling: accepts non-animated 8-bit/palette PNGs
-/// (excluding 16-bit and 1-bit grayscale, which Word keeps as 1-bit lossless).
-/// 1-bit palette pictures are shrunk by the plain rule for now: Word's own
-/// rule is unknown (a 2032x1173 picture drawn 453.6 pt wide stays full size,
-/// a 1661x1017 picture drawn about 141 pt wide becomes 1181x726 grey).
+/// (excluding 16-bit, and 1-bit ones, which Word keeps at full size: all ten
+/// drawn at 300 to 400 dpi. One drawn at 850 dpi becomes
+/// about 600 dpi; that isn't built).
 pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     let mut decoder = png::Decoder::new(Cursor::new(source));
     decoder.set_transformations(Transformations::EXPAND);
@@ -486,7 +485,7 @@ pub(super) fn png_resample_info(source: &[u8]) -> Option<((u32, u32), bool)> {
     let info = reader.info();
     if info.animation_control.is_some()
         || info.bit_depth == BitDepth::Sixteen
-        || (info.color_type == ColorType::Grayscale && info.bit_depth == BitDepth::One)
+        || info.bit_depth == BitDepth::One
     {
         return None;
     }
