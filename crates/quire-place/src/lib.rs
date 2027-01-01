@@ -129,27 +129,14 @@ pub struct Line {
 pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
     out.clear();
     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
-    let spaces = glyphs[..shown].iter().filter(|g| g.space);
-    let count = spaces.clone().count();
+    let count = glyphs[..shown].iter().filter(|g| g.space).count();
     let free = line.width - glyphs[..shown].iter().fold(0.0, |t, g| t + g.exact);
     // A last line too is squeezed when that keeps a word on it.
     let fitted = !line.last || line.mode15 && free < 0.0;
     if line.align == Align::Justify && fitted && count > 0 {
-        let total = spaces.fold(0.0, |t, g| t + g.exact);
-        let part = if line.mode15 {
-            (free / total).min(0.5)
-        } else {
-            0.0
-        };
-        let share = (free - part * total) / count as f64;
-        advances(glyphs.len(), out, |i| {
-            let g = glyphs[i];
-            if !g.space || i >= shown {
-                return (g.exact, g.native);
-            }
-            let more = g.exact * part + share;
-            (g.exact + more, g.native + stretch(more))
-        });
+        let mut wider = glyphs.to_vec();
+        widen(wider[..shown].iter_mut().filter(|g| g.space).collect(), free, line.mode15);
+        advances(wider.len(), out, |i| (wider[i].exact, wider[i].native));
         fit_end(out, shown, line.end, true);
         return 0;
     }
@@ -164,6 +151,30 @@ pub fn place(glyphs: &[Glyph], line: &Line, out: &mut Vec<i32>) -> i32 {
 }
 
 
+/// Shares `free` dots among a justified line's spaces in whole 1/4096 pt (rule 7). From mode 15 on they
+/// grow in proportion to their widths, up to half, then equally; the running total is cut to whole
+/// units. Before, all grow equally, and the first spaces take the units left over.
+fn widen(spaces: Vec<&mut Glyph>, free: f64, mode15: bool) {
+    let (units, count) = (fine(free), spaces.len() as i32);
+    let total = spaces.iter().fold(0.0, |t, g| t + g.exact);
+    let in_proportion = f64::from(units).min(total * FINE / 2.0);
+    let equal = (f64::from(units) - in_proportion) / f64::from(count);
+    let (mut passed, mut given) = (0.0, 0);
+    for (i, g) in (0..).zip(spaces) {
+        let more = if mode15 {
+            passed += g.exact;
+            let sum = in_proportion * passed / total + equal * f64::from(i + 1);
+            let sum = (sum + 1e-6f64.copysign(sum)) as i32;
+            sum - std::mem::replace(&mut given, sum)
+        } else {
+            units.div_euclid(count) + i32::from(i < units.rem_euclid(count))
+        };
+        let more = f64::from(more) / FINE;
+        g.exact += more;
+        g.native += stretch(more);
+    }
+}
+
 /// Places a line containing inline pictures beside its letters (uniformly measured in Word):
 /// picture advances are `floor(layout width / 2.4)` dots, text correction windows run across
 /// pictures without counting them, and alignment uses the combined printed width. `out` has one
@@ -175,17 +186,7 @@ pub fn place_with_pictures(glyphs: &[Glyph], picture: &[bool], sync_at: &[bool],
     let fitted = !line.last || line.mode15 && free < 0.0;
     if line.align == Align::Justify && fitted && count > 0 {
         let mut gs = glyphs.to_vec();
-        let total = (0..shown).filter(|&i| !picture[i] && gs[i].space).fold(0.0, |t, i| t + gs[i].exact);
-        let part = if line.mode15 { (free / total).min(0.5) } else { 0.0 };
-        let share = (free - part * total) / count as f64;
-        for i in 0..shown {
-            if picture[i] || !gs[i].space {
-                continue;
-            }
-            let more = gs[i].exact * part + share;
-            gs[i].exact += more;
-            gs[i].native += stretch(more);
-        }
+        widen(gs[..shown].iter_mut().zip(picture).filter(|(g, p)| g.space && !**p).map(|(g, _)| g).collect(), free, line.mode15);
         advances_with_pictures(&gs, picture, sync_at, out);
         return 0;
     }
@@ -547,6 +548,20 @@ mod tests {
             },
         );
         assert_eq!(dx[..8].iter().sum::<i32>(), 200);
+    }
+
+    #[test]
+    fn justified_spaces_grow_in_whole_units() {
+        // Free widths from Word's lines: 1/4096 pt, and what each space got of it.
+        let grown = |widths: &[f64], free: f64, mode15| {
+            let mut spaces: Vec<_> = widths.iter().map(|w| Glyph { exact: w / FINE, native: 0, space: true }).collect();
+            widen(spaces.iter_mut().collect(), free / FINE, mode15);
+            spaces.iter().zip(widths).map(|(g, w)| (g.exact * FINE - w).round() as i32).collect::<Vec<_>>()
+        };
+        assert_eq!(grown(&[4096.0; 18], 20012.8, false), [[1112; 15].as_slice(), &[1111; 3]].concat());
+        assert_eq!(grown(&[1024.0, 2048.0, 1024.0], 1001.0, true), [250, 500, 251]);
+        assert_eq!(grown(&[1024.0; 3], -500.0, true), [-166, -167, -167]);
+        assert_eq!(grown(&[1000.0, 3000.0], 3001.0, true), [1000, 2001]);
     }
 
     #[test]
