@@ -1,6 +1,6 @@
 # Layout rules and their cases
 
-Each rule is two files. `tools/gate.py` uses them to check the rule against Word; [docs/gate.md](../docs/gate.md) says what has to hold.
+Each rule is two files. `tools/gate.py` uses them to check the rule against Word; its docstring says how it decides.
 
 ## `NAME.py`: the cases
 

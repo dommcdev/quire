@@ -10,4 +10,6 @@
 
 **Clean up as you go.** When you add a rule measured in Word, remove any old workarounds in the same area that it replaces.
 
-Read [PLAN.md](PLAN.md) for decisions and direction. Record new decisions there as needed. Use [TODO.md](TODO.md) for current work and [REFERENCES.md](REFERENCES.md) for standards, tools, test data and submission rules.
+**Follow the three steps in [PLAN.md](PLAN.md): define, measure, code.** An area is done only when nothing in it differs from Word. Don't start the next step early, and don't organize work by which documents it fixes.
+
+Use [TODO.md](TODO.md) for current work and [REFERENCES.md](REFERENCES.md) for standards, tools and test data.

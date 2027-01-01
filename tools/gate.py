@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The merge gate: is a layout rule right wherever Word was measured? docs/gate.md explains how it decides.
+"""The merge gate: is a layout rule right wherever Word was measured? A rule's own and fresh cases must be right, and nothing exact may be lost.
 
 For authors, in their own worktree:
   gate.py rule NAME [--write]      try a rule on its own cases; --write puts the measured numbers in its list of leftovers
