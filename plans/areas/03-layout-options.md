@@ -44,7 +44,7 @@ All on; all off; the usual set of files saved by Word 2003 (the 303 to 305 above
 
 ## Questions for step 2
 1. For each option and each mode: does it change anything in today's Word? Each needs a document where it must show.
-2. Which descriptions in the standard are wrong? Microsoft's notes already contradict four.
+2. Which descriptions in the standard are wrong? Microsoft's notes already contradict at least five.
 3. What does the absence of each `w:compatSetting` mean in each mode?
 4. Which options change each other?
 5. Does Word turn any on or off by itself, by language or content?

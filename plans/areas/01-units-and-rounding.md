@@ -3,7 +3,7 @@ The units Word calculates in, when it rounds, and what decides the printer grid.
 
 ## Settings
 Nothing in the file sets a unit, but the file's units decide what gets rounded:
-- Twentieths of a point (twips, 1/1440 inch): `w:ind`, `w:spacing`, tabs, page, tables, letter spacing. Strict files may write the same with a unit: `mm`, `cm`, `in`, `pt`, `pc`, `pi` (ST_UniversalMeasure), with decimals.
+- Twentieths of a point (twips, 1/1440 inch): `w:ind`, `w:spacing`, tabs, page, tables, letter spacing. Strict files (`w:conformance` `strict`, not `transitional`) may write the same with a unit: `mm`, `cm`, `in`, `pt`, `pc`, `pi` (ST_UniversalMeasure), with decimals.
 - Half points: `w:sz`, `w:szCs`, `w:position`, `w:kern`, `w:hps`. Eighths of a point: border `w:sz`. Whole points: border `w:space`. 240ths of a line: `w:line` with `auto`. Hundredths of a line or letter: `w:beforeLines`, `w:leftChars` and their kind. 1/4096 point: the grid's `w:charSpace`. Percent, fiftieths of a percent or `%`: `w:w` of text and tables. EMU (1/12700 pt) and 1/60000 degree: drawings.
 - **Use printer metrics** `w:usePrinterMetrics` (8 files): lay out with the printer's own widths. In newer modes Word lays out the same for every printer, as the standard says.
 

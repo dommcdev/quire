@@ -3,8 +3,8 @@ Words divided at a line's end with a hyphen that isn't in the text, and hyphens 
 
 ## Settings
 - **Automatic** `w:autoHyphenation` (4% of documents). Absent: off.
-- **Zone** `w:hyphenationZone`: twips, 360 if absent says the standard; Microsoft: depends on Windows' language. Word 2013 and newer grey it out for new files.
-- **Lines in a row** `w:consecutiveHyphenLimit`: 0 to 65535, 0 or absent: no limit.
+- **Zone** `w:hyphenationZone`: twips (in half the files), 360 if absent says the standard; Microsoft: depends on Windows' language. Word 2013 and newer grey it out for new files.
+- **Lines in a row** `w:consecutiveHyphenLimit`: 0 to 65535, 0 or absent: no limit. 1 of 613 files.
 - **Not capitals** `w:doNotHyphenateCaps`.
 - **Not this paragraph** `w:suppressAutoHyphens`. **Not this text** `w:noProof`.
 - **Optional hyphen** `w:softHyphen` or U+00AD (3%), which works without any of this; manual hyphenation writes these.

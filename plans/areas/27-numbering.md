@@ -4,7 +4,7 @@ Which number a paragraph gets, how it's written, and where it and the text stand
 ## Settings
 - **On the paragraph** `w:numPr`: `w:numId` (0: no list), `w:ilvl` 0 to 8 (255 allowed).
 - **List** `w:num` `w:numId` with `w:abstractNumId` and `w:lvlOverride` (`w:ilvl`, `w:startOverride` or a whole `w:lvl`).
-- **Definition** in `w:numbering`: `w:abstractNum` `w:abstractNumId`, `w:nsid` (may join definitions), `w:multiLevelType` `singleLevel`, `multilevel`, `hybridMultilevel`, `w:name`, `w:styleLink`, `w:numStyleLink`.
+- **Definition** in `w:numbering`: `w:abstractNum` `w:abstractNumId`, `w:nsid` (may join definitions), `w:multiLevelType` `singleLevel`, `multilevel`, `hybridMultilevel`, `w:name`, `w:styleLink`, `w:numStyleLink`, and `w15:restartNumberingAfterBreak` (0 in 325 of 613 files, 1 in none, missing from our list of items): restart in each section.
 - **Level** `w:lvl` `w:ilvl`:
   - `w:start` 0 to 2^31; absent: 0
   - `w:lvlRestart` 0 to 7: 0 never; absent: after any higher level
@@ -14,7 +14,7 @@ Which number a paragraph gets, how it's written, and where it and the text stand
   - `w:lvlJc` (`start`, `left`, `center`, `right`, `end`), `w:suff` `tab` (436), `nothing` (14), `space` (1)
   - `w:pStyle`: the paragraph style tied to the level
   - `w:pPr`: only `w:ind`, `w:tabs` with `num` stops and `w:jc` (also `numTab`) count; `w:rPr`: the number's look
-  - `w:legacy` with `w:legacySpace`, `w:legacyIndent`: lists from Word 6 and older
+  - `w:legacy` with `w:legacySpace`, `w:legacyIndent`: lists from Word 6 and older (10 of 613 files)
 - **Old options:** `w:doNotUseIndentAsNumberingTabStop` (305), `w:underlineTabInNumList` (42), `w:useNormalStyleForList` (303).
 - **Tracked change** `w:numberingChange` `w:original`, `w:author`, `w:date`, `w:dateUtc`, `w:id`: 61.
 - **Captions, pages, notes** use the same number formats: 47, 58, 59.
@@ -36,8 +36,8 @@ Indents (18), tabs (19), alignment (17), line height (20), contextual spacing (2
 Numbers 0, 9, 10, 99, 100, 3999, 4000, 9999, 10000, 32767, 65535, 999999, 2^31; `w:start` absent; levels 0 to 8 in any order; 200 lists; a `w:numId` that doesn't exist, points to nothing or to itself; a definition without levels; all nine numbers in one text; 32 characters; a number wider than the line; centred and right-aligned numbers in an indent of 0; two styles on one level; 10,000 items.
 
 ## Questions for step 2
-1. What does each of the 64 formats write, for 0 to its limit, in which language and font? What comes after the limit?
-2. What's the exact rule for counting, restarting and sharing, with `w:lvlOverride`, skipped levels and lists in other stories?
+1. What does each of the 63 formats write, for 0 to its limit, in which language and font? What comes after the limit?
+2. What's the exact rule for counting, restarting and sharing, with `w15:restartNumberingAfterBreak`, `w:lvlOverride`, skipped levels and lists in other stories?
 3. Which paragraphs get no number, and which are skipped but counted?
 4. Where do number and text stand, for each alignment, suffix, indent and tab, and when the number is too wide?
 5. Which indent wins: level, style, direct, for each attribute, and for `w:numId` 0?

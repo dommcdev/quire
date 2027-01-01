@@ -6,13 +6,13 @@ Jumps to a position in the line, and dots in between. The tab after a number bel
 - **Leader** `w:leader` (3%): `none`, `dot`, `hyphen`, `underscore`, `heavy`, `middleDot`.
 - **Default stops** `w:defaultTabStop`: twips, 0 to 32767, 720 if absent.
 - **The tab itself** `w:tab` in a run, or U+0009 in `w:t`.
-- **Absolute tab** `w:ptab` (1%): `w:alignment` `left`, `center`, `right`; `w:relativeTo` `margin`, `indent`; `w:leader` `none`, `dot`, `hyphen`, `underscore`, `middleDot`.
+- **Absolute tab** `w:ptab` (2%): `w:alignment` `left`, `center`, `right`; `w:relativeTo` `margin`, `indent`; `w:leader` `none`, `dot`, `hyphen`, `underscore`, `middleDot`.
 - **Old options:** `w:noTabHangInd`, `w:doNotUseIndentAsNumberingTabStop`, `w:forgetLastTabAlignment`.
 
 ## Not in the file
 - Order of search: own stops, hanging indent, default stops; stops closer than 25 twips; stops left of the start, beyond the right indent and beyond the margin.
 - A text too wide for its right or centred stop; a tab at a line's end; what moves to the next line.
-- **Decimal stop:** which character counts (Windows' setting, or both `.` and `,`), numbers with groups, signs, brackets, text without a number; a cell with one decimal stop aligns without any tab.
+- **Decimal stop:** which character counts (Windows' setting; Microsoft says Word ignores `w:decimalSymbol`; or both `.` and `,`), numbers with groups, signs, brackets, text without a number; a cell with one decimal stop aligns without any tab.
 - **Leaders:** grid from the page's edge, pitch, font, size, colour and bold of the tab's run; letter spacing and width; `heavy`.
 - Bar: thickness, height between lines and paragraphs.
 - Ctrl+Tab in cells is an ordinary tab.

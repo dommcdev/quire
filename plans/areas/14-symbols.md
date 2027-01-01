@@ -5,8 +5,9 @@ Characters with a place or meaning of their own, and text that isn't shown. Font
 - **Symbol** `w:sym` (symbols of any kind: 31% of documents): `w:font` up to 31 characters, `w:char` four hex digits, usually F000 to F0FF. `w16se:symEx` with `w16se:font` and `w16se:char` for characters above FFFF.
 - **Text** `w:t` with `xml:space` `preserve` or `default` (spaces at the ends may go).
 - **Hyphens** `w:noBreakHyphen` (0.4%), `w:softHyphen` (3%), and U+2011, U+00AD typed as text. **Breaks** `w:br` with `w:type`, `w:cr`, **tab** `w:tab`; the same as characters U+000A, U+000D, U+0009, U+000B, U+000C in `w:t`.
-- **Hidden** `w:vanish` (0.6%), a toggle, `w:val` on or off like the next ones; `w:webHidden` only in web view, yet contents lists carry it; `w:specVanish` a paragraph mark that's always hidden, only together with `w:vanish`: the next paragraph runs on in the line (style separator).
+- **Hidden** `w:vanish` (0.6%), a toggle, `w:val` on or off like the next ones; `w:webHidden` only in web view, yet contents lists carry it; `w:specVanish` a paragraph mark that's always hidden, only together with `w:vanish`: the next paragraph runs on in the line (style separator; 6 of 613 files).
 - **Collapsed heading** `w15:collapsed`: text below the heading is folded away when the file opens.
+- **View the file opens in** `w:view`: `none`, `print`, `outline`, `masterPages`, `normal`, `web`. Word prints an outline as it's folded on screen; for the others no effect is known.
 - **Backslash as yen** `w:doNotLeaveBackslashAlone` (103 files).
 
 ## Not in the file
@@ -34,6 +35,6 @@ A paragraph, its mark, a row, a page, a section's end or the last paragraph hidd
 5. What happens to spaces without `xml:space`, and to U+000A, U+0009 and others in `w:t`?
 6. What does a hidden mark join: spacing, borders, style, numbering of which paragraph? And `w:specVanish`?
 7. Is a hidden paragraph's space, number or border left? And a row's, cell's or note's?
-8. Does `w:webHidden` change print? Is text under `w15:collapsed` printed and counted?
+8. Does `w:webHidden` change print? Is text under `w15:collapsed` printed and counted? Does `w:view` change the PDF, `outline` above all?
 9. When does the yen sign appear?
 10. When do no-break spaces stretch? Earlier notes found documents both ways.

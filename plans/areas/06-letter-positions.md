@@ -3,12 +3,13 @@ Where each letter stands on its line and how that is written to the PDF. Chosen 
 
 ## Settings
 - **Kerning** `w:kern` (20% of documents): half points, 0 to 3277: letters of this size and larger are kerned. 0 or absent: none. New documents have 2 (1 pt).
-- **Ligatures** `w14:ligatures`: `none`, `standard`, `contextual`, `historical`, `discretional`, `standardContextual`, `standardHistorical`, `contextualHistorical`, `standardDiscretional`, `contextualDiscretional`, `historicalDiscretional`, `standardContextualHistorical`, `standardContextualDiscretional`, `standardHistoricalDiscretional`, `contextualHistoricalDiscretional`, `all`. Absent: none.
+- **Ligatures** `w14:ligatures`: `none`, `standard`, `contextual`, `historical`, `discretional`, `standardContextual`, `standardHistorical`, `contextualHistorical`, `standardDiscretional`, `contextualDiscretional`, `historicalDiscretional`, `standardContextualHistorical`, `standardContextualDiscretional`, `standardHistoricalDiscretional`, `contextualHistoricalDiscretional`, `all`. Absent: none. 81 of 613 files, the other features in 2 or 3.
 - **Form of digits** `w14:numForm`: `default`, `lining`, `oldStyle`. **Spacing of digits** `w14:numSpacing`: `default`, `proportional`, `tabular`.
 - **Stylistic sets** `w14:stylisticSets` with `w14:styleSet`, `w14:id` 1 to 20, `w14:val`. **Contextual alternates** `w14:cntxtAlts`, `w14:val`: `true`, `false`, `1`, `0`.
 - **All of these at all:** `w:compatSetting` `enableOpenTypeFeatures` (497 files, 1). Absent or 0: kerning comes from the old `kern` table.
 - **Old kerning pairs** `w:useAnsiKerningPairs` (304). **Punctuation isn't kerned** `w:noPunctuationKerning`; Microsoft: on by default when the main editing language is Korean.
-- **Runs** `w:r` and paragraphs `w:p` with session numbers `w:rsidR`, `w:rsidRPr`, `w:rsidDel`, `w:rsidP`, `w:rsidRDefault`. They look harmless, but they decide where Word cuts text, which moves letters by a dot.
+- **Kerning of Asian signs** goes with `w:characterSpacingControl` `w:val` `doNotCompress`, `compressPunctuation`, `compressPunctuationAndJapaneseKana` (63).
+- **Runs** `w:r` and paragraphs `w:p` with session numbers `w:rsidR`, `w:rsidRPr`, `w:rsidDel`, `w:rsidP`, `w:rsidRDefault`. They look harmless, but they decide where Word cuts text, which moves letters by a dot. Whether marks of the spelling check between runs, `w:proofErr` `w:type` `spellStart`, `spellEnd`, `gramStart`, `gramEnd`, do so too isn't known.
 
 ## Not in the file
 - **Rounding to printer dots:** starting widths, the correction along a line, its windows, and what starts it afresh (tabs, fields, objects, marks without width).
@@ -28,7 +29,7 @@ Mode (2): old modes kern by the old table. Size (1, 4). Letter spacing turns lig
 A limit just at, above and below the letters' size, and 0, 1, 3277, 3278; letters of 1 and 1638 pt; one letter per run for a whole line; a row of 10,000 characters without a space; negative and very large kerns; a ligature split between two runs, colours or languages; fonts with their own odd features; three marks on one letter.
 
 ## Questions for step 2
-1. Exactly which pairs of settings let letters of two runs kern, join or share rounding? Language, field edges, hidden text, bookmarks, comments, session numbers?
+1. Exactly which pairs of settings let letters of two runs kern, join or share rounding? Language, field edges, hidden text, bookmarks, comments, session numbers, `w:proofErr`?
 2. Which table gives the pair's value in each mode, with each setting, for installed, replaced and embedded fonts?
 3. Is the size compared with `w:kern` the nominal, the small-capital or the raised size?
 4. Which features does each value of `w14:ligatures`, `w14:numForm`, `w14:numSpacing` turn on, and which are always on?

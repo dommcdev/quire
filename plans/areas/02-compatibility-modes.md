@@ -4,6 +4,7 @@ Which set of layout rules a document gets, and everything about the file as a wh
 ## Settings
 - **Mode:** `w:compatSetting` with `w:name` `compatibilityMode`, `w:uri` `http://schemas.microsoft.com/office/word` and `w:val`: 15 (422 of 906 files), 14 (97), 12 (44), 11 (7 by setting, 293 as .doc), none (41). Microsoft: no setting means 12, and Word 2010 ignores 15. Other numbers (10, 13, 16, 0, empty) aren't described.
 - **Strict or transitional:** `w:conformance` on `w:document`: `strict`, `transitional`, absent. Strict files use other namespaces, `w:start` and `w:end`, and units.
+- **Upgrade on opening** `w:forceUpgrade`: no mode is described for it.
 - **Buttons of old versions** `w:uiCompat97To2003`: only said to hide features.
 - **On and off** in general (`w:val` of every switch): `1`, `true`, `on`, `0`, `false`, `off`, and no value, which means on unless the element says otherwise.
 - Containers: `w:settings`, `w:document`, `w:body`. A missing settings part counts as no mode.
@@ -11,6 +12,7 @@ Which set of layout rules a document gets, and everything about the file as a wh
 
 ## Not in the file
 - Markup compatibility: `mc:AlternateContent`, `mc:Choice` with `Requires`, `mc:Fallback`, `mc:Ignorable`, `mc:ProcessContent`, `mc:MustUnderstand`. Which branch Word takes decides what is drawn.
+- Elements Word reads that are missing from our list of items: `w:smartTag` with `w:smartTagPr` around runs (6 of 613 files, from Word 2003; the text inside must not be lost), `w:smartTagType`, `w:doNotEmbedSmartTags`, `w:saveSmartTagsAsXml`. Others are in 03, 22 and 27.
 - Unknown elements and attributes, wrong order, doubled elements, and what Word repairs silently.
 - "Maintain compatibility with previous versions" when saving. A template (.dotx), macro file (.docm, .dotm), flat XML, .doc, RTF and ODT opened in Word: which mode each gets.
 - Word for Mac and for the web may differ. Only Word for Windows is the reference.
@@ -29,7 +31,7 @@ The same document in all five modes; 15 with every old option on; two `compatibi
 2. Is none really the same as 12 everywhere?
 3. For each area: which results differ between 11, 12, 14 and 15 when nothing else changes? This needs one common set of documents run in all modes.
 4. Does strict change anything beyond names and units: defaults, `w:val` of switches, percentages?
-5. Which `mc:Choice` does Word take, for which namespaces, and what does it do with unknown elements?
-6. Does `w:uiCompat97To2003` change layout?
+5. Which `mc:Choice` does Word take, for which namespaces, and what does it do with unknown elements and with `w:smartTag`?
+6. Do `w:uiCompat97To2003` and `w:forceUpgrade` change layout?
 7. What does `altChunk` become for each kind of content, whose styles win, and which mode applies to it?
 8. Which mode does a template's, .docm's, flat XML's or ODT's content get?

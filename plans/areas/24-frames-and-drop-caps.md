@@ -1,5 +1,5 @@
 # 24. Frames and drop caps
-Paragraphs set aside in a frame, large first letters, and pages made of web frames. Text boxes: 55. Floating tables: 37.
+Paragraphs set aside in a frame, large first letters. Text boxes: 55. Floating tables: 37. Web frames (`w:frameset`), which show other files: 70.
 
 ## Settings
 **On `w:framePr`** (6% of documents); paragraphs with the same attributes share a frame:
@@ -13,7 +13,6 @@ Paragraphs set aside in a frame, large first letters, and pages made of web fram
 **Text direction** in a frame `w:textDirection` `w:val`: `lrTb`, `tbRl`, `btLr`, `lrTbV`, `tbLrV`, `tbRlV`, and newer names `tb`, `rl`, `lr`, `tbV`, `rlV`, `lrV`; Microsoft: on paragraphs only used inside frames. **No overlap** `w:suppressOverlap`.
 **Old options:** `w:showBreaksInFrames`, `w:doNotSuppressParagraphBorders` (8).
 
-**Web frames** (a page that shows other files): `w:frameset` with `w:frame`: `w:sz`, `w:name`, `w:sourceFileName`, `w:marW`, `w:marH`, `w:scrollbar` `on`, `off`, `auto`, `w:noResizeAllowed`, `w:linkedToFile`; `w:frameLayout` `rows`, `cols`, `none`; `w:framesetSplitbar` with `w:w`, `w:color`, `w:noBorder`, `w:flatBorders`. Not known to change print.
 
 ## Not in the file
 - Which paragraph a frame belongs to (the next one outside frames) and which line it stands at; what happens when it moves to another page.
@@ -41,4 +40,3 @@ Wider and higher than the page; 1 twip; 0; far outside the paper; x and y negati
 8. How do borders, shading, distance and indents make it larger?
 9. What do the 12 text directions do in a frame?
 10. Breaks inside frames, with and without the old option?
-11. Is anything of web frames printed?

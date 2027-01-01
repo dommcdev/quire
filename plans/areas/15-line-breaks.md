@@ -3,7 +3,7 @@ Where a line of Latin, Greek, Cyrillic and mixed text ends. Breaks inside words 
 
 ## Settings
 - **Line break** `w:br` without `w:type` or with `textWrapping` (28% of documents), `w:clear`: `none`, `left`, `right`, `all` (0.3%); Microsoft: unpredictable in print layout. `w:cr`, `w:noBreakHyphen`. Page and column breaks: 23, 42.
-- **Latin words may break anywhere** `w:wordWrap` `w:val` off.
+- **Latin words may break anywhere** `w:wordWrap` `w:val` off (11 of 613 files).
 - **Spaces at the end wrap** `w:wrapTrailSpaces`. **Old Ethiopic rules** `w:applyBreakingRules` (7 files).
 - Characters in `w:t`, with `xml:space` `preserve` or `default`; the empty paragraph `w:p` has one line.
 

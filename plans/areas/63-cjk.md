@@ -17,7 +17,7 @@ Lines of Asian text: where they break, how punctuation shrinks and hangs, room b
 
 **Run:**
 - Font `w:rFonts` `w:eastAsia`, `w:hint` `eastAsia`, `default`, `cs`; language `w:lang` `w:eastAsia`: `zh-CN` (33 files), `ja-JP` (23), `zh-TW` (22), `zh-HK`, `zh-SG`, `zh-MO`, `ko-KR`.
-- **Emphasis marks** `w:em`: `none`, `dot`, `comma`, `circle`, `underDot`.
+- **Emphasis marks** `w:em` (4 of 613 files): `none`, `dot`, `comma`, `circle`, `underDot`.
 - **Two lines in one, sideways text** `w:eastAsianLayout`: `w:id`, `w:combine`, `w:combineBrackets` `none`, `round`, `square`, `angle`, `curly`, `w:vert`, `w:vertCompress` (Microsoft: ignored). `w:fitText` beats it.
 - **Ruby** `w:ruby` (0.2%): `w:rubyPr` with `w:rubyAlign` `center`, `distributeLetter`, `distributeSpace`, `left`, `right`, `rightVertical`; `w:hps` and `w:hpsBaseText` half points, `w:hpsRaise`, `w:lid`; `w:rt`, `w:rubyBase`, which may hold `w:r`, `w:fldSimple` (`w:instr`, `w:fldLock`, `w:dirty`), `w:hyperlink` (`w:tgtFrame`, `w:tooltip`, `w:docLocation`, `w:history`, `w:anchor`, `r:id`), `w:sdt` with `w:sdtContent`, `w:customXml`.
 - `w:fitText`, `w:w` (10).

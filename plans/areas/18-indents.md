@@ -8,7 +8,7 @@ Distance of a paragraph from the sides of its column. Tab stops made by indents 
 - **Right indent fits the character grid** `w:adjustRightInd`; on if absent.
 - **Beside objects** `w:doNotSuppressIndentation` (303): count the indent from the object or the margin.
 - **Direction** `w:bidi`: left and right change sides.
-- **Divisions from web pages:** `w:divId` `w:val` on a paragraph names a `w:div` with `w:id` in the web settings (`w:webSettings`, `w:divs`, `w:divsChild`): `w:marLeft`, `w:marRight`, `w:marTop`, `w:marBottom`, `w:blockQuote`, `w:bodyDiv`. Web documents have them often; whether print uses them isn't known.
+- **Divisions from web pages:** `w:divId` `w:val` on a paragraph names a `w:div` with `w:id` in the web settings (`w:webSettings`, `w:divs`, `w:divsChild`): `w:marLeft`, `w:marRight`, `w:marTop`, `w:marBottom`, `w:blockQuote`, `w:bodyDiv`. Rare (1 of 613 files); whether print uses them isn't known.
 
 ## Not in the file
 - Rounding of each part; sums. The width of a "character": default size, paragraph's size, grid pitch.
