@@ -5613,12 +5613,17 @@ impl<'a> Paginator<'a> {
                     let mut dy = 0.0f32;
                     while take_end < e_all {
                         // The last line must also fit with its space after in modern Word.
+                        // Like a body or endnote line, it need not fit its trailing leading:
+                        // Word takes a split note line whose ascent and descent end at the
+                        // bottom margin even when its full height runs past it (measured in
+                        // Word: 8 and 5 lines where the full height allowed 7 and 4, and
+                        // still 10 where even the fit height was a tenth of a point too much).
                         let after = if take_end + 1 == e_all && self.doc.settings.compat_mode >= 15 { space.min(pp.layout.geom.after) } else { 0.0 };
-                        let height = pp.layout.lines[take_end].height;
-                        if *y + dy + height + after > self.bottom - self.notice_h + EPS {
+                        let line = &pp.layout.lines[take_end];
+                        if *y + dy + line.fit_height() + after > self.bottom - self.notice_h + EPS {
                             break;
                         }
-                        dy += height;
+                        dy += line.height;
                         take_end += 1;
                     }
                     // Widow control: no single first or last line of the note paragraph alone.
@@ -5747,8 +5752,9 @@ impl<'a> Paginator<'a> {
                 }
             }
         }
-        // What's on this page of a note that runs over ends flush with the bottom margin too.
-        if !next_overflow.is_empty() && !self.footnotes_beneath_text && y < limit_y {
+        // What's on this page of a note that runs over ends flush with the bottom margin too:
+        // up by the last line's trailing leading when that alone ran past it, as above.
+        if !next_overflow.is_empty() && !self.footnotes_beneath_text && y != limit_y {
             for it in &mut self.out.pages.last_mut().unwrap().items[from..] {
                 *it = offset(it, 0.0, limit_y - y);
             }
