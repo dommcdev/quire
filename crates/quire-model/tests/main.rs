@@ -4,6 +4,7 @@
 mod deleted_rows;
 mod list_instances;
 mod move_table_rows;
+mod picture_adjust;
 mod style_numbering_indent;
 mod symbol_ink;
 mod tab_stop_order;

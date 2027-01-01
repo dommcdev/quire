@@ -745,22 +745,36 @@ impl ImageAdjust {
                     p[..3].copy_from_slice(&to.to_be_bytes()[..3]);
                 }
             }
-            let mut rgb = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
-            let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+            // Word's greyscale (measured on flat patches in Word's PDFs):
+            // floor((2125 R + 7154 G + 721 B) / 10000), replicated to RGB.
+            let grey = (2125 * u32::from(p[0]) + 7154 * u32::from(p[1]) + 721 * u32::from(p[2])) / 10_000;
+            let mut rgb = [p[0], p[1], p[2]];
             if let Some([d, l]) = duo {
-                rgb = std::array::from_fn(|i| (d[i] + (l[i] - d[i]) * luma) / 255.0);
+                let luma = grey as f32 / 255.0;
+                rgb = std::array::from_fn(|i| (d[i] + (l[i] - d[i]) * luma).round().clamp(0.0, 255.0) as u8);
             } else if self.gray {
-                rgb = [luma; 3];
+                rgb = [grey as u8; 3];
             }
-            for v in &mut rgb {
-                // Contrast about mid grey, with half the brightness added before it and half after
-                // (measured in Word).
-                let gain = if c >= 0.0 { 1.0 / (1.0 - c).max(0.01) } else { 1.0 + c };
-                *v = ((*v + b / 2.0 - 0.5) * gain + 0.5 + b / 2.0).clamp(0.0, 1.0);
+            if b != 0.0 || c != 0.0 {
+                // Brightness and contrast (measured in Word: every channel of
+                // 32 flat patches at nine brightness/contrast pairs, all 256
+                // greys at five more, and non-round values such as 12345 and
+                // 33333 in a:lum). Contrast is a gain about mid grey, with
+                // half the brightness added before it and half after; the
+                // result is floored, not rounded.
+                let (b, c) = (f64::from(b), f64::from(c));
+                let gain = if c > 0.0 { 1.0 / (1.0 - c).max(0.01) } else { 1.0 + c };
+                for v in &mut rgb {
+                    let y = gain * (f64::from(*v) - 127.51) + 127.51 + 255.01 * b * (gain + 1.0) / 2.0;
+                    // The legacy (VML/.doc) form of the same adjustment
+                    // rounds instead of flooring: the same picture at
+                    // brightness 0.7, contrast -0.7 is exact in Word's PDF
+                    // from the .doc only when rounded, and from the .docx
+                    // only when floored.
+                    *v = if self.vml { y.round() } else { y.floor() }.clamp(0.0, 255.0) as u8;
+                }
             }
-            for i in 0..3 {
-                p[i] = (rgb[i] * 255.0).round() as u8;
-            }
+            p[..3].copy_from_slice(&rgb);
             if let Some(Rgb(back)) = self.back {
                 let a = p[3] as f32 / 255.0;
                 for i in 0..3 {
