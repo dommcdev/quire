@@ -16,3 +16,22 @@ together. Quire dropped the correction there, so 𝑥 in the radical of
 `math-rad` and the sum of `math-nary` advanced 9.0 pt where Word has 9.36.
 Not checked: corrections before unary signs and punctuation at other sizes.
 
+## Fence height
+
+Word's bracket around a 2-row matrix at 12 pt is the 1.641 em form (ink
+19.6 pt tall in `delim-forms`), which Quire already chose. Sizing the fence
+by the enclosed box's ascent and descent instead chose 2.524 em and made
+six corpus documents worse in compare, so that was dropped. Excluding the
+fence from the line's height also made documents worse (`math-d`'s baseline
+moved), so that was dropped too. Not checked: assembled fences for 3- and
+4-row matrices, which Word builds from pieces, and fences drawn as glyphs
+rather than shapes.
+
+## Bars on printer dots
+
+The bars of fractions and roots and over/under bars are printed with their
+edges on whole 600 dpi dots, each edge rounded separately. At 12 pt Word's
+fraction, radical and over bars are all 0.84 pt (7 dots) thick in
+`bar-sizes` and the corpus documents; Quire drew the exact 0.78 pt
+(6.5 dots). Not checked: bars on turned pages, which keep exact edges, and
+bar widths, which follow the enclosed box.
