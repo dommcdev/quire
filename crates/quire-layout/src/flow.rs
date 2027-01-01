@@ -2321,7 +2321,9 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         }
         let share = crate::linked::share(eng, doc, part);
         let blocks = share.as_ref().map_or(&part.text, |s| &s.blocks);
-        if blocks.is_empty() {
+        // (Word prints the empty picture behind a group's text box even if the box its text comes from
+        // holds all of it.)
+        if blocks.is_empty() && !part.effects.text_box.is_some_and(|b| b.grouped) {
             continue;
         }
         let [rx, ry, rw, rh] = part.rect;

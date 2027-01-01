@@ -5107,7 +5107,7 @@ impl Reader<'_> {
                     part.effects.upright = Upright::InsideInsets;
                 }
             }
-            if sp.child("wps:txbx").is_some() {
+            if chained.is_some() {
                 part.effects.ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None)).map(|c| Rgb(c >> 8));
                 part.effects.text_box = Some(TextBox { hidden_line: self.dml_line_width(sp_pr, style).filter(|_| part.line.is_none()).unwrap_or(0.0), grouped });
             }
