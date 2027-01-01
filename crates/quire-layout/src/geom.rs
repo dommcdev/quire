@@ -663,6 +663,15 @@ fn geom_paths(geom: &Geom, w: f32, h: f32) -> Vec<Vec<Contour>> {
 
 pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
     let mut paths = match &part.geom {
+        Geom::Preset(name, _) if part.effects.pen.old && &**name == "rect" => {
+            // Word goes down an old rectangle's left side first, also if it's turned (10 in
+            // fdo70838 and fdo75722-vml).
+            let mut paths = geom_paths(&part.geom, w, h);
+            for contour in paths.iter_mut().flatten() {
+                contour.points[1..].reverse();
+            }
+            paths
+        }
         Geom::Preset(name, adj) if part.effects.pen.old && matches!(&**name, "ellipse" | "roundRect") => {
             let corner = adj.iter().find(|(n, _)| &**n == "adj").map_or(16_667, |a| a.1) as f32 / 100_000.0;
             let r = if &**name == "ellipse" { [w / 2.0, h / 2.0] } else { [w.min(h) * corner.clamp(0.0, 0.5); 2] };
