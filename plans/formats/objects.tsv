@@ -121,11 +121,11 @@ a:ST_PathFillMode=*	53
 a:CT_GeomGuide*	53
 a:CT_GeomRect/*	53,55
 a:CT_AdjPoint2D/?*	53
-a:CT_AdjPoint2D/a:pos	none: where an editing handle or a connector's glue point sits; the saved outline is what is drawn
-a:CT_XYAdjustHandle/*	none: an editing handle; the outline follows a:avLst, whatever the handle allows
-a:CT_PolarAdjustHandle/*	none: an editing handle; the outline follows a:avLst, whatever the handle allows
-a:CT_AdjustHandleList/*	none: a list of editing handles, which are never printed
-a:CT_ConnectionSite*	none: where a connector may be glued while drawing; the connector's own place is saved with it
+a:CT_AdjPoint2D/a:pos	53
+a:CT_XYAdjustHandle/*	53
+a:CT_PolarAdjustHandle/*	53
+a:CT_AdjustHandleList/*	53
+a:CT_ConnectionSite*	53
 a:CT_Path2D*	53
 a:CT_Connection/?*	53
 a:CT_Ratio/a:*	56
