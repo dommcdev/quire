@@ -6,18 +6,18 @@ w:ST_Proof=*	6
 w:CT_OnOff/w:hideSpellingErrors	6
 w:CT_OnOff/w:hideGrammaticalErrors	6
 w:CT_Hyperlink/w:hyperlink@*	6,58
-a:CT_TextCharacterProperties/@:dirty	68
-a:CT_TextCharacterProperties/@:err	68
-a:CT_TextCharacterProperties/@:noProof	68
-a:CT_TextCharacterProperties/@:smtClean	68
-a:CT_TextCharacterProperties/@:smtId	68
-a:CT_TextCharacterProperties/@:bmk	68
+a:CT_TextCharacterProperties/@:dirty	73
+a:CT_TextCharacterProperties/@:err	73
+a:CT_TextCharacterProperties/@:noProof	73
+a:CT_TextCharacterProperties/@:smtClean	73
+a:CT_TextCharacterProperties/@:smtId	73
+a:CT_TextCharacterProperties/@:bmk	73
 
 # --- A link's look in drawing text may depend on what it points to
-a:CT_Hyperlink/@r:id	68
-a:CT_Hyperlink/@:action	68
-a:CT_Hyperlink/@:invalidUrl	68
-a:CT_Hyperlink/a:hlinkMouseOver	68
+a:CT_Hyperlink/@r:id	73
+a:CT_Hyperlink/@:action	73
+a:CT_Hyperlink/@:invalidUrl	73
+a:CT_Hyperlink/a:hlinkMouseOver	73
 
 # --- "Word ignores it" and "Word shows it all the same" are claims to measure
 w:CT_OnOff/w:printFractionalCharacterWidth	4
