@@ -14,6 +14,7 @@ Each file holds rules measured in Word under the [reference environment](../refe
 | [Mixed text](word-scripts.md): bold, italic, accents, fallback, Chinese marks | Partly blind | Partly built. Chinese marks at line ends are. Other East Asian and right-to-left lines are unmeasured |
 | [Shapes](word-objects.md) | Replaced by Pictures, except its earlier notes | See Pictures |
 | [Embedded previews](word-metafiles.md): EMF rectangles and pens | Word's stored PDFs of 2 documents | Rectangles, wide, alternate and geometric pens built; WMF not yet |
+| [Formulas](word-formulas.md): Office Math spacing, fences, bars | Synthetic documents printed in Word, corpus PDFs | Partly built |
 
 [Architecture audit](architecture-audit.md) and [placement plan](placement-plan.md) explain how the layout code came to be as it is.
 
