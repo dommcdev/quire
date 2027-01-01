@@ -4,7 +4,7 @@ Phases are defined in [PLAN.md](PLAN.md). Phases 1 and 2 are done; their checkli
 
 ## Start here
 
-As of 31 December 2026 (v0.9.0), 913 of 2,235 real documents match Word's PDF exactly.
+As of 31 December 2026 (v0.9.0), 927 of 2,235 real documents match Word's PDF exactly.
 
 1. Read [what is measured and what is built](docs/research/README.md). It also says how to tell old rules from measured ones.
 2. The test files, lab notes and builder handoffs are in `../quire-corpus`, which is not in Git and exists only on Dominic's main machine. Don't delete it.
@@ -33,7 +33,7 @@ Then the measured rules that aren't built: the document grid, vertical alignment
 ## Keep for later
 
 - `testPageref`, `fdo69649`, `style-inheritance` (3,374 → 4,025 pt) and `tdf118361_RTLfootnoteSeparator` count as worse since 31 December 2026, when fields and leaders began to be written in text order: the comparison pairs them differently, no letter moved.
-- Got worse late on 31 December 2026, none exact before: `web/1ebab44a0849` (1,669 → 2,007 pt) and `792fb6aeacb9` (440 → 480), whose scaled text (`w:w`) has no placed letters yet, `3d1145d79238` (891 → 975, Latin letters in SimSun, same reason) and `30b4a39caa7d` (105 → 123, Arabic lines already off).
+- Got worse at the end of 31 December 2026, none exact before: `web/0cffafc4bf08`, `2461adfcf9b9` and `30b4a39caa7d` (Arabic letters have no places yet), `25e5dc979925`, `b87bc47ac054` and `f53cb4246b61` (squeezed lines of East Asian text with other letters), and `53524a1fa8f1` (widths of quotes and some signs).
 - Saving a `.doc` as `.docx` drops what doesn't show, such as the text's language. 21 `.doc` files also print slightly differently afterwards, because Word starts new PDF strings where that changes and where its file has a new page of text, and the `.docx` has neither.
 - A damaged `.doc` with nonsense page sizes makes a table add pages without end (`Paginator::start_page` from `place_table`): `../quire-corpus/sweep/damaged/{1410,3749}.doc`. `docfuzz.py` and `emffuzz.py` there make damaged files and export them.
 - `lo/ooxmlexport__tdf49073.docx` counts as worse since 31 December 2026 (51 → 141 pt) though its letters are nearer: Word writes furigana within the line, Quire after it, and the comparison goes by that order.
