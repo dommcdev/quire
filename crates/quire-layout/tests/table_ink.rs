@@ -38,6 +38,7 @@ fn single_borders_on_letter() {
             right: 0.5,
             bottom: false,
             open_left: false,
+            junction_left: false,
             top_corners: [false; 2],
             cut_joins: [CutJoin::None; 2],
         },

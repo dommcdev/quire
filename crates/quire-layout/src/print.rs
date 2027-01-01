@@ -418,7 +418,7 @@ impl CutJoin {
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
     Plain(BorderStyle),
-    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
+    Across { columns: RuleGrid, left: f32, right: f32, bottom: bool, open_left: bool, junction_left: bool, top_corners: [bool; 2], cut_joins: [CutJoin; 2] },
     Join { columns: RuleGrid, corner: bool },
     Down { columns: RuleGrid, top: f32, bottom: f32, corner: bool },
     Bands { offset: f32, stroke: i32, count: i32, horizontal: bool },
@@ -437,7 +437,7 @@ impl Rule {
         };
         match self {
             Self::Plain(_) => unreachable!(),
-            Self::Across { columns, left, right, bottom, open_left, top_corners, cut_joins } => {
+            Self::Across { columns, left, right, bottom, open_left, junction_left, top_corners, cut_joins } => {
                 let t = if bottom { dot(y + h) - ink(h) } else { dot(y) };
                 let b = t + ink(h);
                 let (l, r) = (columns.column(x, 0.0), columns.column(x, w));
@@ -456,7 +456,13 @@ impl Rule {
                 // At an outside top corner of unequal single strokes, Word
                 // uses the horizontal ink. When a layout dot remains unpainted,
                 // it emits the left piece separately (ordinary-joins-024).
-                let start = if top_corners[0] && dot(h) == ink(h) {
+                // At a cell boundary with no vertical stroke, Word still
+                // paints the junction square as its own piece and starts
+                // the bar after it (tdf129450_BottomBorder, fdo78883).
+                let start = if junction_left {
+                    bar(inner_left, inner_left + ink(h), t, b, color);
+                    inner_left + ink(h)
+                } else if top_corners[0] && dot(h) == ink(h) {
                     outer_left
                 } else {
                     if top_corners[0] {

@@ -105,6 +105,8 @@ At the closing and reopening borders of a collapsed table, equal-size single str
 
 The lab's `page-cut` and `page-cut-swap` sets confirm 120 opening and 120 closing junctions in Word, including cuts between rows and inside a row, modes 11, 14 and 15, one and two columns, and both colour orders. For example, `page-cut-15-between-4-4-2` reopens on page 2 at dots 590–594: the two passes are at x=600–604 and x=3100–3104, with the single inside pass at x=1850–1854. Unequal strokes, conflicting horizontal colours at an inside seam and patterned strokes are outside this rule.
 
+Word also splits a horizontal strip at every cell boundary of the rows it joins, painting the junction square as its own piece even where no vertical stroke meets it, and paints paragraph shading one line at a time. One merged bar or shading rectangle changes the antialiased pixels at each junction or line boundary (issue #12: of its 94 layout-exact documents, 44 had Word splitting pieces Quire merged, 31 had identical rectangles with text/picture/colour differences, 16 had the same rectangle count with different edges, and 3 had Quire splitting or duplicating a bottom junction at a page cut where Word draws the vertical through once; the sorted list is `causes.tsv` in the lab folder). The junction square's exact dot position in some grids is still off by a few dots, so some of those documents still differ.
+
 ## Questions
 
 1. Automatic row height and cell baselines (above).

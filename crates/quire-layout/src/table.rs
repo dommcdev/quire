@@ -1893,6 +1893,7 @@ fn layout_table_inner(
                                 right: if to == x1 { edge_w(r) } else { 0.0 },
                                 bottom: k == own_tops || k == own_tops + 4,
                                 open_left: k == own_tops && c.col == 0 && !rtl && open_left,
+                                junction_left: !rtl && from > col_x[0] + 0.01 && (from != x0 || edge_w(l) == 0.0),
                                 top_corners: [left_top == Some(k), right_top == Some(k)],
                                 cut_joins,
                             }
@@ -2167,10 +2168,10 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> V
         }
         let to = end.min(up.col + up.span);
         let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), (tables[ri - 1].between, table.between));
-        match out.last_mut() {
-            Some(last) if last.1 == b => last.0.end = to,
-            _ => out.push((at.max(up.col)..to, b)),
-        }
+        // Word paints the shared edge in one piece per cell above, with a
+        // junction square between pieces; one merged bar changes the
+        // antialiased pixels at each junction (fdo78883, 9666434a99be).
+        out.push((at.max(up.col)..to, b));
         at = to;
     }
     if at < end {
