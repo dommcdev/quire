@@ -19,7 +19,7 @@ Direct, character and paragraph style, table style with its conditions, numberin
 ## Works together with
 Line height (4, 20), kerning limit (6), symbols, bullets (bold and italic aren't inherited by them), raised text, character grid (45), leaders, indents in characters (18), drop caps (24), pictures in line.
 
-Also 05, 11, 13, 34, 65, as their entries say.
+Also 05, 09, 11, 13, 34, 65, as their entries say.
 
 ## Extremes
 1, 1.5 and 1638 pt; 0, 1, 3276, 3277, 3278, 4000, empty; odd numbers with decimals or a unit; letters taller than the page or the cell; bold in a font with only a bold face; bold italic with one of the two missing; mixed sizes within a word.

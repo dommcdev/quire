@@ -23,7 +23,7 @@ Stops: direct, paragraph style, defaults, table style, numbering level. They add
 ## Works together with
 Indents (18), alignment (17), line breaks (15), numbers, contents lists (59), right-to-left: everything mirrored (64), cells' margins, columns, text beside objects (50), underlined and struck tabs (11), letter spacing (10), frames, headers with `w:ptab` (41), mode: what lies past the margin differs.
 
-Also 02, 06, 07, 12, 22, 26, 28, 38, 48, 63, 66, as their entries say.
+58 page numbers at right-aligned stops. Also 02, 06, 07, 12, 22, 26, 28, 38, 48, 63, 66, as their entries say.
 
 ## Extremes
 Default of 0, 1, 32767; stops at 0, negative, at the margin, one twip past it, past the paper; 64 and 65 stops; two stops at one place with other kinds; clearing with a slightly other position; 30 tabs in a row; a tab alone in a paragraph; leaders in 1 and 72 pt; a decimal in a narrow cell.

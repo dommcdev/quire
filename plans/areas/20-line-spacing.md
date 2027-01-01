@@ -24,7 +24,7 @@ Direct, paragraph style, defaults, table style with conditions (34 tells which w
 ## Works together with
 Fonts and sizes, labels of lists (26, 27), raised text (8), ruby and marks for emphasis (63), pictures in line (48), equations (66), grid (45), page ends: what hangs into the margin (23), footnotes, highlight and borders (11, 12, 22), cells' centring (30), columns, frames and drop caps (24), line numbers.
 
-Also 05, 09, 14, 29, 34, 35, 38, 40, 50, 55, 58, 60, 65, 69, 70, as their entries say.
+21 space counted in lines, and how both round down the page. Also 05, 09, 10, 14, 29, 34, 35, 38, 40, 50, 55, 58, 60, 65, 69, 70, as their entries say.
 
 ## Extremes
 `auto` of 0, 1, 15, 239, 241, 31680; `exact` of 0, 1 twip, lower than the letters, 1584 pt and more; negative for each rule; `w:line` without `w:lineRule` and the other way round; 1 pt beside 400 pt; a line of spaces, of a tab, a break or a hidden run; a picture in an `exact` line; a line higher than the page.

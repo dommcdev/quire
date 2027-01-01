@@ -47,7 +47,7 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 - Fills, shadows, 3-D (54); text area (55); odd scaling in groups (56), where the line width may or may not grow.
 - Theme (25): line styles, colours, `phClr`. Turned and mirrored shapes: arrowheads, gradients.
 - PDF: clip, transparency, compatibility modes (2): do 15 and 14 draw the same?
-- Also 51, 57, 67, 70, as their entries say.
+- Also 51, 57, 67, 68, 70, as their entries say.
 
 ## Extremes
 - Size 0 in one direction (straight lines) and in both; 1 EMU; 22 in; very flat shapes whose handles exceed the half.

@@ -26,7 +26,7 @@ Direct, character and paragraph style, defaults, numbering level, table style. `
 ## Works together with
 Mode (2): old modes kern by the old table. Size (1, 4). Letter spacing turns ligatures off (10). Small capitals (9), width (10), justified lines (17), tabs (19), hyphens (16), language (62), right-to-left and Indic text, where shaping isn't optional (64, 65).
 
-Also 05, 07, 08, 12, 13, 14, 15, 28, 34, 63, as their entries say.
+Also 05, 07, 08, 11, 12, 13, 14, 15, 28, 34, 63, as their entries say.
 
 ## Extremes
 A limit just at, above and below the letters' size, and 0, 1, 3277, 3278; letters of 1 and 1638 pt; one letter per run for a whole line; a row of 10,000 characters without a space; negative and very large kerns; a ligature split between two runs, colours or languages; fonts with their own odd features; three marks on one letter.
