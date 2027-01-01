@@ -568,12 +568,7 @@ a:CT_Color2/	none: a shared type of the schema, not an element a file can hold; 
 a:CT_ColorMapping/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_Connection/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_DefaultShapeDefinition/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
-a:CT_EffectContainer/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_EmptyElement/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_FontCollection/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 a:CT_LineEndProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
-a:CT_Percentage/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
-a:CT_ThemeableLineStyle/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
 c16:CT_ChartUniqueID/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
-dgm:CT_SampleData/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
-w10:CT_Border/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name

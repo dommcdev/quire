@@ -8,7 +8,7 @@ Documents: crop 6%, rotated 2%, recoloured 1%.
 - `a:srcRect` `l` `t` `r` `b`: thousandths of a percent (also written "25%"), absent = 0. Negative adds empty room, but only if the picture isn't tiled (MS-OI29500). Above 100%, or left and right together 100% or more: undefined.
 - `a:stretch` > `a:fillRect` `l` `t` `r` `b`: where in the frame the picture lies, may be negative. `a:stretch` empty or absent, or `a:tile` in a picture (54).
 - Crop to shape: `a:prstGeom` or `a:custGeom` in `pic:spPr` (53). "Fill" and "Fit" save as crops.
-- `pic:blipFill` (`a:blipFill` in shapes) `rotWithShape`.
+- `pic:blipFill` (`a:blipFill` in shapes) `rotWithShape`, `dpi` (52).
 - VML, `v:imagedata` (and `v:image`): `cropleft`, `croptop`, `cropright`, `cropbottom`: fractions, or 65536ths with "f". `o:cliptowrap`, `o:clippath` in 57.
 
 **Turn and mirror**

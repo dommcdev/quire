@@ -1,5 +1,5 @@
 # 66. Equations
-Office maths (`m:oMath`, `m:oMathPara`): every structure, its letters, spaces, lines and breaks. The `EQ` field belongs to fields (area 65), old Equation Editor objects to [69](69-embedded-objects.md), `equationxml` pictures for older versions to 57.
+Office maths (`m:oMath`, `m:oMathPara`): every structure, its letters, spaces, lines and breaks. The `EQ` field belongs to fields (area 58), old Equation Editor objects to [69](69-embedded-objects.md), `equationxml` pictures for older versions to 57.
 
 Documents: 1.1% inline, 0.6% on a line of their own.
 
@@ -14,7 +14,7 @@ Documents: 1.1% inline, 0.6% on a line of their own.
 **Run**, `m:r`
 - `m:rPr`: `m:lit`, `m:nor` (ordinary text), `m:scr` (roman, script, fraktur, double-struck, sans-serif, monospace), `m:sty` (p, b, i, bi; absent = italic), `m:brk` `m:alnAt` (`m:val` the older name), `m:aln`. `m:t` (spaces always kept).
 - `w:rPr` inside it: font, size, colour, shading, `w14:` effects; bold and italic there are moved to `m:sty`. `w:oMath` marks an empty equation's paragraph mark.
-- `m:ctrlPr`: look of the structure's own signs (fraction bar, root, brackets), with `w:ins`, `w:del`, `w:moveFrom`, `w:moveTo` (`w:author`, `w:date`, `w16du:dateUtc`, `w:id`).
+- `m:ctrlPr`: look of the structure's own signs (fraction bar, root, brackets), with `w:ins`, `w:del`, `w:moveFrom`, `w:moveTo` (`w:CT_MathCtrlMove/`: `w:author`, `w:date`, `w16du:dateUtc`, `w:id`).
 
 **Structures** (arguments `m:e`, `m:num`, `m:den`, `m:fName`, `m:lim`, `m:sub`, `m:sup`, `m:deg`; each may hold `m:argPr` `m:argSz` −2 to 2)
 - Accent `m:acc`: `m:accPr` > `m:chr` (absent U+0302; any accent, or none).
@@ -46,7 +46,7 @@ Documents: 1.1% inline, 0.6% on a line of their own.
 - Places of digits in the PDF: letters or outlines; bars as rectangles; rounding.
 
 ## Where it can be set
-Run, control properties, equation, document. Equation Options dialog: default font, inline small size for nested fractions, integral and n-ary limits, break before or after or duplicate, minus handling, left and right margins, justification (left, right, centred, centred as group), indent of wrapped line or right align; equation numbers by `#`. Ribbon: professional, linear, normal text, change to inline.
+Run, control properties, equation, document. Equation Options dialog: default font, inline small size for nested fractions, integral and n-ary limits, break before or after or duplicate, minus handling, left and right margins, justification (left, right, centred, centred as group), indent of wrapped line or right align; equation numbers by `#`; copying as MathML or linear text and automatic building only matter while editing. Ribbon: professional, linear, normal text, change to inline.
 
 ## Works together with
 - Paragraph alignment, indents, tabs, direction (17, 18, 19, 64); spacing before and after (21), line spacing (20), line grid (45).

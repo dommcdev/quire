@@ -2,7 +2,7 @@
 Objects made of other objects: how place, size, turning and mirroring of the whole reach the parts. Also graphic frames, tables of DrawingML and "locked canvas" pasted from PowerPoint. Parts themselves are [53](53-shapes-lines-arrows.md), [55](55-text-boxes.md), [51](51-crop-rotate-recolour.md), [67](67-charts.md), [68](68-smartart.md). VML groups: drawing in [57](57-vml-wordart-watermarks.md), sizes here.
 
 ## Settings
-**Group**, `wpg:wgp` (outer) and `wpg:grpSp` (nested)
+**Group**, `wpg:wgp` (outer) and `wpg:grpSp` (nested), both `wpg:CT_WordprocessingGroup/`
 - `wpg:grpSpPr` (`a:grpSpPr`) > `a:xfrm` `rot` `flipH` `flipV` with `a:off` `x` `y`, `a:ext` `cx` `cy` and the inner coordinates `a:chOff`, `a:chExt`. Absent, or `a:chExt` 0.
 - Group fill (`a:solidFill` … for `a:grpFill`), effects `a:effectLst`, `a:scene3d`, `bwMode`.
 - `wpg:cNvPr` `id` `hidden`; `a15:nonVisualGroupProps` `isLegacyGroup` (a canvas or group from older files).
@@ -20,7 +20,7 @@ Objects made of other objects: how place, size, turning and mirroring of the who
 - `a:tblGrid` > `a:gridCol` `w`; `a:tr` `h`; `a:tc` `rowSpan` `gridSpan` `hMerge` `vMerge`.
 - `a:tblPr` `rtl` `firstRow` `firstCol` `lastRow` `lastCol` `bandRow` `bandCol`, with `a:tableStyle` or `a:tableStyleId`.
 - `a:tcPr` `marL` `marR` (absent = 91440) `marT` `marB` (absent = 45720) `vert` `anchor` `anchorCtr` `horzOverflow`; lines `a:lnL`, `a:lnR`, `a:lnT`, `a:lnB`, `a:lnTlToBr`, `a:lnBlToTr`; `a:cell3D` `prstMaterial`; fills. Newer `headers` names header cells.
-- Styles `a:tblStyleLst` `def` > `a:tblStyle` `styleId` `styleName`: `a:tblBg`, `a:wholeTbl`, `a:band1H`, `a:band2H`, `a:band1V`, `a:band2V`, `a:firstRow`, `a:lastRow`, `a:firstCol`, `a:lastCol`, `a:seCell`, `a:swCell`, `a:neCell`, `a:nwCell`; each `a:tcTxStyle` `b` `i` (on, off, def) and `a:tcStyle` > `a:tcBdr` with `a:left`, `a:right`, `a:top`, `a:bottom`, `a:insideH`, `a:insideV`, `a:tl2br`, `a:tr2bl`.
+- Styles `a:tblStyleLst` `def` > `a:tblStyle` `styleId` `styleName`: `a:tblBg`, `a:wholeTbl`, `a:band1H`, `a:band2H`, `a:band1V`, `a:band2V`, `a:firstRow`, `a:lastRow`, `a:firstCol`, `a:lastCol`, `a:seCell`, `a:swCell`, `a:neCell`, `a:nwCell`; each `a:tcTxStyle` `b` `i` (on, off, def) and `a:tcStyle` > `a:tcBdr` with `a:left`, `a:right`, `a:top`, `a:bottom`, `a:insideH`, `a:insideV`, `a:tl2br`, `a:tr2bl` (`a:CT_ThemeableLineStyle/`: a line or a theme reference).
 - Scale elsewhere (`a:sx`, `a:sy` `n` `d`): fractions.
 
 ## Not in the file

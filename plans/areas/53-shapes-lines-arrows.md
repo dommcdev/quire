@@ -23,7 +23,7 @@ The outline of every shape: ready-made and free forms, straight and bent lines, 
 - Hand-drawn look, `ask:lineSketchStyleProps` `sd` > `ask:type` > `ask:lineSketchNone`, `ask:lineSketchCurved`, `ask:lineSketchFreehand`, `ask:lineSketchScribble`, `ask:seed`: the file may hold the result as `a:custGeom`.
 - Table and effect lines of drawings in 56.
 
-**Style:** `wps:style` or `a:style` with `a:lnRef` `idx` (0 none, 1 to 3 of the theme's `a:lnStyleLst`), colour for `phClr`; `a:fontRef` `idx` (major, minor, none) in 55. Word's gallery uses these, 77 styles of it.
+**Style:** `wps:style` or `a:style` with `a:lnRef` `idx` (0 none, 1 to 3 of the theme's `a:lnStyleLst`), colour for `phClr`; `a:fontRef` `idx` (major, minor, none) in 55. Word's gallery of shape styles uses these.
 
 **Others:** `bwMode` (clr, auto, gray, ltGray, invGray, grayWhite, blackGray, blackWhite, black, white, hidden); `id`, `hidden` of `wps:cNvPr` or `a:cNvPr`; `wps:cNvSpPr`, `a:cNvSpPr` `txBox`; `o:gfxdata` in VML may hold this DrawingML; theme defaults `a:objectDefaults` with `a:spDef`, `a:lnDef`, `a:txDef`, which may only count when drawing something new.
 

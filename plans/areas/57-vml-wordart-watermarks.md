@@ -1,5 +1,5 @@
 # 57. VML, WordArt, watermarks
-Drawings in the old VML form, warped text (old and new WordArt), watermarks and horizontal rules. How VML objects are placed and wrapped is in [49](49-floating-position.md) and [50](50-text-wrapping.md), their text in [55](55-text-boxes.md), groups in [56](56-groups-canvases.md), pictures in [51](51-crop-rotate-recolour.md), objects in [69](69-embedded-objects.md). Text effects without warp (`w14:`) belong to the font areas.
+Drawings in the old VML form, warped text (old and new WordArt), watermarks and horizontal rules. How VML objects are placed and wrapped is in [49](49-floating-position.md) and [50](50-text-wrapping.md), their text in [55](55-text-boxes.md), groups in [56](56-groups-canvases.md), pictures in [51](51-crop-rotate-recolour.md), objects in [69](69-embedded-objects.md). Text effects without warp (`w14:`) are area 13.
 
 Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in an equivalent form.
 
@@ -21,7 +21,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 
 **Shadow:** `v:shadow` `id` `on` `type` (single, double, emboss, perspective, shapeRelative, drawingRelative) `obscured` `color` (808080) `color2` `opacity` `offset` (2pt,2pt) `offset2` `origin` `matrix`.
 
-**3-D:** `o:extrusion` `on` `type` (perspective, parallel) `render` (solid, wireFrame, boundingCube) `viewpointorigin` `viewpoint` `plane` (XY, ZX, YZ) `skewangle` `skewamt` `foredepth` (0 to 600 pt) `backdepth` (0 to 9600 pt) `orientation` `orientationangle` `lockrotationcenter` `autorotationcenter` `rotationcenter` `rotationangle` `color` `colormode` (auto, custom) `shininess` `specularity` `diffusity` `metal` `edge` `facet` `lightface` `brightness` `lightposition` `lightlevel` `lightharsh` `lightposition2` `lightlevel2` `lightharsh2`; `o:skew` `id` `on` `offset` `origin` `matrix`. Every element's `v:ext`: view, edit, backwardCompatible.
+**3-D:** `o:extrusion` `on` `type` (perspective, parallel) `render` (solid, wireFrame, boundingCube) `viewpointorigin` `viewpoint` `plane` (XY, ZX, YZ) `skewangle` `skewamt` `foredepth` (0 to 600 pt) `backdepth` (0 to 9600 pt) `orientation` `orientationangle` `lockrotationcenter` `autorotationcenter` `rotationcenter` `rotationangle` `color` `colormode` (auto, custom) `shininess` `specularity` `diffusity` `metal` `edge` `facet` `lightface` `brightness` `lightposition` `lightlevel` `lightharsh` `lightposition2` `lightlevel2` `lightharsh2`; `o:skew` `id` `on` `offset` `origin` `matrix`. `colormode` and `plane` are in the standard, not in our item list. Every element's `v:ext`: view, edit, backwardCompatible.
 
 **Old WordArt:** `v:textpath` `id` `on` `string` `fitshape` `fitpath` `trim` `xscale` `style`: `font`, `font-family`, `font-size`, `font-style`, `font-variant`, `font-weight`, `mso-text-shadow`, `text-decoration`, `v-rotate-letters`, `v-same-letter-heights`, `v-text-align` (left, right, center, justify, letter-justify, stretch-justify; absent = center), `v-text-kern`, `v-text-reverse`, `v-text-spacing-mode` (tightening, tracking), `v-text-spacing`. Shape types 24 to 31 and 136 to 175.
 
@@ -29,7 +29,15 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 
 **Horizontal rule:** `o:hr`, `o:hrstd`, `o:hrnoshade`, `o:hrpct` (tenths of a percent), `o:hralign` (left, right, center), with size and colour of the rectangle, or a picture.
 
-**Document defaults:** `o:shapedefaults` `spidmax` `style` `fill` `fillcolor` `stroke` `strokecolor` `o:allowincell` `o:allowoverlap` `o:insetmode`; `o:shapelayout`; `o:colormru`, `o:colormenu` are menus only.
+**Pictures and borders** (details in 51 and 48): `v:imagedata` and `v:image` `r:id` `r:href` `o:relid` `cropleft` `croptop` `cropright` `cropbottom` `gain` `blacklevel` `gamma` `grayscale` `bilevel` `chromakey` `embosscolor` `recolortarget`; `o:bordertopcolor`, `o:borderleftcolor`, `o:borderbottomcolor`, `o:borderrightcolor` with `w10:bordertop`, `w10:borderleft`, `w10:borderbottom`, `w10:borderright` (`w10:CT_Border/`; none, single, thick, double, hairline, dot, dash, dotDash, dashDotDot, triple, thinThickSmall, thickThinSmall, thickBetweenThinSmall, thinThick, thickThin, thickBetweenThin, thinThickLarge, thickThinLarge, thickBetweenThinLarge, wave, doubleWave, dashedSmall, dashDotStroked, threeDEmboss, threeDEngrave, HTMLOutset, HTMLInset). Fills and lines may name a linked picture by `o:href`, `o:althref`, `o:title`; Office reads them but doesn't keep the last two.
+
+**Text and wrapping** (55, 50): `v:textbox` `inset`; `wrapcoords`; `w10:wrap` `type` (topAndBottom, square, none, tight, through) `side` (both, left, right, largest) `anchorx` (margin, page, text) `anchory` (margin, page, text). **Objects** (69): `o:ole`, `o:oleicon`, `o:LockedField`.
+
+**Diagrams and drawn tables of Word 2002 and 2003:** `v:group` `editas` (canvas, orgchart, radial, cycle, stacked, venn, bullseye) `o:tableproperties` `o:tablelimits`; `o:diagram` `dgmstyle` `autoformat` `reverse` `autolayout` `dgmscalex` `dgmscaley` (65536 = 1:1) `dgmfontsize` `constrainbounds` `dgmbasetextscale`; `o:relationtable` > `o:rel` `idsrc` `iddest` `idcntr`; rules for connected shapes `o:rules` > `o:r` `id` `type` (arc, callout, connector) `how` (top, middle, bottom, left, center, right) `idref` > `o:proxy` `start` `end` `idref` `connectloc`. Connection points `o:connecttype`: none, rect, segments, custom. The shapes are saved too: does Word lay them out again?
+
+**Other holders:** `w:movie` (a link in old files), `com14:compatSp` and `comp:legacyDrawing` (link a DrawingML object to its VML twin). Page size for backgrounds, `o:targetscreensize`: 544,376, 640,480, 720,512, 800,600, 1024,768, 1152,862.
+
+**Document defaults:** `w:shapeDefaults` and `w:hdrShapeDefaults` (`w:CT_ShapeDefaults/`) hold `o:shapedefaults` `spidmax` `style` `fill` `fillcolor` `stroke` `strokecolor` `o:allowincell` `o:allowoverlap` `o:insetmode`; `o:shapelayout`; `o:colormru`, `o:colormenu` are menus only.
 
 **Watermark:** an ordinary VML (or DrawingML) object behind the text in each header, known by its name: `PowerPlusWaterMarkObject` (text, silver, `opacity=".5"`, turned 315°) or `WordPictureWatermark` (`gain="19661f"`, `blacklevel="22938f"` for washout).
 
@@ -82,4 +90,5 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 15. What wins when attributes and child elements disagree?
 16. Does `o:callout` change a callout's shape on opening?
 17. When are `o:shapedefaults` used for shapes in the file?
-18. What do turned, mirrored and grouped WordArt look like?
+18. Does `o:diagram`, `o:rules` or `o:tableproperties` change the saved shapes?
+19. What do turned, mirrored and grouped WordArt look like?

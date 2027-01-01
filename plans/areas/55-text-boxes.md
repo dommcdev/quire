@@ -7,7 +7,7 @@ Word text inside shapes: its room, insets, direction, vertical place, fitting, l
 - `normalEastAsianFlow` (true, false): East Asian letters upright or turned in turned text. `wps:cNvSpPr` or `a:cNvSpPr` `txBox` (true, false): made as a text box.
 - `wps:bodyPr` (and `a:bodyPr`):
   - Insets `lIns`, `rIns` (absent = 91440 EMU), `tIns`, `bIns` (absent = 45720); may be negative in the schema.
-  - Vertical place `anchor`: t, ctr, b; `just` and `dist` appear in newer schemas. `anchorCtr` (true, false): centred across as one block.
+  - Vertical place `anchor`: t, ctr, b; the schema also has `just` and `dist`. `anchorCtr` (true, false): centred across as one block.
   - Direction `vert`: horz, vert, vert270, wordArtVert, eaVert, mongolianVert, wordArtVertRtl. Word's dialog offers horizontal, turned 90°, turned 270°, and with East Asian text stacked kinds.
   - `wrap`: none, square. `vertOverflow`: overflow, ellipsis, clip. `horzOverflow`: overflow, clip.
   - Turning `rot` of text against the shape; `upright` ("Do not rotate text").

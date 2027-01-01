@@ -14,7 +14,7 @@ Documents: PNG 29%, JPEG 21%, EMF 3.6%, WMF 2.8%, GIF 0.3%, SVG 0.1%.
 - The content type and file name ending in the package may contradict the data.
 
 ## Not in the file
-**Formats.** Microsoft lists for Word on Windows: svg, emf, wmf, emz, wmz, jpg, jpeg, jfif, jpe, png, bmp, dib, rle, gif, tif, tiff; current versions also offer webp, ico, avif and heic. No longer shown: EPS (since 2017/2018), PICT, pct, pcz (since 2019). Files from a Mac may hold PDF, PICT, JPEG 2000, PSD, TGA, SGI, FlashPix, QuickTime. HD Photo (`.wdp`, JPEG XR) is used for originals, maybe for pictures too. Older filters: CGM, WPG, PCX, CDR.
+**Formats.** Microsoft lists for Word on Windows: svg, emf, wmf, emz, wmz, jpg, jpeg, jfif, jpe, png, bmp, dib, rle, gif, tif, tiff; one report says the dialog also lists webp, ico and avif; heic is unknown. No longer shown: EPS (since 2017/2018), PICT, pct, pcz (since 2019). Files from a Mac may hold PDF, PICT, JPEG 2000, PSD, TGA, SGI, FlashPix, QuickTime. HD Photo (`.wdp`, JPEG XR) is used for originals, maybe for pictures too. Older filters: CGM, WPG, PCX, CDR.
 - **PNG:** colour types 0, 2, 3, 4, 6 with 1, 2, 4, 8, 16 bits; interlaced; `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `cICP`, `sBIT`, `bKGD`, `pHYs` (unit unknown or metre), `eXIf`; animated PNG; broken checksums, cut off files.
 - **JPEG:** baseline, extended, progressive, arithmetic, lossless, 12-bit; grey, YCbCr, RGB, CMYK, YCCK, with and without the Adobe marker; 4:4:4, 4:2:2, 4:2:0, 4:1:1; restart markers; JFIF density, unit 0, 1, 2; Exif resolution and orientation 1 to 8; ICC in one or more parts; MPO; cut off files.
 - **GIF:** 87a, 89a; 2 to 256 colours, local and global palettes; transparency; interlaced; animated (first frame, offset frames, disposal); pixel aspect.
