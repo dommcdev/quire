@@ -137,27 +137,36 @@ impl Page {
     }
 
     /// A bar from `left` to `right` and `top` to `bottom`, as `re` has it: its lower left corner, width and
-    /// height.
+    /// height. Word converts top-down 3000-dpi coordinates to single-precision points before subtracting
+    /// endpoints (`0.71997` vs `0.72` on `footnote` / `4bb95ffc6cb1`, `0.95996` / `0.48001` on table borders).
     pub fn bar(&self, [left, right, top, bottom]: [i32; 4]) -> [String; 4] {
-        let (width, height) = (self.across.units(right) - self.across.units(left), self.down.units(bottom) - self.down.units(top));
-        [self.x(left), self.y(bottom), points(width), points(height)]
+        let (l, r) = (self.across.units(left), self.across.units(right));
+        let (t, b) = (self.down.units(top), self.down.units(bottom));
+        let pt = |u: i32| (u as f32) * (72.0_f32 / 3000.0_f32);
+        [
+            self.x(left),
+            self.y(bottom),
+            number(f64::from(pt(r) - pt(l)), 5),
+            number(f64::from(pt(b) - pt(t)), 5),
+        ]
     }
-    /// The same operands without formatting and parsing four strings per
-    /// rectangle. One unit is exactly 24 thousandths of a point.
+    /// The same operands without formatting and parsing four strings per rectangle.
     pub fn bar_f32(&self, [left, right, top, bottom]: [i32; 4]) -> [f32; 4] {
         let (l, r) = (self.across.units(left), self.across.units(right));
         let (t, b) = (self.down.units(top), self.down.units(bottom));
-        [l, self.height * 5 - b, r - l, b - t].map(|units| {
-            let thousandths = i64::from(units) * 24;
-            let step = match thousandths.abs() {
-                0..100_000 => 1,
-                100_000..1_000_000 => 10,
-                1_000_000..10_000_000 => 100,
-                _ => 1000,
-            };
-            ((thousandths + step / 2).div_euclid(step) * step) as f32 / 1000.0
-        })
+        let pt = |u: i32| (u as f32) * (72.0_f32 / 3000.0_f32);
+        [pt(l), pt(self.height * 5 - b), pt(r) - pt(l), pt(b) - pt(t)].map(round5_f32)
     }
+}
+
+fn round5_f32(v: f32) -> f32 {
+    if v.abs() < 1e-9 || !v.is_finite() {
+        return 0.0;
+    }
+    let v = f64::from(v);
+    let places = (4 - v.abs().log10().floor() as i32).max(0);
+    let scale = 10f64.powi(places);
+    ((v * scale).round_ties_even() / scale) as f32
 }
 
 fn points(units: i32) -> String {
