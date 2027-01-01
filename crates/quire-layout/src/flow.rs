@@ -533,7 +533,8 @@ fn border_ink_dots(b: Border) -> i32 {
 }
 
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
-/// right). In a text frame a side with no border has no room to spare.
+/// right). In a text frame a side with no border reaches no further than the frame's own
+/// horizontal space allows, which the frame clip applies.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
     let side = |b: Option<Border>| match takes_room(b) {
         Some(b) => SIDE_ROOM + b.space as f32 + edge_width(b),
@@ -563,7 +564,7 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 /// above, through the gap between them). Beside a wrapped object they end at its edge, with no
 /// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
     const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
     let chunk = &pl.lines[lines.clone()];
     if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
@@ -634,7 +635,7 @@ fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
-fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
+fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: Option<f32>, exact_frame: bool, grid_x: f32, join: &BorderJoin, out: &mut Vec<Item>) {
     // Header and footer paragraphs lay out at x=0 and are moved to the margin later;
     // snap their horizontal edges at the final page x, then store the local x back.
     let x = x + grid_x;
@@ -681,8 +682,12 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     };
     let bottom_dot = if last && at_line_bottom { pbot } else { dot(bottom) };
     let text_bottom = if last { dot(bottom + join.gap_below) } else { dot(bottom) };
-    let room = |side: Option<Border>| if framed && takes_room(side).is_none() { 0 } else { SIDE_ROOM_DOTS };
-    let (l_dot, r_dot) = if !framed && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
+    // Framed paragraphs get the same 12 dots of side room; the frame's horizontal space
+    // clips it (measured in Word in modes 11, 12, 14 and 15: hSpace 142 twips shows the
+    // full 12 dots, hSpace 0 none of it, hSpace 14 about 6 dots, for exact, at-least, auto
+    // and no-height frames alike).
+    let room = |_side: Option<Border>| SIDE_ROOM_DOTS;
+    let (l_dot, r_dot) = if framed.is_none() && !exact_frame && !g.bidi && grid_x == 0.0 && !beside.0.is_finite() && !beside.1.is_finite() {
         // Round from the column origin. The left offset rounds in its own
         // direction; the right edge subtracts the independently snapped indent
         // from the snapped column width (para-box-x, para-confirm, para-signed).
@@ -694,8 +699,17 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     } else {
         (dot(left), dot(left + w))
     };
-    let left_inner = l_dot - room(b.left) - gap(b.left);
-    let right_inner = r_dot + room(b.right) + gap(b.right);
+    let mut left_inner = l_dot - room(b.left) - gap(b.left);
+    let mut right_inner = r_dot + room(b.right) + gap(b.right);
+    if let Some(h_space) = framed {
+        // The frame's horizontal space clips a borderless side's room (measured in Word).
+        if takes_room(b.left).is_none() {
+            left_inner = left_inner.max(dot(x - h_space));
+        }
+        if takes_room(b.right).is_none() {
+            right_inner = right_inner.min(dot(x + pl.width + h_space));
+        }
+    }
     if let Some(c) = g.shading {
         // Word draws paragraph shading on the 600 dpi printer grid (measured in Word).
         let top_dot = if first && !join.joined { text_top - gap(top_line) } else { text_top };
@@ -732,7 +746,7 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     // Exact-height text frames place their box by the layout padding, not the dot grid.
     // Missing measurement: how Word snaps paragraph borders and shading inside them.
     let (hx, hw, y0, y1, line_y, grid_box) = if exact_frame {
-        let (reach_l, reach_r) = side_reach(b, framed);
+        let (reach_l, reach_r) = side_reach(b, framed.is_some());
         let hx = left - reach_l;
         let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
         let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
@@ -883,6 +897,9 @@ pub(crate) struct Frame {
     /// The box is a text frame at least this high: its last paragraph's borders and shading reach
     /// its bottom, past the space after (measured in Word).
     pub text_frame: Option<f32>,
+    /// The text frame's horizontal space (`w:framePr/@w:hSpace`), which its paragraphs'
+    /// shading side room is clipped to.
+    pub frame_h_space: f32,
     /// The box is on an even-numbered page (what `inside` and `outside` depend on).
     pub even: bool,
     /// Page x of this box's left edge for horizontal grid snapping in headers and footers;
@@ -1167,7 +1184,7 @@ impl TextFrame {
             return (width, h);
         }
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
-        let base = Frame { text_frame: Some(least), grid_x: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
+        let base = Frame { text_frame: Some(least), frame_h_space: self.h_space, grid_x: 0.0, ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
         // Page and column breaks do nothing in a frame, as in a cell.
         let in_cell = std::mem::replace(&mut eng.in_cell, true);
@@ -1201,12 +1218,13 @@ impl TextFrame {
         }
         eng.in_cell = in_cell;
         *counter = probe;
-        if self.h_rule != HeightRule::Exact || self.h <= 0.0 {
-            return (width, h.max(least));
-        }
-        // It's cut off there, borders and all, and at the sides where its horizontal space ends;
-        // of indents out of it only one at the right with a border there makes it wider (measured in
-        // Word). (Not its floating objects, which can change places with others.)
+        let exact = self.h_rule == HeightRule::Exact && self.h > 0.0;
+        // It's cut off at the sides where its horizontal space ends, borders and all, whatever
+        // its height rule (measured in Word: a shaded paragraph's 12 dots of side room show
+        // only as far as hSpace reaches); an exact height cuts it off there too. Of indents
+        // out of it only one at the right with a border there makes it wider (measured in
+        // Word). (Not its floating objects, which can change places with others, and in a
+        // frame that isn't exact only its shading and borders are cut at the sides.)
         let (left, right) = items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
             Item::Para(pp) if pp.path.len() == 1 => {
                 let g = &pp.layout.geom;
@@ -1216,10 +1234,10 @@ impl TextFrame {
             _ => (l, r),
         });
         let (left, right) = (left + self.h_space + 0.06, right + self.h_space + 0.06);
-        let area = [-left, 0.0, left + width + right, self.h];
+        let area = if exact { [-left, 0.0, left + width + right, self.h] } else { [-left, -100_000.0, left + width + right, 200_000.0] };
         let mut on = false;
         for it in std::mem::take(items) {
-            let cut = !matches!(it, Item::Image { .. } | Item::Shape { .. });
+            let cut = if exact { !matches!(it, Item::Image { .. } | Item::Shape { .. }) } else { matches!(it, Item::Rect { .. } | Item::Pattern { .. }) };
             if cut != on {
                 items.push(Item::Clip(cut.then_some(area)));
                 on = cut;
@@ -1229,7 +1247,7 @@ impl TextFrame {
         if on {
             items.push(Item::Clip(None));
         }
-        (width, self.h)
+        (width, if exact { self.h } else { h.max(least) })
     }
 
     /// Where a frame `w` by `h` goes on page `fr`, for a column at `col` (x, width) with the text
@@ -3163,7 +3181,7 @@ fn layout_unpaged_pass(
                 // (7a2f80e62428, fdo76979).
                 let exact_frame = fr.text_frame.is_some_and(|least| least > 0.0);
                 let grid_x = if in_cell || !prefix.is_empty() { 0.0 } else { fr.grid_x };
-                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, exact_frame, grid_x, &join, &mut decor);
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.filter(|_| !in_cell).map(|_| fr.frame_h_space), exact_frame, grid_x, &join, &mut decor);
                 if eng.shade_from_text {
                     decor = shade_from_text(&pl, top, decor);
                 }
@@ -4891,7 +4909,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even, grid_x: 0.0 };
+        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even, grid_x: 0.0 };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -5059,7 +5077,7 @@ impl<'a> Paginator<'a> {
         // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
         // going on on it (measured in Word).
         let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, frame_h_space: 0.0, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0, grid_x: 0.0 }).unwrap_or_default()
     }
 
     /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
@@ -6788,7 +6806,7 @@ impl<'a> Paginator<'a> {
                         }
                     }
                 } else {
-                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, false, 0.0, &join, &mut decor);
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, None, false, 0.0, &join, &mut decor);
                     if end == n {
                         run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
                     }
@@ -8327,7 +8345,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0, grid_x: x };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
                 layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -8336,7 +8354,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0, grid_x: x };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, frame_h_space: 0.0, column: None, even: page.number % 2 == 0, grid_x: x };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_hf(eng, doc, &sect, i, w, &pinfo, Some(&fr), &mut tmp, None);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
