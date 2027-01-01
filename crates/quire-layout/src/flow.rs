@@ -7186,8 +7186,11 @@ impl<'a> Paginator<'a> {
         let first_body = tl.rows.get(header_count);
         let cell_depth = path.len() + 1;
         // At the start of an inline table Word keeps the headers with the first placeable
-        // part of the body, if they can fit together in a fresh column. Before Word 2013 they
-        // part as other rows do (measured in Word).
+        // part of the body: from Word 2013 on the headers move to the next page whenever
+        // that part (a whole cantSplit, exact or at-least row, however tall) does not fit
+        // below them here, even if it cannot fit a fresh page either, leaving the headers
+        // alone on that page. Before Word 2013 they part as other rows do (measured in
+        // Word; research word-row-splits rule 10).
         let mut start_h = if inline_header && legacy(doc) { 0.0 } else { header_h };
         if inline_header && let Some(row) = first_body {
             // Allow for the closing border too, or the first body row can move
@@ -7198,7 +7201,7 @@ impl<'a> Paginator<'a> {
             // headers over them (measured in Word).
             if path.len() == 1 && !long_chain && (tl.rows[0].kept || !legacy(doc) && row.kept) {
                 start_h = self.rows_need(eng, t, &tl, 0, path[0] as usize);
-            } else if !legacy(doc) && header_h + first_h <= page_h + EPS {
+            } else if !legacy(doc) {
                 start_h += first_h;
             }
         }
