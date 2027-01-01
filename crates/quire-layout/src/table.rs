@@ -2145,7 +2145,19 @@ fn layout_table_inner(
                                     if k == own_tops {
                                         open_piece = open_left;
                                     }
-                                    if from > col_x[0] + 0.01 {
+                                    if cols.start == 0 && k < own_tops && pos == 0.0 && ri > 0
+                                        && ((own_top != 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some())
+                                            || (own_top == 0 && solid_v(v_above).is_none() && solid_v(v_below).is_some()))
+                                    {
+                                        // At the table's left edge, where
+                                        // the vertical on one side of the
+                                        // strip is missing, a cell's own
+                                        // (or `nil`) border begins with
+                                        // the corner square twice and a
+                                        // square of its own after it
+                                        // (`jq15cellall0`, `jq15nil4`).
+                                        junction_left = Junction::LeftEdgeExtra;
+                                    } else if from > col_x[0] + 0.01 {
                                         let bar_before = if k < own_tops && pos == 0.0 {
                                             tops[ri].iter().any(|(piece_cols, piece, _)| piece_cols.end == cols.start && present(*piece))
                                         } else if k < own_tops {
@@ -2202,7 +2214,36 @@ fn layout_table_inner(
                                             // ordinary grid `tj-a2`). A piece
                                             // that does not start at its
                                             // cell's edge keeps the older rule.
-                                            let extra = own_top != 0 && bar_before && k < own_tops && pos == 0.0;
+                                            // A vertical missing only because
+                                            // a cell in that row spans over
+                                            // the boundary does not count:
+                                            // Word paints the bar whole
+                                            // there (`880f880a08e8`,
+                                            // `b37d9a4ee66c`, `jq15cellall0`).
+                                            let spanned_over = ri > 0
+                                                && (spanned[ri - 1][cols.start] || spanned[ri][cols.start]);
+                                            let extra = k < own_tops && pos == 0.0 && ((!spanned_over && match own_top {
+                                                // A table `insideH` bar also
+                                                // begins with its own square
+                                                // where the vertical below
+                                                // starts (probe `tj-b8`).
+                                                0 => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                // The cell above's own bottom joins
+                                                // the vertical below it; this
+                                                // cell's own top joins the one
+                                                // above, or its own left side
+                                                // below.
+                                                1 => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                3 => ri > 0 && (solid_v(v_above).is_some() && solid_v(v_below).is_none()
+                                                    || (c.own_left && from == x0 && solid_v(v_below).is_some() && solid_v(v_above).is_none())),
+                                                4 => ri > 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                2 => ri > 0 && bar_before && solid_v(v_above).is_some() != solid_v(v_below).is_some(),
+                                                _ => false,
+                                            }) || (matches!(own_top, 3 | 4) && from != x0 && bar_before)
+                                                || (ri > 0 && bar_before
+                                                && solid_v(v_above).is_some() && solid_v(v_below).is_some()
+                                                && v_above.map(|v| v.size) != v_below.map(|v| v.size)
+                                                && b.size < v_above.map_or(0, |v| v.size).max(v_below.map_or(0, |v| v.size))));
                                             junction_left = match (paint_centred, extra) {
                                                 (true, true) => Junction::CentredAndExtra,
                                                 (true, false) => Junction::Centred,
