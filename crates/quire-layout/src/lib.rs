@@ -112,14 +112,15 @@ impl ParaPlace {
         parts.highlight(top, parts.baseline(top, after), after)
     }
 
-    /// Where the in-line picture `o` is drawn (x, y, width, height), and the top and bottom of its
-    /// line's printed box, which cut it off.
+    /// Where the in-line picture `o` is drawn (x, y, width, height), and the box that cuts it off
+    /// (left, top, right, bottom): its line's printed box, and in a text box also the sides of the
+    /// room for the text, in whole dots (right for all 11 pictures in Word's PDFs that reach them).
     ///
     /// Measured in Word on real documents: the cut is on whole dots, and right for 470 of 488
     /// pictures. A VML or DOC picture isn't cut. It stands on the printed baseline and starts where
     /// the printer is, a whole number of dots wide and high, written in twips (right for 411 to 414
     /// of 425 edges on each side).
-    pub fn inline_picture(&self, o: &para::ObjPlace) -> Option<([f32; 4], Option<[f32; 2]>)> {
+    pub fn inline_picture(&self, o: &para::ObjPlace) -> Option<([f32; 4], Option<[f32; 4]>)> {
         let &shape::ObjBox::Image { h, dx, dy, dw, dh, ref adjust, floating: false, .. } = self.layout.shaped.objects.get(o.index as usize)? else { return None };
         let li = o.line as usize;
         let l = &self.layout.lines[li];
@@ -136,8 +137,14 @@ impl ParaPlace {
         let y = self.line_top(li) + l.pic_baseline.unwrap_or(l.baseline) - o.rise - h + dy;
         let (top, bottom) = self.highlight(li);
         let bottom = f64::from(bottom).max(dots(self.line_top(li) + l.height));
-        let cut = [f64::from(top), bottom].map(|d| (d * quire_place::DOT) as f32);
-        Some(([self.x + o.x + dx, y, dw, dh], Some(cut)))
+        let [top, bottom] = [f64::from(top), bottom].map(|d| (d * quire_place::DOT) as f32);
+        let x = self.x + o.x + dx;
+        let (mut left, mut right) = (x, x + dw);
+        if self.story == Story::Comment(u32::MAX) && self.path.len() == 1 {
+            let side = |v: f32| (dots(v) * quire_place::DOT) as f32;
+            (left, right) = (left.max(side(self.x)), right.min(side(self.x + self.layout.width)));
+        }
+        Some(([x, y, dw, dh], Some([left, top, right, bottom])))
     }
 
     /// Line `i`'s parts and top with its share of the space before, and that of the space after.

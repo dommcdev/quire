@@ -74,6 +74,11 @@ Build in this order: geometry → horizontal placement & advance → vertical li
 - **Open:** a picture wider than 16 bits of twips (`ba12f8096f24`, 3069 pixels) keeps the style's width. Two heights are wrong: an EMF's in `tdf91122` and `e13e60c03d61` (2791 twips, the style says 2797).
 - Floating VML pictures take the style's size to the nearest twip.
 
+### 1.3b Pictures in text boxes are cut at the sides · *built*
+- An in-line DrawingML picture in a text box is cut at both sides of the room for the text, each rounded to a whole dot: 2398.75 gives 2399, 1452.92 gives 1453. All 11 pictures in Word's PDFs that reach a side are cut so, also by less than a dot.
+- Body text, headers and footers don't cut at the column (32 pictures go past it uncut, three of them in cells).
+- **Not built:** cells cut at 4652 dots with the text ending at 4609.17 (`9da68b8900ce`), and at 1768 from 1768.33 (`tdf81345`). Between columns Word cuts halfway: 2550 between 2502.5 and 2597.08 (`48c3c7417255`).
+
 ### 1.4 Picture crops (`a:srcRect`) · *confirmed*
 - **Functions:** `predict.py:parse_drawing`, `layout.py:crop_rect`, `predict.py:_keep_pic`
 - **Lab checks:** `r2cropm15` (66/66), `r2crop2m15/14/12/11` (21/21 each), `r2cropxf` (5/6)
