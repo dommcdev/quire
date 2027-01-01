@@ -2961,6 +2961,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x522F => {
                         pgb.first_page_only = b & 7 == 1;
                         pgb.not_first_page = b & 7 == 2;
+                        pgb.back = (b >> 3) & 3 == 1;
                         pgb.offset_from = if b >> 5 == 1 { PageBorderOffset::Page } else { PageBorderOffset::Text };
                     }
                     // sprmSVerticalAlign: top, centre, justified, bottom.

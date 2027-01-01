@@ -339,6 +339,7 @@ impl Reader<'_> {
                                 offset_from: PageBorderOffset::Text,
                                 first_page_only: false,
                                 not_first_page: false,
+                                back: false,
                             });
                         }
                         // ODF margins don't include the header. Word puts a header with a height at

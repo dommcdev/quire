@@ -306,6 +306,8 @@ pub struct Page {
     pub items: Vec<Item>,
     /// Header and footer items in paint order.
     pub hf_items: Vec<Item>,
+    /// Front page-border items (`w:pgBorders` with default `zOrder="front"`), drawn after body.
+    pub border_items: Vec<Item>,
     /// Header/footer stories shown on this page.
     pub header: Option<u32>,
     pub footer: Option<u32>,

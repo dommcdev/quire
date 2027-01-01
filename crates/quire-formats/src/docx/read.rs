@@ -4549,7 +4549,8 @@ impl Reader<'_> {
                     Some("notFirstPage") => (false, true),
                     _ => (false, false),
                 };
-                s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
+                let back = pb.attr("w:zOrder") == Some("back");
+                s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page, back });
             }
         }
         // Without w:countBy, or by 0, Word numbers no lines (it keeps the other settings for later).

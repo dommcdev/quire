@@ -1438,6 +1438,28 @@ impl Ctx<'_> {
                 Item::Rect { x, y, w, h, color, cell: None, grid: true } => self.table_bar(s, Bar { edges: grid_edges(*x, *y, *w, *h), color: *color }),
                 Item::Pattern { x, y, w, h, pattern, grid: false } => fill_pattern(s, *x, *y, *w, *h, *pattern),
                 Item::Pattern { x, y, w, h, pattern, grid: true } => self.grid_pattern(s, grid_edges(*x, *y, *w, *h), *pattern),
+                Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
+                    let media = media.clone();
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
+                }
+                Item::Shape { front: false, .. } => self.shape(s, it),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
+                _ => {}
+            }
+        }
+        clip_to(s, None, &mut clipped);
+        for it in visible() {
+            match it {
+                Item::Para(pp) => self.para(s, pp),
+                Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
+                _ => {}
+            }
+        }
+        clip_to(s, None, &mut clipped);
+        // Word draws paragraph and table borders after text and run highlights, before front objects.
+        for it in visible() {
+            match it {
                 Item::Line { x, y, w, h, color, style: quire_layout::print::Rule::Plain(style), grid: false } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);
@@ -1453,23 +1475,11 @@ impl Ctx<'_> {
                     }
                 }
                 Item::Line { x, y, w, h, color, style, .. } => style.bars(*x, *y, *w, *h, *color, |b| self.table_bar(s, b)),
-                Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
-                    let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
-                }
-                Item::Shape { front: false, .. } => self.shape(s, it),
                 Item::Clip(area) => clip_to(s, *area, &mut clipped),
                 _ => {}
             }
         }
-        for it in visible() {
-            match it {
-                Item::Para(pp) => self.para(s, pp),
-                Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
-                Item::Clip(area) => clip_to(s, *area, &mut clipped),
-                _ => {}
-            }
-        }
+        clip_to(s, None, &mut clipped);
         // Images and shapes in front of text.
         for it in visible() {
             match it {
@@ -1823,6 +1833,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             s.pop();
             s.pop();
         }
+        ctx.items(&mut s, &page.border_items);
         s.finish();
         p.finish();
     }

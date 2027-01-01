@@ -1047,6 +1047,7 @@ pub fn page_content(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f3
     }
     draw_items(host, &page.hf_items, false, k, out, !editing_hf);
     draw_body(host, page, k, out, editing_hf);
+    draw_items(host, &page.border_items, false, k, out, editing_hf);
 }
 
 fn draw_body(host: &dyn Host, page: &Page, k: f32, out: &mut Vec<El>, fade: bool) {
@@ -1068,6 +1069,7 @@ pub fn page_el(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32) ->
     }
     draw_items(host, &page.hf_items, false, k, &mut kids, false);
     draw_body(host, page, k, &mut kids, false);
+    draw_items(host, &page.border_items, false, k, &mut kids, false);
     el().size(page.w * k, page.h * k).fill(self::page(page_color.map(|c| c.0))).clip_soft(0.0).children(kids)
 }
 

@@ -293,6 +293,7 @@ pub fn generate_fixtures(dir: &Path) {
             offset_from: PageBorderOffset::Page,
             first_page_only: false,
             not_first_page: false,
+            back: false,
         });
         for (label, u, col) in [
             ("Double red underline", Underline::Double, Some(Color::Rgb(Rgb(0xCC0000)))),

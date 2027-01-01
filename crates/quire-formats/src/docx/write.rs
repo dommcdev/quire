@@ -635,6 +635,9 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         } else if pb.not_first_page {
             t.push_str(" w:display=\"notFirstPage\"");
         }
+        if pb.back {
+            t.push_str(" w:zOrder=\"back\"");
+        }
         t.push('>');
         for (name, b) in [
             ("w:top", pb.borders.top),
