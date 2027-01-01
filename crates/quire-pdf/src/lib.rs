@@ -267,13 +267,17 @@ fn color(c: Rgb) -> Paint {
 }
 
 fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
-    let Some(r) = Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)) else { return };
-    let mut pb = PathBuilder::new();
-    pb.push_rect(r);
-    if let Some(p) = pb.finish() {
+    if let Some(p) = box_path(x, y, w.max(0.1), h.max(0.1)) {
         s.set_fill(Some(Fill { paint: color(c), ..Default::default() }));
         s.draw_path(&p);
     }
+}
+
+fn box_path(x: f32, y: f32, w: f32, h: f32) -> Option<krilla::geom::Path> {
+    let rect = Rect::from_xywh(x, y, w, h)?;
+    let mut pb = PathBuilder::new();
+    pb.push_rect(rect);
+    pb.finish()
 }
 
 /// Ends the clipping there is and starts clipping to `area`.
@@ -1876,49 +1880,42 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         ctx.page = (quire_place::pdf::Page::new_oriented(twips(page.w), twips(page.h), page.landscape), height);
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
-        if let Some(bg) = doc.settings.print_page_color() {
-            // Word clips page background fills to the MediaBox and overshoots the bottom/right
-            // edges past the physical paper size (~0.10–0.13 pt, measured in px_bg_letter, px_bg_a4)
-            // so edge rows render at full coverage while fractional A4 right-edge pixels match.
-            if let Some(clip) = Rect::from_xywh(0.0, 0.0, width, height).and_then(|r| {
-                let mut pb = PathBuilder::new();
-                pb.push_rect(r);
-                pb.finish()
-            }) {
-                s.push_clip_path(&clip, &FillRule::EvenOdd);
-                fill_rect(&mut s, 0.0, 0.0, width + 0.13, height + 0.13, bg);
-                s.pop();
-            }
-        }
         // Word prints the page tiles as one upright PDF pattern, one unit per
-        // pixel. Drawing images separately rounds every edge independently.
+        // pixel. The pattern itself is the page fill; there is no solid underlay
+        // (ooxmlexport__fill and ooxmlexport__tdf126533_pageBitmap).
         let mut header = page.hf_items.as_slice();
+        let mut background = doc.settings.print_page_color().map(color);
         if let Some(Item::Image { media, w, h, src: None, .. }) = header.first()
             && doc.settings.background_tile.as_ref().is_some_and(|(name, _, _)| name == media)
             && let Some(img) = ctx.image(media)
-            && let Some(rect) = Rect::from_xywh(0.0, 0.0, page.w, page.h)
         {
             let (cols, rows) = img.size();
-            let (width, height) = (cols as f32, rows as f32);
-            if let Some(size) = Size::from_wh(width, height) {
+            let (cols, rows) = (cols as f32, rows as f32);
+            if let Some(size) = Size::from_wh(cols, rows) {
                 let mut builder = s.stream_builder();
                 let mut one = builder.surface();
-                one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, height));
+                one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, rows));
                 one.draw_image(img, size);
                 one.pop();
                 one.finish();
-                let transform = Transform::from_row(w / width, 0.0, 0.0, -h / height, 0.0, 0.0);
-                let pattern = krilla::paint::Pattern { stream: builder.finish(), transform, width, height };
-                let mut pb = PathBuilder::new();
-                pb.push_rect(rect);
-                if let Some(path) = pb.finish() {
-                    s.set_fill(Some(Fill { paint: pattern.into(), ..Default::default() }));
-                    s.set_stroke(None);
-                    s.draw_path(&path);
-                    let n = header.iter().take_while(|it| matches!(it, Item::Image { media: m, src: None, .. } if m == media)).count();
-                    header = &header[n..];
-                }
+                let scale = |points: f32, pixels: f32| pdf_num(f64::from(points) / f64::from(pixels));
+                let transform = Transform::from_row(scale(*w, cols), 0.0, 0.0, -scale(*h, rows), 0.0, 0.0);
+                background = Some(krilla::paint::Pattern { stream: builder.finish(), transform, width: cols, height: rows }.into());
+                let n = header.iter().take_while(|it| matches!(it, Item::Image { media: m, src: None, .. } if m == media)).count();
+                header = &header[n..];
             }
+        }
+        if let Some(paint) = background
+            && let Some(clip) = box_path(0.0, 0.0, width, height)
+            && let Some(fill) = box_path(0.0, 0.0, width + 0.13, height + 0.13)
+        {
+            // Word clips and overshoots the MediaBox for either kind of paint
+            // so edge pixels render at full coverage (px_bg_letter, px_bg_a4).
+            s.push_clip_path(&clip, &FillRule::EvenOdd);
+            s.set_fill(Some(Fill { paint, ..Default::default() }));
+            s.set_stroke(None);
+            s.draw_path(&fill);
+            s.pop();
         }
         ctx.items(&mut s, header);
         if page.vertical {
