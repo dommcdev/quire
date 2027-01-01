@@ -1599,9 +1599,15 @@ fn layout_table_inner(
                     {
                         let m = t.rows[ri].cells[ci].props.margins;
                         let top_width = cell_tops().map(|(_, b, _)| edge_w(*b)).fold(0.0, f32::max);
+                        // A fill is inset by half of the cell's own side border, not
+                        // the winning shared one: a neighbour's wider left border
+                        // does not pull this cell's right edge in (probe cf-a8).
+                        let (own_l, own_r) = sides(&c.borders);
+                        let own_l = own_l.or(if rtl { if end >= ncols { borders.right } else { borders.inside_v } } else if c.col == 0 { borders.left } else { borders.inside_v });
+                        let own_r = own_r.or(if rtl { if c.col == 0 { borders.left } else { borders.inside_v } } else if end >= ncols { borders.right } else { borders.inside_v });
                         *cell = Some(Arc::new(CellShade {
                             offset: x + x0,
-                            borders: [edge_w(left), top_width, edge_w(right), bot_pad],
+                            borders: [edge_w(own_l), top_width, edge_w(own_r), bot_pad],
                             margins: [c.ml, m.top.map_or(margins.0, margin_high), c.mr, m.bottom.map_or(margins.2, margin_high)],
                             row_top: c.mt,
                             row_bottom: mb,
