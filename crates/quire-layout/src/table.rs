@@ -2141,7 +2141,10 @@ fn layout_table_inner(
                             // A zero-size single side is a one-dot
                             // hairline at the junction, though it
                             // reserves no room (`tdf104713`).
-                            let solid_w = |b: Option<Border>| b.filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick)).map_or(0.0, edge_width);
+                            let solid_w = |b: Option<Border>| match b {
+                                Some(b) if matches!(b.style, BorderStyle::Single | BorderStyle::Thick) => edge_width(b),
+                                b => edge_w(b),
+                            };
                             let mut left_w = if from == x0 { solid_w(l) } else { 0.0 };
                             let mut right_w = if to == x1 { solid_w(r) } else { 0.0 };
                             let mut junction_left = Junction::None;
