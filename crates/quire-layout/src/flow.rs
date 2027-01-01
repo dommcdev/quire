@@ -414,20 +414,43 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         chars.bold = Some(level.chars.bold == Some(true));
         chars.italic = Some(level.chars.italic == Some(true));
     }
-    // Only fit a Unicode stand-in when the original symbol font can't draw the bullet.
-    // A bullet font Word doesn't have (starbats) is set in Wingdings, code and all
-    // (starbats-bullet: U+F095 in Wingdings, not a stand-in in another font).
+    // A bullet in a private-use code, or in a symbol font, takes the font Word sets it in:
+    // the level's own when Word has it, else its stand-in by the font table (a missing font
+    // listed with the symbol character set takes Wingdings, or Symbol for a roman family;
+    // any other missing font takes the usual stand-in), which `draw_style` already resolves
+    // for ordinary text. Only when that font is Symbol or Wingdings is the bullet a symbol
+    // glyph; in any other font Word draws that font's box for the code, at its advance
+    // (measured in Word for Arial, Georgia, Cambria, Calibri and missing fonts alike).
     let symbol = level.symbol.as_ref();
-    let drawn = symbol.map(|(f, _)| if symbols::is_symbol_font(f) { &**f } else { "Wingdings" });
-    let native = drawn.is_some_and(|f| eng.shaper.fonts.is_installed(f));
-    if let Some(font) = drawn {
-        chars.fonts = Fonts::all(if native { font } else { "Arial" });
+    if let Some((font, _)) = symbol.filter(|(font, _)| !font.is_empty()) {
+        chars.fonts = Fonts::all(font);
     }
     let ink = eng.shaper.ink;
     eng.shaper.ink = props.shading.flatten().map_or(ink, crate::shape::ink_on);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    // The symbol font Word sets the bullet in, if it is one.
+    let drawn = symbol.and_then(|_| {
+        let name = style.font_name();
+        symbols::is_symbol_font(name).then_some(name)
+    });
+    // Only fit a Unicode stand-in when that symbol font isn't installed here.
+    let native = drawn.is_some_and(|f| eng.shaper.fonts.is_installed(f));
+    if drawn.is_some() && !native {
+        chars.fonts = Fonts::all("Arial");
+        (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    }
     eng.shaper.ink = ink;
-    style.code = symbol.and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
+    let mut text = text;
+    if let Some((_, raw)) = symbol {
+        text = match drawn {
+            // In the symbol font itself a code it has no glyph for stays that code, so Word's
+            // box is drawn in that font; a stand-in shows a box instead.
+            Some(font) if native => raw.chars().map(|c| symbols::symbol_to_unicode(font, c).unwrap_or(c)).collect(),
+            Some(font) => symbols::symbol_text(font, raw),
+            None => raw.to_string(),
+        };
+    }
+    style.code = drawn.and(symbol).and_then(|(_, raw)| raw.chars().next().filter(|_| raw.chars().count() == 1));
     // The paragraph's highlight goes behind its number too, but only the level's own shading does
     // (measured in Word).
     if style.shaded && level.chars.shading.is_none() {
@@ -458,11 +481,10 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
         style.ea_family = Some(east.family);
     }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
-    let width = match symbol.and_then(|(f, raw)| {
-        let f = if symbols::is_symbol_font(f) { &**f } else { "Wingdings" };
+    let width = match drawn.zip(symbol).and_then(|(f, (_, raw))| {
         // The two default bullets, in design units (list probes 9802). Rounding to
         // thousandths of an em can put the following text one printer dot out.
-        match (f.to_ascii_lowercase().as_str(), raw.as_ref()) {
+        match (f, raw.as_ref()) {
             ("symbol", "\u{F0B7}") => Some(942.0 / 2048.0),
             ("wingdings", "\u{F0A7}") => Some(937.0 / 2048.0),
             _ => symbols::symbol_text_width(f, raw),
@@ -474,8 +496,8 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let width = if style.hidden { 0.0 } else { width };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     // A label sizes its line by its ascent alone (measured in Word).
-    let of_symbol = |(f, _): &(Arc<str>, Arc<str>)| { let f = if symbols::is_symbol_font(f) { &**f } else { "Wingdings" }; if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) } };
-    let (ascent, descent) = match symbol.and_then(of_symbol) {
+    let of_symbol = |f: &str| if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) };
+    let (ascent, descent) = match drawn.and_then(of_symbol) {
         _ if text.is_empty() || style.hidden => (0.0, 0.0),
         Some(a) => (a * style.size, 0.0),
         _ => {
@@ -501,7 +523,7 @@ fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter:
     let space = if level.suffix == numbering::Suffix::Space { style.size * (569.0 / 2048.0) } else { 0.0 };
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
-    let ink = symbol.filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(if symbols::is_symbol_font(f) { f } else { "Wingdings" }, raw.chars().next()?));
+    let ink = drawn.zip(symbol).filter(|_| !native && picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, (_, raw))| symbols::symbol_ink(f, raw.chars().next()?));
     let dx = ink.map_or(0.0, |ink| {
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))

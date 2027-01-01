@@ -958,13 +958,19 @@ pub fn is_symbol_font(font: &str) -> bool {
 /// U+F0xx aliases; `None` if `font` isn't a known symbol font or a character isn't a glyph of it.
 pub fn symbol_text_width(font: &str, text: &str) -> Option<f32> {
     let w = widths(font)?;
+    // A code the font has no glyph for still takes its box's room (measured in Word:
+    // Symbol U+F080/U+F095, Wingdings U+F07F, Wingdings 2 U+F0FA, Wingdings 3 U+F0F1).
+    let empty = if font.eq_ignore_ascii_case("Symbol") { 600 } else { 500 };
     text.chars()
         .map(|c| match c as u32 {
             u @ 0xF020..=0xF0FF => Some(w[(u - 0xF020) as usize]),
             u @ 0x20..=0xFF => Some(w[(u - 0x20) as usize]),
             _ => None,
         })
-        .try_fold(0.0, |acc, v| Some(acc + v? as f32 / 1000.0))
+        .try_fold(0.0, |acc, v| {
+            let v = v?;
+            Some(acc + if v == 0 { empty } else { v } as f32 / 1000.0)
+        })
 }
 
 /// Where the ink of glyph `c` (the raw byte, its U+F0xx alias or the Unicode character it draws) of
@@ -1032,6 +1038,14 @@ pub fn bullet_text(font: Option<&str>, raw: &str) -> String {
         .collect()
 }
 
+/// The text a bullet level shows when Word sets it in symbol font `font`: each code's Unicode
+/// look in that font, or a box for a code it has no glyph for (Word draws its box there).
+pub fn symbol_text(font: &str, raw: &str) -> String {
+    raw.chars()
+        .map(|c| symbol_to_unicode(font, c).unwrap_or(if ('\u{F000}'..='\u{F0FF}').contains(&c) { '□' } else { c }))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,6 +1062,11 @@ mod tests {
         assert_eq!(bullet_text(None, "\u{F0B7}"), "•");
         assert_eq!(bullet_text(Some("Courier New"), "o"), "o");
         assert_eq!(symbol_text_width("Symbol", "\u{F0B7}"), Some(0.46));
+        // A code with no glyph takes the font's box's room (measured in Word).
+        assert_eq!(symbol_text_width("Symbol", "\u{F095}"), Some(0.6));
+        assert_eq!(symbol_text_width("Wingdings", "\u{F07F}"), Some(0.5));
+        assert_eq!(symbol_text("Symbol", "\u{F095}\u{F0B7}"), "□•");
+        assert_eq!(symbol_text("Wingdings", "\u{F0B7}"), "🕐");
         assert_eq!(symbol_text_width("Wingdings 2", "\u{F097}"), Some(0.554));
         assert!(is_symbol_font("wingdings 3") && !is_symbol_font("Arial"));
     }

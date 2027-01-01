@@ -1598,10 +1598,9 @@ impl Reader<'_> {
             lv.chars = c;
         }
         if symbol_bullet {
-            if font.is_none() {
-                lv.chars.fonts = Fonts::all("Arial");
-            }
-            lv.symbol = font.map(|f| (f, raw.into()));
+            // No font of its own: the empty name, so layout takes the inherited font's
+            // advance and Word's box for the code (measured in Word).
+            lv.symbol = Some((font.unwrap_or_default(), raw.into()));
         }
         lv.source_xml = Some(l.to_xml().into());
         lv

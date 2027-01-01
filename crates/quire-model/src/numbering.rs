@@ -289,8 +289,9 @@ pub struct Level {
     pub para: ParaProps,
     pub chars: CharProps,
     /// A bullet drawn from a symbol font (Symbol, Wingdings), or a private character of any other, shown with a Unicode stand-in in
-    /// `text`: the font and the original `lvlText`. Layout gives the label the original glyphs'
-    /// width and the font's line metrics; saving writes them back.
+    /// `text`: the font (empty when the level names none) and the original `lvlText`. Layout
+    /// gives the label the width and line metrics of the font Word sets it in; saving writes
+    /// them back.
     pub symbol: Option<(Arc<str>, Arc<str>)>,
     /// The picture shown in place of `text`.
     pub picture: Option<PictureBullet>,
