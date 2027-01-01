@@ -4379,7 +4379,10 @@ impl Reader<'_> {
                 });
                 (wrap, side, poly)
             };
-            let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
+            // Without `distL`/`distR` Word keeps text 9pt from the sides (measured in Word:
+            // text beside a square-wrapped picture starts 9pt past it, and at its edge with
+            // `distL="0"` written); `distT`/`distB` default to nothing.
+            let dist = [("distT", 0), ("distB", 0), ("distL", 114_300), ("distR", 114_300)].map(|(n, d)| container.int(n).unwrap_or(d));
             let allow_overlap = !container.attr("allowOverlap").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
             // (A simple position counts from the page even in a table, before Word 2013.)
             let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
