@@ -72,7 +72,7 @@ fn sprms(g: &[u8]) -> Vec<Sprm<'_>> {
             }
         };
         let end = (i + len).min(g.len());
-        out.push(Sprm { op, arg: &g[i..end] });
+        out.push(Sprm { op, arg: g.get(i..end).unwrap_or(&[]) });
         i = end;
     }
     out

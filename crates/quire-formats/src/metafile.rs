@@ -1641,7 +1641,7 @@ fn emf(b: &[u8]) -> Option<String> {
             }
             82 => {
                 let i = u32_at(p, 0) as usize;
-                let lf = &p[4..];
+                let lf = p.get(4..).unwrap_or(&[]);
                 let face: String = char::decode_utf16(
                     (0..32)
                         .map(|k| u16_at(lf, 28 + k * 2))
