@@ -230,7 +230,9 @@ pub(crate) fn private_box(key: Option<&str>, family: &str, c: char) -> Option<Mi
             "arial" | "liberation sans" | "arimo" => (0.75, 0.125, 0.625, 0.625, 0.0156),
             "courier new" | "liberation mono" | "cousine" => (0.6001, 0.05, 0.55, 0.625, 0.0156),
             "georgia" | "verdana" | "tahoma" => (1.0, 0.125, 0.875, 0.75, 0.0625),
-            "segoe ui" => (0.6455, 0.081, 0.564, 0.683, 0.072),
+            "segoe ui" | "segoe ui symbol" => (0.6455, 0.081, 0.564, 0.683, 0.072),
+            "cambria" | "cambria math" | "caladea" => (0.6582, 0.0928, 0.5654, 0.666, 0.045),
+            "comic sans ms" => (0.5, 0.0625, 0.4375, 0.7998, 0.0625),
             _ => return None,
         };
         Some(MissingBox { adv, ink: [l, r, top, 0.0], line })

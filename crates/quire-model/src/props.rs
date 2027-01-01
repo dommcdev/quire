@@ -345,16 +345,19 @@ impl Fonts {
     }
 
     fn merge_from(&mut self, o: &Fonts) {
-        if o.ascii.is_some() {
+        // An empty font name is no font at all: the style's font stands (Word prints
+        // font-name-is-empty, whose runs name "", in Normal's Calibri).
+        let named = |f: &Option<FontRef>| f.as_ref().is_some_and(|f| !matches!(f, FontRef::Name(n) if n.trim().is_empty()));
+        if named(&o.ascii) {
             self.ascii = o.ascii.clone();
         }
-        if o.h_ansi.is_some() {
+        if named(&o.h_ansi) {
             self.h_ansi = o.h_ansi.clone();
         }
-        if o.east_asia.is_some() {
+        if named(&o.east_asia) {
             self.east_asia = o.east_asia.clone();
         }
-        if o.cs.is_some() {
+        if named(&o.cs) {
             self.cs = o.cs.clone();
         }
     }

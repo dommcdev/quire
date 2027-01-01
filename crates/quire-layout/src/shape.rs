@@ -3095,9 +3095,13 @@ impl DrawStyle {
     }
 
     /// The code `c` has in symbol font `font`: the file's own if it gave one for this character.
+    /// A box stands for a code the font has no glyph for, which Word still sets in that font
+    /// (Symbol U+F095, Wingdings U+F07F, measured in Word).
     pub(crate) fn symbol_code(&self, font: &str, c: char) -> Option<char> {
         use quire_model::symbols::{symbol_to_unicode, unicode_to_symbol};
-        self.code.filter(|&code| symbol_to_unicode(font, code) == Some(c)).or_else(|| unicode_to_symbol(font, c))
+        self.code
+            .filter(|&code| symbol_to_unicode(font, code) == Some(c) || (c == '□' && symbol_to_unicode(font, code).is_none()))
+            .or_else(|| unicode_to_symbol(font, c))
     }
 
     /// The character whose width `c` has: the file's own code for it in a symbol font.

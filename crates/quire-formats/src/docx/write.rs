@@ -2187,7 +2187,8 @@ fn level_xml(l: &Level) -> String {
     }
     // A symbol-font bullet goes back out in its own font and code points.
     let (text, chars) = match &l.symbol {
-        Some((font, raw)) => (raw.clone(), CharProps { fonts: Fonts::all(font), ..l.chars.clone() }),
+        Some((font, raw)) if !font.is_empty() => (raw.clone(), CharProps { fonts: Fonts::all(font), ..l.chars.clone() }),
+        Some((_, raw)) => (raw.clone(), l.chars.clone()),
         None => (l.text.clone(), l.chars.clone()),
     };
     let picture = l.picture.as_ref().map_or(String::new(), |p| format!("<w:lvlPicBulletId w:val=\"{}\"/>", p.id));
