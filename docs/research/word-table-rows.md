@@ -111,6 +111,8 @@ The lab's `page-cut` and `page-cut-swap` sets confirm 120 opening and 120 closin
 
 The closing bar is anchored by its bottom: its top is `dot(row bottom + bar width) − ink(bar width)`, which is one dot below `dot(row bottom)`, where the side strokes end, whenever the row bottom falls in the third of a dot below a half. Word runs each single side stroke down that dot to meet the bar. This is what the 16 closing side strokes in `Cool16066_addRowsUnderOmittedHeading`, `tdf58944-repeating-table-header`, `815fbb9a3680`, `4bd3aed0e4a7` and `8a928112d82e` do; all five documents are layout-exact with it. Whether unequal or patterned side strokes also run down was not checked, so only single side strokes meeting a single closing bar do.
 
+A cell with no closing bar of its own still has its side strokes run down to the table's closing level, and a closing bar whose neighbour has no bar gets the outside corner at that seam, painted in the side colour then the bar colour. In `76963cd67e92` only the first cell's bottom border is not `nil` (the table's is single sz=8): all five side strokes run down to the first bar's top, and that bar's right corner is painted twice. The document is layout-exact with this. The opening bar at the top of the next page is treated the same way by symmetry with the page-cut junctions above; that side was not separately checked in a document with a missing neighbour bar.
+
 ## Questions
 
 1. Automatic row height and cell baselines (above).
