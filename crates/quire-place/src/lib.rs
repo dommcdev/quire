@@ -297,14 +297,16 @@ pub fn stretch(more: f64) -> i32 {
     if more == 0.0 { 0 } else { round(more * SCALE) }
 }
 
-/// The last visible glyph of a justified line ends on the margin; no other line may pass it.
+/// The last visible glyph of a justified line ends on the margin; no other line may pass it. Each of
+/// the last glyphs takes one dot, as many as it's off by, and the last what's left.
 pub fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
     let mut off = out[..shown].iter().sum::<i32>() - end;
     if shown == 0 || off == 0 || off < 0 && !justified {
         return;
     }
-    if shown > 1 && off.abs() >= 2 {
-        out[shown - 2] -= off.signum();
+    let first = shown - shown.min(off.unsigned_abs() as usize);
+    for advance in &mut out[first..shown - 1] {
+        *advance -= off.signum();
         off -= off.signum();
     }
     out[shown - 1] -= off;
@@ -562,6 +564,18 @@ mod tests {
         assert_eq!(grown(&[1024.0, 2048.0, 1024.0], 1001.0, true), [250, 500, 251]);
         assert_eq!(grown(&[1024.0; 3], -500.0, true), [-166, -167, -167]);
         assert_eq!(grown(&[1000.0, 3000.0], 3001.0, true), [1000, 2001]);
+    }
+
+    #[test]
+    fn the_last_letters_share_what_the_line_is_off_by() {
+        let ends = |end| {
+            let mut out = [20; 5];
+            fit_end(&mut out, 5, end, true);
+            out
+        };
+        assert_eq!(ends(99), [20, 20, 20, 20, 19]);
+        assert_eq!(ends(98), [20, 20, 20, 19, 19]);
+        assert_eq!(ends(97), [20, 20, 19, 19, 19]);
     }
 
     #[test]
