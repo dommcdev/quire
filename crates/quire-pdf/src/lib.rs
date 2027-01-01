@@ -394,15 +394,12 @@ impl Ctx<'_> {
     }
 
     /// A picture for an uncropped, unadjusted drawing at `(w, h)` points,
-    /// downsampled with Word's large-regime Fant box rule when triggered.
+    /// downsampled with Word's rule for its size when triggered.
     fn image_for_size(&mut self, media: &Arc<str>, w: f32, h: f32) -> Option<Image> {
         let bytes = &self.doc.media(media)?.data;
         let Some(src) = picture_pixels::probe_raster_size(bytes) else {
             return self.image(media);
         };
-        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
-            return self.image(media);
-        }
         let target = self
             .dominant_targets
             .get(media)
@@ -1204,8 +1201,8 @@ impl Ctx<'_> {
 
     /// The raster picture cropped to the whole source pixels Word keeps for `a:srcRect`,
     /// preserving Word's data format (Q75 JPEG, lossless/black-matted PNG, `/Indexed` GIF)
-    /// and downsampling large-regime (`max(vis_w, vis_h) >= 420`) pictures via Word's
-    /// 2-pass Fant + sub-pixel crop rule when triggered.
+    /// and downsampling pictures via Word's 2-pass Fant + sub-pixel crop rule
+    /// (large) or point bilinear (small) when triggered.
     fn cropped_raster(
         &mut self,
         media: &Arc<str>,
@@ -1237,7 +1234,7 @@ impl Ctx<'_> {
                 picture_pixels::jpeg_resample_info(bytes).and_then(|(src, cs)| {
                     let rect = picture_pixels::crop_rect(src, crop)?;
                     let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
-                    if dst != rect.size() && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN {
+                    if dst != rect.size() {
                         let data: krilla::Data = bytes.to_vec().into();
                         let tag = rect.hash_tag() ^ ((u64::from(dst.0) << 32) | u64::from(dst.1)) ^ 0x4344_534A;
                         return Some(Some(Image::from_word_jpeg(
@@ -1267,7 +1264,6 @@ impl Ctx<'_> {
                     let rect = picture_pixels::crop_rect(src, crop)?;
                     let dst = picture_pixels::crop_target_size(src, rect, crop, w, h);
                     if dst != rect.size()
-                        && rect.w.max(rect.h) >= picture_pixels::LARGE_REGIME_MIN
                         && let Some((_, rs_alpha)) = picture_pixels::png_resample_info(bytes)
                     {
                         let data: krilla::Data = bytes.to_vec().into();
@@ -1760,7 +1756,7 @@ pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<
 }
 
 /// Collects target `(w, h)` across all uncropped, unadjusted drawings of each
-/// large-regime raster so repeated uses share a single dominant XObject when
+/// raster so repeated uses share a single dominant XObject when
 /// one occurrence's target dominates all others on both axes (Word P8 rule).
 fn compute_dominant_targets(doc: &Doc, layout: &DocLayout, indices: &[usize]) -> HashMap<Arc<str>, (u32, u32)> {
     let mut uses: HashMap<Arc<str>, Vec<(u32, u32)>> = HashMap::new();
@@ -1770,9 +1766,6 @@ fn compute_dominant_targets(doc: &Doc, layout: &DocLayout, indices: &[usize]) ->
         }
         let Some(m) = doc.media(media) else { return };
         let Some(src) = picture_pixels::probe_raster_size(&m.data) else { return };
-        if src.0.max(src.1) < picture_pixels::LARGE_REGIME_MIN {
-            return;
-        }
         let target = picture_pixels::target_size(src, w, h);
         uses.entry(media.clone()).or_default().push(target);
     };
