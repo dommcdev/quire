@@ -1553,10 +1553,13 @@ impl Ctx<'_> {
         // A stroke-only shape has no area for a stretched or tiled picture.
         let Some(outline) = pb.finish() else { return };
         if let Some(tile) = fill.tile {
-            // A pattern's tile has a unit for each of its pixels, upright as Word writes it.
-            let k = if tile.on_page { 16.0 / tile.size[0] } else { 1.0 };
-            let (tw, th) = (tile.size[0] * k, tile.size[1] * k);
-            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tw, th)) else { return };
+            // Word's PDF pattern uses image pixels as its local units. Only
+            // its matrix converts from those pixels to the tile's point size.
+            let Some(img) = self.image(media) else { return };
+            let (tw, th) = img.size();
+            let (tw, th) = (tw as f32, th as f32);
+            let Some(size) = Size::from_wh(tw, th) else { return };
+            let (sx, sy) = (tile.size[0] / tw, tile.size[1] / th);
             let mut builder = s.stream_builder();
             let mut one = builder.surface();
             one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, th));
@@ -1569,7 +1572,9 @@ impl Ctx<'_> {
                 // The one above the box's corner, on the page's grid.
                 ((fx / tile.size[0]).floor() * tile.size[0], ((fy / tile.size[1]).floor() - 1.0) * tile.size[1])
             } else {
-                (fx + tile.at[0] * fw + tile.by[0], fy + tile.at[1] * fh + tile.by[1])
+                // Word writes the tile above the origin here too. Moving
+                // its matrix by one period is visible at raster boundaries.
+                (fx + tile.at[0] * fw + tile.by[0], fy + tile.at[1] * fh + tile.by[1] - tile.size[1])
             };
             let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
             let (sn, cs) = rot.to_radians().sin_cos();
@@ -1604,7 +1609,9 @@ impl Ctx<'_> {
                     }
                 }
                 if let Some(native_outline) = npb.finish() {
-                    let transform = Transform::from_row(a / k, -b / k, -c / k, d / k, tx + c / k * th, pdf_h - (ty + d / k * th));
+                    let [a, b, c, d, tx, ty] = [a * sx, -b * sx, -c * sy, d * sy, tx + c * tile.size[1], pdf_h - (ty + d * tile.size[1])]
+                        .map(|v| pdf_num(f64::from(v)));
+                    let transform = Transform::from_row(a, b, c, d, tx, ty);
                     let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
                     s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, pdf_h));
                     s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
@@ -1614,7 +1621,7 @@ impl Ctx<'_> {
                     return;
                 }
             }
-            let transform = Transform::from_row(a / k, b / k, -c / k, -d / k, tx + c / k * th, ty + d / k * th);
+            let transform = Transform::from_row(a * sx, b * sx, -c * sy, -d * sy, tx + c * tile.size[1], ty + d * tile.size[1]);
             let pattern = krilla::paint::Pattern { stream, transform, width: tw, height: th };
             s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
             s.set_stroke(None);
