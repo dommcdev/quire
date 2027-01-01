@@ -22,7 +22,7 @@ use quire_layout::math::Piece;
 use quire_layout::print::{Advances, Bar, PrintedLine, Printer, dots_to_points};
 use quire_layout::{DocLayout, DrawStyle, Engine, Frag, Item, ObjBox, ObjPlace, ParaPlace, Relief, TabLeaderPlace};
 use quire_layout::geom::{Contour, Curve};
-use quire_model::{Document as Doc, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
+use quire_model::{Document as Doc, GradientPath, GradientShape, LineCompound, LinePen, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
 /// PDF em size and horizontal transform. Text with a width of its own has whole dots for both.
 pub fn printed_transform(st: &DrawStyle, points: f32) -> (f32, f32) {
@@ -207,6 +207,32 @@ fn gradient(g: &TextGradient, [l, t, r, b]: [f32; 4], transform: Transform) -> O
             let cr = (mx.max(1.0 - mx) * w).hypot(my.max(1.0 - my) * h);
             RadialGradient { fx: cx, fy: cy, fr: 0.0, cx, cy, cr, transform, spread_method, stops, anti_alias }.into()
         }
+    })
+}
+
+/// A shape's gradient as a real PDF shading, as Word writes it (a linear one across
+/// the part's box, a circle path from the middle to the corners), in page points.
+/// `None` for a path gradient in boxes or outlines, which Word turns into a picture
+/// and we still paint in bands.
+fn shape_gradient(part: &quire_model::ShapePart, grad: &quire_model::LinearGradient, at: [f32; 2], w: f32, h: f32, page_h: Option<f32>, mod_: quire_layout::geom::FillMod) -> Option<Paint> {
+    let stops: Vec<Stop> = grad.stops.iter().map(|&(at, c)| {
+        let [r, g, b, a] = mod_.apply(c).to_be_bytes();
+        Stop { offset: NormalizedF32::new(at.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ZERO), color: rgb::Color::new(r, g, b).into(), opacity: NormalizedF32::new(a as f32 / 255.0).unwrap_or(NormalizedF32::ONE) }
+    }).collect();
+    let (spread_method, anti_alias, transform) = (SpreadMethod::Pad, false, Transform::identity());
+    // The path is traced in PDF coordinates when the page height is known, and the
+    // shading's coordinates are in that same space.
+    let y = |v: f32| page_h.map_or(v, |ph| ph - v);
+    Some(match part.effects.gradient_path {
+        None => {
+            let (start, end, _) = quire_layout::geom::gradient_vector(part, grad, w, h);
+            LinearGradient { x1: at[0] + start[0], y1: y(at[1] + start[1]), x2: at[0] + end[0], y2: y(at[1] + end[1]), transform, spread_method, stops, anti_alias }.into()
+        }
+        Some(GradientPath::Circle) => {
+            let (cx, cy) = (at[0] + w / 2.0, y(at[1] + h / 2.0));
+            RadialGradient { fx: cx, fy: cy, fr: 0.0, cx, cy, cr: w.hypot(h) / 2.0, transform, spread_method, stops, anti_alias }.into()
+        }
+        Some(_) => return None,
     })
 }
 
@@ -1754,19 +1780,26 @@ impl Ctx<'_> {
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
                     draw_compound(s, pdf_h, [px, py], &mut contours.iter().map(|c| (&c.points[..], &c.curves[..])), f);
-                } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
-                    for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
-                        draw_compound(s, pdf_h, [px, py], &mut cut.iter().map(|c| (&c[..], &[][..])), col);
+                } else if let Some(grad) = gradient.as_ref() {
+                    // A real shading where Word writes one; bands only for a path
+                    // gradient in boxes or outlines, which Word turns into a picture.
+                    let paint = shape_gradient(part, grad, [px, py], pw, ph, pdf_h, contours.first().map_or_default(|c| c.fill_mod));
+                    match paint {
+                        Some(paint) => {
+                            let filled = contours.iter().filter(|c| c.fill && c.points.len() >= 3).map(|c| (&c.points[..], &c.curves[..]));
+                            fill_outlines_paint(s, pdf_h, [px, py], filled, Fill { paint, opacity: NormalizedF32::ONE, rule: FillRule::EvenOdd });
+                        }
+                        None => {
+                            for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
+                                draw_compound(s, pdf_h, [px, py], &mut cut.iter().map(|c| (&c[..], &[][..])), col);
+                            }
+                        }
                     }
                     contours.iter_mut().for_each(|c| c.fill = false);
                 }
                 for c in &contours {
                     if c.fill && c.points.len() >= 3 {
-                        if let Some(grad) = &gradient {
-                            for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                                draw_poly(s, pdf_h, [px, py], &strip, &[], true, Some(c.fill_mod.apply(col)), None);
-                            }
-                        } else if let Some(f) = part.fill {
+                        if let Some(f) = part.fill {
                             // PDF fill closes an open contour implicitly. Word
                             // only writes an explicit close if the path has one.
                             draw_poly(s, pdf_h, [px, py], &c.points, &c.curves, c.closed, Some(c.fill_mod.apply(f)), None);
@@ -2285,17 +2318,21 @@ fn trace(pb: &mut PathBuilder, page_h: Option<f32>, [x, y]: [f32; 2], points: &[
     }
 }
 
-fn fill_outlines<'a>(s: &mut Surface, page_h: Option<f32>, [px, py]: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32, rule: FillRule) {
+fn fill_outlines<'a>(s: &mut Surface, page_h: Option<f32>, at: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, color: u32, rule: FillRule) {
+    let (paint, opacity) = paint(color);
+    fill_outlines_paint(s, page_h, at, outlines, Fill { paint, opacity, rule });
+}
+
+fn fill_outlines_paint<'a>(s: &mut Surface, page_h: Option<f32>, [px, py]: [f32; 2], outlines: impl Iterator<Item = (&'a [[f32; 2]], &'a [Curve])>, fill: Fill) {
     let mut pb = PathBuilder::new();
     for (points, curves) in outlines.filter(|(points, _)| points.len() >= 3) {
         trace(&mut pb, page_h, [px, py], points, curves, true);
     }
     if let Some(path) = pb.finish() {
-        let (paint, opacity) = paint(color);
         if let Some(h) = page_h {
             s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
         }
-        s.set_fill(Some(Fill { paint, opacity, rule }));
+        s.set_fill(Some(fill));
         s.set_stroke(None);
         s.draw_path(&path);
         if page_h.is_some() {

@@ -4448,7 +4448,7 @@ impl Reader<'_> {
                 }
             } else {
                 sp_pr.child("a:solidFill").and_then(|f| self.dml_color(f, None))
-                    .map(|c| LinearGradient { angle: 0.0, stops: vec![(0.0, c)] })
+                    .map(|c| LinearGradient { angle: 0.0, scaled: false, rot_with_shape: true, stops: vec![(0.0, c)] })
             };
             adjust.background = fill.and_then(|g| {
                 let (sin, cos) = g.angle.to_radians().sin_cos();
@@ -5846,7 +5846,11 @@ pub(super) fn dml_gradient(g: &El, color: &dyn Fn(&El) -> Option<u32>) -> (Optio
             _ => GradientPath::Circle,
         }
     });
-    (Some(LinearGradient { angle, stops }), path)
+    let scaled = g.child("a:lin").is_some_and(|l| matches!(l.attr("scaled"), Some("1" | "true")));
+    // The direction turns with the shape unless the file says it doesn't (measured in Word:
+    // a plain `a:gradFill` on a shape turned 30° prints its gradient turned 30° too).
+    let rot_with_shape = !matches!(g.attr("rotWithShape"), Some("0" | "false"));
+    (Some(LinearGradient { angle, stops, scaled, rot_with_shape }), path)
 }
 
 fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<(LinearGradient, GradientBlend)> {
@@ -5859,7 +5863,7 @@ fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<(LinearGradient, Grad
     let (stops, mut blend) = super::background::stops(f, start);
     // Only page backgrounds' colours go by brightness then (measured in Word).
     blend.bright &= blend.bell;
-    Some((LinearGradient { angle, stops }, blend))
+    Some((LinearGradient { angle, stops, scaled: false, rot_with_shape: true }, blend))
 }
 
 /// A `v:shadow` that's on. Its offset is on the page, however the shape is turned, and a filled

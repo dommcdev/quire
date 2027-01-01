@@ -811,7 +811,36 @@ pub fn painted_gradient(part: &ShapePart) -> Option<LinearGradient> {
         let ((a, from), (b, to)) = (w[0], w[1]);
         (0..=16).map(move |i| i as f32 / 16.0).map(move |t| (a + (b - a) * t, blend.mix(from, to, t)))
     };
-    Some(LinearGradient { angle: g.angle, stops: g.stops.windows(2).flat_map(between).collect() })
+    Some(LinearGradient { angle: g.angle, scaled: g.scaled, rot_with_shape: g.rot_with_shape, stops: g.stops.windows(2).flat_map(between).collect() })
+}
+
+/// Where a part's linear gradient starts and ends in its `w`×`h` box (the frame
+/// `part_paths` points are in), and its unit direction. The stops run across the whole
+/// box: the first at one side's projection, the last at the other's, whatever outline
+/// is inside it. `scaled` skews the direction by the box's aspect, and the direction
+/// turns with the part unless `rotWithShape` says otherwise (all measured in Word:
+/// 31 lab shapes at angles 0–315°, scaled and not, turned 0/30/90°; Word's own
+/// shading vector is a mirrored multiple of this one, with the same colours across
+/// the box).
+pub fn gradient_vector(part: &ShapePart, grad: &LinearGradient, w: f32, h: f32) -> ([f32; 2], [f32; 2], [f32; 2]) {
+    let (uy, ux) = grad.angle.to_radians().sin_cos();
+    let (mut ux, mut uy) = if grad.scaled { (ux * h, uy * w) } else { (ux, uy) };
+    if part.flip_h {
+        ux = -ux;
+    }
+    if part.flip_v {
+        uy = -uy;
+    }
+    let len = ux.hypot(uy).max(1e-6);
+    let (ux, uy) = (ux / len, uy / len);
+    let (sin, cos) = if grad.rot_with_shape { part.rot.to_radians().sin_cos() } else { (0.0, 1.0) };
+    let u = [ux * cos - uy * sin, ux * sin + uy * cos];
+    // The box's projection span along the direction: its sides are turned by the
+    // part's rotation whether the gradient turns with it or not.
+    let (bs, bc) = part.rot.to_radians().sin_cos();
+    let span = (w * (u[0] * bc + u[1] * bs)).abs() + (h * (u[1] * bc - u[0] * bs)).abs();
+    let c = [w / 2.0, h / 2.0];
+    ([c[0] - u[0] * span / 2.0, c[1] - u[1] * span / 2.0], [c[0] + u[0] * span / 2.0, c[1] + u[1] * span / 2.0], u)
 }
 
 /// Clips polygon `poly` to half-plane `x*nx + y*ny >= d` (Sutherland-Hodgman).
@@ -842,24 +871,21 @@ fn clip_half_plane(poly: &[[f32; 2]], nx: f32, ny: f32, d: f32) -> Vec<[f32; 2]>
     out
 }
 
-/// Slices a closed contour into `steps` gradient bands so screen and PDF render identical linear gradients.
+/// Slices a closed contour into `steps` gradient bands across the part's `w`×`h` box,
+/// for the screen (the PDF writes a real gradient instead).
 pub fn gradient_strips(
+    part: &ShapePart,
     pts: &[[f32; 2]],
     grad: &LinearGradient,
+    w: f32,
+    h: f32,
     steps: usize,
 ) -> Vec<(Vec<[f32; 2]>, u32)> {
     if pts.len() < 3 || grad.stops.is_empty() {
         return Vec::new();
     }
-    let rad = grad.angle.to_radians();
-    let (ux, uy) = (rad.cos(), rad.sin());
-    let mut lo = f32::INFINITY;
-    let mut hi = f32::NEG_INFINITY;
-    for p in pts {
-        let d = p[0] * ux + p[1] * uy;
-        lo = lo.min(d);
-        hi = hi.max(d);
-    }
+    let (start, end, [ux, uy]) = gradient_vector(part, grad, w, h);
+    let (lo, hi) = (start[0] * ux + start[1] * uy, end[0] * ux + end[1] * uy);
     let span = hi - lo;
     if span < 1e-4 {
         return vec![(pts.to_vec(), sample_gradient(grad, 0.5))];
@@ -932,23 +958,17 @@ fn outward_bands(part: &ShapePart, filled: &[&Contour], path: GradientPath, grad
 }
 
 /// The bands of a gradient fill of one path, each of its outlines cut to the band and filled
-/// together (even-odd) in the band's colour. The gradient runs across the part's `w`×`h` box if
-/// it's WordArt, else across the path.
+/// together (even-odd) in the band's colour. The gradient runs across the part's `w`×`h` box.
 pub fn compound_strips(part: &ShapePart, contours: &[Contour], grad: &LinearGradient, w: f32, h: f32) -> Vec<(Vec<Vec<[f32; 2]>>, u32)> {
     let filled: Vec<&Contour> = contours.iter().filter(|c| c.fill && c.points.len() >= 3).collect();
     if let Some(path) = part.effects.gradient_path {
         return outward_bands(part, &filled, path, grad, w, h);
     }
-    let (uy, ux) = grad.angle.to_radians().sin_cos();
+    let (start, end, [ux, uy]) = gradient_vector(part, grad, w, h);
     let along = |p: &[f32; 2]| p[0] * ux + p[1] * uy;
     let ends = |c: &[&Contour]| c.iter().flat_map(|c| &c.points).map(along).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
     let (from, to) = ends(&filled);
-    let (lo, hi) = if part.effects.text_path.is_some() {
-        let (mid, half) = ((w * ux + h * uy) / 2.0, ((w * ux).abs() + (h * uy).abs()) / 2.0);
-        (mid - half, mid + half)
-    } else {
-        (from, to)
-    };
+    let (lo, hi) = (along(&start), along(&end));
     let span = (hi - lo).max(1e-4);
     const BANDS: i32 = 64;
     let band = |d: f32| (((d - lo) / span * BANDS as f32).floor() as i32).clamp(0, BANDS - 1);

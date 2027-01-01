@@ -419,6 +419,10 @@ pub struct LinearGradient {
     pub angle: f32,
     /// Sorted stops `(position 0.0..=1.0, rgba 0xRRGGBBAA)`.
     pub stops: Vec<(f32, u32)>,
+    /// `a:lin/@scaled`: the direction is skewed by the box's aspect.
+    pub scaled: bool,
+    /// `a:gradFill/@rotWithShape`: the direction turns with the shape.
+    pub rot_with_shape: bool,
 }
 
 /// How a gradient goes outwards (`a:gradFill/a:path`): from the middle in circles to the corners of

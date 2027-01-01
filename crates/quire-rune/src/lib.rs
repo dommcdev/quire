@@ -881,7 +881,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
             for c in contours {
                 if c.fill && c.points.len() >= 3 {
                     if let Some(grad) = &gradient {
-                        for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
+                        for (strip, col) in quire_layout::geom::gradient_strips(part, &c.points, grad, pw * k, ph * k, 24) {
                             sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
                         }
                     } else if let Some(f) = part.fill {

@@ -542,7 +542,7 @@ struct Solid<'a> {
 
 /// The light on something round.
 fn round(c: u32, angle: f32) -> LinearGradient {
-    LinearGradient { angle, stops: ROUND.iter().enumerate().map(|(i, l)| (i as f32 / (ROUND.len() - 1) as f32, lit(c, *l))).collect() }
+    LinearGradient { angle, scaled: false, rot_with_shape: true, stops: ROUND.iter().enumerate().map(|(i, l)| (i as f32 / (ROUND.len() - 1) as f32, lit(c, *l))).collect() }
 }
 
 impl Canvas {
