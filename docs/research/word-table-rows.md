@@ -20,6 +20,7 @@ Measuring Word 16.0.20729 (en-US), Microsoft Print to PDF 600 dpi, compatibility
   wave = max(60, 2.5·base)?; doubleWave = max(105, 3.5·base)? (waves only tested at S=3,5,7,12).
   (Exact compound-style formulas and odd-S rounding still to recheck in Q3.)
 - `tblCellMar` defaults from the template's TableNormal: top/bottom 0, left/right 108 twips. Per-cell `tcMar` overrides only the sides it names; omitted sides inherit the table margins. A value of 0 is a real override.
+- Cell margins on all four sides wrap to signed 16-bit twips and floor at zero (measured in Word 16.0.20729, mode 15: top/bottom 65280 and 33280 print exactly as 0, 66000 as 464; the damaged `.doc` files of issue #2 carry 65280/33280). Table indents do the same. The stored value is not rewritten.
 
 ### Row top offset and text baseline
 For each row:

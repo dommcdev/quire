@@ -735,6 +735,7 @@ fn layout_table_inner(
     let pt = units::twips_to_pt;
     // What rows and cells are high is in whole 1/4096 pt, like text, so each part is rounded by itself.
     let high = |twips: i32| snap_points(pt(twips));
+    let margin_high = |twips: i32| snap_points(cell_margin(twips));
     let tbl_style_id = style_id(doc, t);
     let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
@@ -848,7 +849,7 @@ fn layout_table_inner(
     // Before Word 2013 percentages include both end margins. Only collapsed borders
     // can increase those margins: separated borders already count in outside_w.
     let whole = || {
-        let own = |c: Option<&Cell>, side: fn(&Margins) -> Option<i32>, table: f32| c.and_then(|c| side(&c.props.margins)).map_or(table, side_margin);
+        let own = |c: Option<&Cell>, side: fn(&Margins) -> Option<i32>, table: f32| c.and_then(|c| side(&c.props.margins)).map_or(table, cell_margin);
         let cells = t.rows.first().map(|r| &r.cells);
         let half = |b| if cell_sp.is_some() { 0.0 } else { halves(b).0 };
         let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(half(first_left));
@@ -1010,7 +1011,7 @@ fn layout_table_inner(
         if rtl { (last, first) } else { (first, last) }
     };
     let first_ml = pads.first().and_then(|r| r.first()).map_or(margins.1, |p| p.0);
-    let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
+    let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, cell_margin);
     let first_sep_shift = cell_sp.map_or(0.0, |sp| 2.0 * sp + edge_w(first_left));
     // Before Word 2013 floating tables (and floating tables nested inside a cell in any mode)
     // align the outer cells' text edges to the anchor. The indent moves only the left edge,
@@ -1019,7 +1020,7 @@ fn layout_table_inner(
         // Its left edge goes by the border whatever the mode (measured in Word).
         let border = if cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
         let own = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.right);
-        let end = if legacy || nested { own.map_or(margins.3, side_margin).max(border) } else { -border };
+        let end = if legacy || nested { own.map_or(margins.3, cell_margin).max(border) } else { -border };
         match f.x_align {
             Some(PosAlign::Center) => end / 2.0,
             Some(PosAlign::End | PosAlign::Outside) => end,
@@ -1099,12 +1100,12 @@ fn layout_table_inner(
         let mut row_h: f32 = 0.0;
         let mark = row_mark_style(doc);
         // The largest top and bottom margins in the row are all its cells' (measured in Word).
-        let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, high)).reduce(f32::max).unwrap_or(table);
+        let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, margin_high)).reduce(f32::max).unwrap_or(table);
         let mt = widest(|m| m.top, margins.0);
         // Cells without a bottom border have that of the others in their margin (measured in Word).
         let bottoms = row.cells.iter().zip(&styled[ri]).map(|(c, (cond, _))| {
             let b = c.props.borders.bottom.or(cond.borders.bottom).or(if ri + 1 == t.rows.len() { borders.bottom } else { cond.borders.between.or(borders.between) });
-            (c.props.margins.bottom.map_or(margins.2, high), if cell_sp.is_none() { row_w(b) } else { edge_w(b) })
+            (c.props.margins.bottom.map_or(margins.2, margin_high), if cell_sp.is_none() { row_w(b) } else { edge_w(b) })
         });
         let line = if cell_sp.is_some() { 0.0 } else { bottoms.clone().map(|b| b.1).fold(0.0, f32::max) };
         let mb = bottoms.map(|(m, w)| if w > 0.0 { m } else { (m - line).max(0.0) }).reduce(f32::max).unwrap_or(margins.2);
@@ -1294,7 +1295,7 @@ fn layout_table_inner(
             let below = |above: &[CellOut], up: usize| {
                 cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
                     let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[up]);
-                    top.max(own + cell.props.margins.top.map_or(margins.0, high)).max(over)
+                    top.max(own + cell.props.margins.top.map_or(margins.0, margin_high)).max(over)
                 }) - mt
             };
             let tw = below(above, ri.saturating_sub(1));
@@ -1532,7 +1533,7 @@ fn layout_table_inner(
                             // Word reserves the larger of the combined margins and
                             // combined half strokes, rather than two separate maxima.
                             let m = t.rows[ri].cells[ci].props.margins;
-                            let total = m.left.map_or(margins.1, side_margin) + m.right.map_or(margins.3, side_margin);
+                            let total = m.left.map_or(margins.1, cell_margin) + m.right.map_or(margins.3, cell_margin);
                             let extra = c.ml + c.mr - total.max((l + r) / 2.0);
                             (l / 2.0, r / 2.0 - extra, (c.ml - l / 2.0).max(0.0), (c.mr - r / 2.0).max(0.0))
                         }
@@ -1586,7 +1587,7 @@ fn layout_table_inner(
                         *cell = Some(Arc::new(CellShade {
                             offset: x + x0,
                             borders: [edge_w(left), top_width, edge_w(right), bot_pad],
-                            margins: [c.ml, m.top.map_or(margins.0, high), c.mr, m.bottom.map_or(margins.2, high)],
+                            margins: [c.ml, m.top.map_or(margins.0, margin_high), c.mr, m.bottom.map_or(margins.2, margin_high)],
                             row_top: c.mt,
                             row_bottom: mb,
                             next_top: tops.get(ri + 1).into_iter().flatten()
@@ -2281,9 +2282,10 @@ fn horizontal_stroke_width(b: Border) -> f32 {
     }
 }
 
-// Word reads table indents and side margins as signed 16-bit twips, then
-// floors negative padding at zero (65000 becomes -536, 66000 becomes 464).
-fn side_margin(twips: i32) -> f32 {
+// Word reads table indents and cell margins as signed 16-bit twips, then
+// floors negative padding at zero (65000 becomes -536, 66000 becomes 464;
+// the damaged files in issue #2 carry 65280 and 33280 top/bottom margins).
+fn cell_margin(twips: i32) -> f32 {
     units::twips_to_pt((twips as i16).max(0) as i32)
 }
 
@@ -2333,9 +2335,9 @@ fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders
             let left = if i > 0 { edge(i) } else { half(own) };
             let right = if i + 1 < cells.len() { edge(i + 1) } else { half(cells[i].1.or(borders.right)) };
             let m = cell.props.margins;
-            let ml = m.left.map_or(margins.1, side_margin);
+            let ml = m.left.map_or(margins.1, cell_margin);
             let own = ml.max(half_twips(2.0 * half(own)).1);
-            (own, m.right.map_or(margins.3, side_margin).max(right) + ml.max(left) - own)
+            (own, m.right.map_or(margins.3, cell_margin).max(right) + ml.max(left) - own)
         });
         pads.collect()
     });
@@ -2359,10 +2361,10 @@ fn cell_margins(doc: &Document, t: &Table) -> (f32, f32, f32, f32) {
     let sm = style.and_then(|s| doc.styles.table_style(s).1).map(|s| s.cell_margins).unwrap_or_default();
     let none = if style.is_some() { 0 } else { NO_MARGIN };
     (
-        snap_points(units::twips_to_pt(m.top.or(sm.top).unwrap_or(0))),
-        side_margin(m.left.or(sm.left).unwrap_or(none)),
-        snap_points(units::twips_to_pt(m.bottom.or(sm.bottom).unwrap_or(0))),
-        side_margin(m.right.or(sm.right).unwrap_or(none)),
+        snap_points(cell_margin(m.top.or(sm.top).unwrap_or(0))),
+        cell_margin(m.left.or(sm.left).unwrap_or(none)),
+        snap_points(cell_margin(m.bottom.or(sm.bottom).unwrap_or(0))),
+        cell_margin(m.right.or(sm.right).unwrap_or(none)),
     )
 }
 

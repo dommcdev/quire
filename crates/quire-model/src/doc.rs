@@ -1996,6 +1996,43 @@ impl Section {
         Section { page_w: 11906, page_h: 16838, ..Section::default() }
     }
 
+    /// Replaces page geometry Word itself won't hold, on reading a damaged
+    /// file. Measured in Word (16.0.20729): page sizes wrap to 16 bits, the
+    /// width then clamps to 0.1–22 inches and the height to at least
+    /// 0.1 inch (65280 twips high prints 3264 pt tall); margins wrap to
+    /// signed 16 bits, top/bottom keeping their magnitude as an exact margin
+    /// (65280 becomes 256) and the rest flooring at zero (66000 becomes
+    /// 464). Healthy documents are unchanged, so what gets saved for them is
+    /// too. Margins that together leave no text area are kept; layout still
+    /// puts a line or a table row on such a page.
+    pub fn sanitize_geometry(&mut self) {
+        self.page_w = (self.page_w as u16 as i32).clamp(144, 31680);
+        self.page_h = (self.page_h as u16 as i32).max(144);
+        for (v, exact) in [(&mut self.margin_top, &mut self.exact_top), (&mut self.margin_bottom, &mut self.exact_bottom)] {
+            let v16 = *v as i16;
+            if v16 < 0 {
+                *exact = true;
+            }
+            *v = i32::from(v16).abs();
+        }
+        for v in [
+            &mut self.margin_right,
+            &mut self.margin_left,
+            &mut self.header_dist,
+            &mut self.footer_dist,
+            &mut self.gutter,
+            &mut self.column_space,
+        ] {
+            *v = i32::from(*v as i16).max(0);
+        }
+        self.columns = self.columns.clamp(1, 45);
+        self.column_widths.truncate(45);
+        for (w, space) in &mut self.column_widths {
+            *w = i32::from(*w as i16);
+            *space = i32::from(*space as i16).max(0);
+        }
+    }
+
     pub fn text_width(&self) -> Twips {
         self.page_w - self.margin_left - self.margin_right - self.gutter
     }
@@ -2048,8 +2085,9 @@ impl Section {
                 .collect();
         }
         let n = self.columns.max(1) as i32;
-        let w = (total - self.column_space * (n - 1)) / n;
-        (0..n).map(|i| column(i * (w + self.column_space), w)).collect()
+        let space = self.column_space.max(0);
+        let w = ((total - space * (n - 1)) / n).max(0);
+        (0..n).map(|i| column(i * (w + space), w)).collect()
     }
 }
 

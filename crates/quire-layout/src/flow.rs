@@ -7375,6 +7375,22 @@ impl<'a> Paginator<'a> {
                             let up_to = top - self.y - lead - inner_lead;
                             slice_h = if up_to > EPS { slice_h.min(up_to) } else { slice_h };
                         }
+                        // A page with no usable height (margins, a header or the row's own
+                        // margins leave at most a twip) still takes the next line, as a
+                        // paragraph does; otherwise each page would advance the cut by
+                        // EPS and a damaged row would add pages without end.
+                        if slice_h < remaining_h - EPS && (slice_h <= EPS || space <= units::twips_to_pt(1) + EPS) {
+                            let next = row
+                                .items
+                                .iter()
+                                .filter_map(|it| match it {
+                                    Item::Para(p) => p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().map(|l| p.oy + l.top + l.height).filter(|b| *b > cut_y + EPS).reduce(f32::min),
+                                    _ => None,
+                                })
+                                .reduce(f32::min)
+                                .or_else(|| blocks.iter().map(|b| b.2).filter(|b| *b > cut_y + EPS).reduce(f32::min));
+                            slice_h = next.map_or(remaining_h, |b| (b - cut_y).min(remaining_h));
+                        }
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).

@@ -4,6 +4,7 @@
 mod chinese_marks;
 mod column_rule;
 mod east_asian_dots;
+mod endless_pages;
 mod field_advance;
 mod html_autospacing;
 mod inline_pictures;

@@ -552,6 +552,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     }
     let mut doc = Document::default();
     doc.body = blocks;
+    sect.sanitize_geometry();
     doc.final_section = Arc::new(sect);
     doc.preserved = Arc::new(Preserved { format: SourceFormat::Rtf, ..Default::default() });
     doc.styles_changed();

@@ -38,6 +38,7 @@ Independent hidden exams (predictions saved before Word printed them; never seen
 *Lab docs: `q1_letter*`, `q1_a4*`, `q1_legal*`, `q1_a5*`, `q1_11910_16840*`, `q1_11900_16840*`, `q1_12220_15800*`, `q1_a4_badland`, `q1_letter_badland`.*
 
 - **MediaBox** · *confirmed* (modes 15, 14, 12, 11). Use `pgSz/@w` and `pgSz/@h` as written; `w:orient` never swaps them. MediaBox starts at `(0, 0)` with extent `0.12 × dots(tw(w))` by `0.12 × dots(tw(h))` pt.
+- **Damaged geometry** · *measured* (Word 16.0.20729, mode 15): `pgSz` wraps to 16 bits (999999 → 16959 twips, 65536 → 0), then width clamps to 144–31680 twips (0.1–22 in) and height to at least 144 (65280 high prints 3264 pt). `pgMar` wraps to signed 16 bits: top/bottom keep the magnitude as an exact margin (65280 → 256, 66000 → 464), other sides floor at zero (left 66000 → 464; negative left margins fail to export in Word). Margins leaving no text area still print, one line per page. Quire replaces these values on reading; healthy documents are unchanged.
 - **PDF page scale** · *confirmed* on Letter, A4, Legal, A5, web-perturbed sizes (`11910×16840`, `11900×16840`, `12220×15800`, A4 ± 15 twips), and contradictory `orient`. Scale each axis independently with actual page extent `D` dots and printer form `(N dots, M whole mm)` (swap width/height pairs for landscape):
 
   | Form | Portrait width `(N, M)` | Portrait height `(N, M)` |
