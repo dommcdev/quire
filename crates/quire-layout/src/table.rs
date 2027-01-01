@@ -1067,7 +1067,10 @@ fn layout_table_inner(
         // nested tables in any mode), it places the border.
         _ => {
             let start = indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml + first_sep_shift } else { 0.0 }) + edge_s;
-            if rtl { avail - width - start } else { start }
+            // A right-to-left table in mode 15 ends half its first cell's left
+            // border further left than the grid alone puts it (probe cf-a20;
+            // mode 14 cf-a20-14 needs no such shift).
+            if rtl { avail - width - start - if legacy { 0.0 } else { halves(first_left).0 } } else { start }
         }
     };
 
