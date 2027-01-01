@@ -49,3 +49,27 @@ fn page_break_before_moves_the_row() {
     let layout = Engine::new().layout(&doc);
     assert_eq!(layout.pages.len(), 2);
 }
+
+#[test]
+fn tall_specified_height_aligns_in_the_page_area() {
+    // Word (synthetic prints, modes 11/14/15, exact and at-least heights,
+    // centre and bottom, merged over one, two and three rows): a specified
+    // height taller than the page area is aligned and cut in the page area
+    // from the row's top, except an exact height from Word 2013 on, which is
+    // used whole (research word-row-splits rules 8 and 9). The small page
+    // above has a 108 pt text area; the row is 180 pt exact, bottom-aligned.
+    let top = |mode: u8| {
+        let mut doc = small_page_doc(Some((3600, HeightRule::Exact)));
+        Arc::make_mut(&mut doc.settings).compat_mode = mode;
+        let Block::Table(table) = &mut doc.body[0] else { panic!() };
+        let table = Arc::make_mut(table);
+        table.rows[0].cells[0].props.v_align = VAlign::Bottom;
+        table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("one", Arc::default()))];
+        let layout = Engine::new().layout(&doc);
+        layout.pages[0].items.iter().find_map(|it| match it {
+            quire_layout::Item::Para(p) => Some(p.oy + p.layout.lines[0].top),
+            _ => None,
+        }).unwrap()
+    };
+    assert!(top(15) - top(14) > 60.0, "legacy {} modern {}", top(14), top(15));
+}

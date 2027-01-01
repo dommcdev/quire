@@ -4223,6 +4223,16 @@ fn inner_around(row: &crate::table::RowOut, y: f32, depth: usize) -> (f32, f32) 
     sum
 }
 
+/// The height a row's cells are aligned and cut in, when its specified height is taller
+/// than the page area: the page area, from the row's top, for an at-least height in any
+/// mode and for an exact height before Word 2013. From Word 2013 on an exact height is
+/// used whole, and a row made tall by its contents is aligned in its whole height
+/// (measured in Word; research word-row-splits rules 8 and 9).
+fn row_area_cap(doc: &Document, props: &RowProps, area: f32) -> Option<f32> {
+    let (h, rule) = props.specified_height()?;
+    (units::twips_to_pt(h) > area + EPS && (rule == HeightRule::AtLeast || legacy(doc))).then_some(area)
+}
+
 /// The space needed for the first remaining block in each cell.
 fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32, f32)], from: f32, cell_depth: usize) -> Option<f32> {
     let mut seen_cell = None;
@@ -8664,7 +8674,7 @@ impl<'a> Paginator<'a> {
                     } else {
                         self.y
                     };
-                    self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), held_bottom, below);
+                    self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), held_bottom, below, (ri > 0).then(|| row_area_cap(doc, &t.rows[ri - 1].props, self.bottom - self.top)).flatten());
                     go_on(self, eng, seg_top);
                     // Its next pages have it where its first row is, beside an object too (measured in Word).
                     tx.set(if floats.is_some() { own_x(self) } else { first_x.get() });
@@ -8963,8 +8973,17 @@ impl<'a> Paginator<'a> {
                         let ends = |y: f32| if y >= row.height - close_w - EPS { more } else { 0.0 };
                         // Text that ends on the row's first page is aligned in the row's part there
                         // (measured in Word).
+                        let cap = row_area_cap(doc, props, self.bottom - self.top);
                         let lowered = |i: usize| {
                             let l = row.lowered.iter().find(|l| cut_y < EPS && l.items.contains(&i) && l.bottom <= y_hi + EPS)?;
+                            // A specified height taller than the page area is aligned
+                            // in the page area from the row's top, not in the part
+                            // left on the page (see `row_area_cap`).
+                            if let Some(cap) = cap {
+                                let excess = row.height - cap;
+                                let dy = if l.v_align == VAlign::Center { l.dy - excess / 2.0 } else { l.dy - excess };
+                                return Some(dy.max(0.0));
+                            }
                             let free = y_hi + late - l.bottom;
                             Some(if l.v_align == VAlign::Center { snap_points(free / 2.0) } else { free })
                         };
@@ -8982,6 +9001,12 @@ impl<'a> Paginator<'a> {
                             let it = moved.as_ref().unwrap_or(it);
                             match it {
                                 Item::Para(pp) => {
+                                    // Text aligned in the capped height may end below
+                                    // the part left on the page; its lines still show.
+                                    let limit = match cap {
+                                        Some(cap) if row.lowered.iter().any(|l| l.items.contains(&i)) => cap.max(y_hi),
+                                        _ => y_hi,
+                                    };
                                     let mut s_l = None;
                                     let mut e_l = 0usize;
                                     for li in pp.lines.start as usize..pp.lines.end as usize {
@@ -8989,7 +9014,7 @@ impl<'a> Paginator<'a> {
                                         // Other cells may have a line that straddles the cut.
                                         // A line placed in this fragment must not reappear in the next.
                                         let starts_here = lt >= y_lo - EPS;
-                                        if starts_here && lt < y_hi - EPS {
+                                        if starts_here && lt < limit - EPS {
                                             s_l.get_or_insert(li);
                                             e_l = li + 1;
                                         }
@@ -9096,7 +9121,7 @@ impl<'a> Paginator<'a> {
                             } else {
                                 self.y
                             };
-                            self.fit_held(eng, &mut held, ri, ri, held_bottom, close_w);
+                            self.fit_held(eng, &mut held, ri, ri, held_bottom, close_w, row_area_cap(doc, props, self.bottom - self.top));
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
@@ -9154,10 +9179,38 @@ impl<'a> Paginator<'a> {
                     continue;
                 }
             }
+            // A specified height taller than the page area is aligned and cut in
+            // the page area from the row's top: its box ends there, however far
+            // the row itself runs on (see `row_area_cap`).
+            let cap = row_area_cap(doc, props, self.bottom - self.top).filter(|c| row.height > *c + EPS);
+            if let Some(cap) = cap {
+                self.push(Item::cut_below(self.y + cap));
+            }
             self.hold(&mut held, row, ri, self.col_x + tx.get(), self.y);
-            for it in &row.items {
-                let it = table_offset(doc, it, self.col_x + tx.get(), self.y);
+            for (i, it) in row.items.iter().enumerate() {
+                let it = match cap {
+                    Some(cap) => {
+                        let excess = row.height - cap;
+                        let shift = row.lowered.iter().find(|l| l.items.contains(&i)).map_or(0.0, |l| {
+                            let dy = if l.v_align == VAlign::Center { l.dy - excess / 2.0 } else { l.dy - excess };
+                            dy.max(0.0) - l.dy
+                        });
+                        let it = table_offset(doc, it, 0.0, shift);
+                        match it {
+                            Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if y + h > cap + EPS => it.reshaped(x, y, w, (cap - y).max(0.0)),
+                            Item::Line { x, y, w, h, color, style, grid } if h > w && y + h > cap + EPS => Item::Line { x, y, w, h: (cap - y).max(0.0), color, style, grid },
+                            Item::Line { x, y, w, h, color, style, grid } if w > h && y > cap + EPS => Item::Line { x, y: cap - h, w, h, color, style, grid },
+                            Item::Clip(Some([x, y, w, h])) if y + h > cap + EPS => Item::Clip(Some([x, y, w, (cap - y).max(0.0)])),
+                            it => it,
+                        }
+                    }
+                    None => it.clone(),
+                };
+                let it = table_offset(doc, &it, self.col_x + tx.get(), self.y);
                 self.push(it);
+            }
+            if cap.is_some() {
+                self.push(Item::Clip(None));
             }
             over.into_iter().for_each(|it| self.push(it));
             self.excl.append(&mut self.own_excl);
@@ -9265,11 +9318,14 @@ impl<'a> Paginator<'a> {
 
     /// Fits what's `held` in cells that go on on the next page, from row `ri`, to what the page
     /// has of them, down to `bottom`, `below` of it the border closing the page.
-    fn fit_held(&mut self, eng: &mut Engine, held: &mut Vec<OnPage>, ri: usize, frag_ri: usize, bottom: f32, below: f32) {
+    fn fit_held(&mut self, eng: &mut Engine, held: &mut Vec<OnPage>, ri: usize, frag_ri: usize, bottom: f32, below: f32, cap: Option<f32>) {
         let doc = self.doc;
         held.retain(|h| h.end > ri);
         for i in 0..held.len() {
             let h = &mut held[i];
+            // A specified height taller than the page area is aligned and cut in
+            // the page area from the part's top (see `row_area_cap`).
+            let bottom = cap.map_or(bottom, |c| h.y + c);
             let height = bottom - h.y;
             let turned = match &h.fit {
                 Fit::Turned(text) => Some(offset(&text.item(eng, doc, Story::Body, None, height.max(1.0), below), h.x, h.y)),
@@ -9799,7 +9855,7 @@ impl<'a> Paginator<'a> {
                     }
                     below = p.close_w;
                 }
-                self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), y, below);
+                self.fit_held(eng, &mut held, ri, ri.saturating_sub(1), y, below, None);
                 self.advance(eng, false);
                 y = self.top;
                 seg_top = y;
