@@ -6596,7 +6596,8 @@ impl<'a> Paginator<'a> {
         // Notes whose area was kept free on the page go in whole, even if the text's
         // last line ends a little below where the area starts on paper: Word draws
         // them whole there, and filling instead would send the last lines on.
-        let kept = self.note_reserve.get(self.out.pages.len() - 1).copied().unwrap_or(0.0);
+        // (Never more than the page holds: a longer note runs over.)
+        let kept = self.note_reserve.get(self.out.pages.len() - 1).copied().unwrap_or(0.0).min(self.bottom - self.top);
         // While a page is settled with its last note splitting, the area is
         // capped and the notes fill the cap; otherwise a note that runs over
         // the room below the text fills that room.
