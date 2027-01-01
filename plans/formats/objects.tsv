@@ -38,7 +38,6 @@ a:CT_SRgbColor/a:srgbClr@a14:legacySpreadsheetColorIndex	none: remembers the pal
 a:CT_HslColor/*	54
 a:CT_PresetColor/*	54
 a:ST_PresetColorVal=*	54
-a:CT_Color/	54
 a:CT_Color/a:highlight	67,68
 a:CT_Color/a:buClr	68
 a:CT_Color/a:clr*	51
@@ -50,7 +49,6 @@ a:CT_PathShadeProperties/*	54
 a:CT_TileInfoProperties/*	54
 a:CT_StretchInfoProperties/*	54
 a:CT_BlipFillProperties/a:*	51,54
-a:CT_RelativeRect/	51,54
 a:CT_RelativeRect/@*	51,54
 a:CT_RelativeRect/a:srcRect	51
 a:CT_RelativeRect/a:*	54
@@ -87,14 +85,12 @@ a:CT_LightRig/*	54
 a:CT_Backdrop/*	54
 a:CT_Point3D/a:*	54
 a:CT_Vector3D/a:*	54
-a:CT_Vector3D/	54
 a:CT_Vector3D/@*	54
 a:CT_Bevel/*	54
 a:ST_PresetCameraType=*	54
 a:ST_LightRig*	54
 a:ST_BevelPresetType=*	54
 a:ST_PresetMaterialType=*	54
-a:CT_StyleMatrixReference/	53,54
 a:CT_StyleMatrixReference/@*	53,54
 a:CT_StyleMatrixReference/a:lnRef	53
 a:CT_StyleMatrixReference/a:*	54
@@ -111,7 +107,6 @@ a:ST_ShapeType=*	53
 a:CT_LineJoin*	53
 a:CT_PresetLineDashProperties/*	53
 a:CT_DashStop*	53
-a:CT_LineProperties/	53
 a:CT_LineProperties/@*	53
 a:CT_LineProperties/a:ln	53
 a:CT_LineProperties/a:uLn	67,68
@@ -134,13 +129,10 @@ a:CT_ConnectionSite*	none: where a connector may be glued while drawing; the con
 a:CT_Path2D*	53
 a:CT_Connection/*	53
 a:CT_Ratio/a:*	56
-a:CT_Ratio/	56,69
 a:CT_Ratio/@*	56,69
-a:CT_Point2D/	49,50,53,56
 a:CT_Point2D/@*	49,50,53,56
 a:CT_Point2D/a:off	53,56
 a:CT_Point2D/a:chOff	56
-a:CT_PositiveSize2D/	48,53,56
 a:CT_PositiveSize2D/@*	48,53,56
 a:CT_PositiveSize2D/a:ext	48,53,56
 a:CT_PositiveSize2D/a:chExt	56
@@ -208,7 +200,6 @@ a:ST_TextFontAlignType=*	67,68
 a:CT_Hyperlink/a:hlinkHover	none: only for pointing at a link with the mouse
 a:CT_Hyperlink/a:hlinkMouseOver	none: only for pointing at a link with the mouse
 a:CT_Hyperlink/a:hlinkClick	67,68
-a:CT_Hyperlink/	67,68
 a:CT_Hyperlink/@*	none: where a link leads or how it reacts to a click, never drawn
 # Main DrawingML: sound, film, animation
 a:CT_*Audio*	none: only PowerPoint's slides can hold sound, and sound has no picture
@@ -282,9 +273,7 @@ aif:*	none: the formula of a picture in an Excel cell, which no Word part holds
 thm15:*	none: names and sizes of theme variants for PowerPoint's gallery
 */oac:*	none: commands sent between people editing at once, not saved in a document
 a:CT_HSLEffect/a:*	51
-a:CT_Point3D/	54,69
 a:CT_Point3D/@*	54,69
-a:CT_SolidColorFillProperties/	67
 a:CT_RegularTextRun/*	67,68
 a:CT_Bool/a:rtl*	67,68
 a:CT_GroupShapeProperties/dsp:*	68
@@ -503,3 +492,90 @@ w:CT_TxbxContent/*	55
 w:CT_ShapeDefaults/*	57
 w:CT_OnOff/w:doNotAutoCompressPictures	52
 w:CT_TwipsMeasure/w:drawingGrid*	none: the grid that objects snap to while they are dragged
+# Types of the schema that are never elements themselves
+a16:CT_Identifier/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_AdjPoint2D/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_AudioCDTime/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Bevel/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Color/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Color2/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_ColorMapping/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Connection/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_DefaultShapeDefinition/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_EffectContainer/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_EmbeddedWAVAudioFile/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_EmptyElement/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_FontCollection/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_GeomGuideList/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Hyperlink/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_LineEndProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_LineProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Percentage/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Point2D/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Point3D/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_PositiveFixedPercentage/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_PositivePercentage/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_PositiveSize2D/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Ratio/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_RelativeRect/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_SolidColorFillProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_StyleMatrixReference/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TablePartStyle/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TableStyle/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TextBody/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TextCharacterProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TextFont/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TextParagraphProperties/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_TextSpacing/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_ThemeableLineStyle/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+a:CT_Vector3D/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+am3d:CT_PositiveRatio/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+ask:CT_Empty/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c14:CT_BooleanFalse/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c16:CT_ChartUniqueID/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_AxDataSource/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_AxisUnit/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_Boolean/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_ChartLines/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_Double/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_GapAmount/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_LayoutMode/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_NumData/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_NumDataSource/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_RelId/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_Skip/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_StrData/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_Surface/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_TickMark/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_TimeUnit/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_UnsignedInt/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+c:CT_UpDownBar/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cdr:CT_Marker/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cs:CT_AxisProps/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cs:CT_StyleEntry/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cs:CT_StyleReference/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cx:CT_Formula/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cx:CT_Gridlines/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cx:CT_TickMarks/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+cx:CT_ValueColorEndPosition/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+dgm:CT_Colors/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+dgm:CT_LayoutVariablePropertySet/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+dgm:CT_SampleData/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+dsp:CT_GroupShape/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_Char/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_LimLoc/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_OMathArg/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_OMathJc/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_OnOff/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_SpacingRule/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_TopBot/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_TwipsMeasure/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+m:CT_UnSignedShort/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+msink:CT_CtxLink/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+o:CT_StrokeChild/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+oac:CT_DrawingElementMonikerList/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+oac:CT_Empty/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+oac:CT_HyperlinkProps/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+oac:CT_ImgData/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+oac:CT_RelativeRectProps/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
+w10:CT_Border/	none: a shared type of the schema, not an element a file can hold; its elements are listed by name
