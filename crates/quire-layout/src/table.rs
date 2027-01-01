@@ -1811,7 +1811,23 @@ fn layout_table_inner(
             // (measured in Word).
             // A thinner closing bar stands at the top of the closing
             // strip, whose height the thickest bar sets (`jq15thick2`).
-            let bottom_y = if ri + 1 == nrows { row_h - bottom_strip } else { row_h };
+            let bottom_y = if ri + 1 == nrows {
+                // A thinner closing bar stands at the top of the
+                // closing strip, which is as tall as the thickest
+                // bar's ink, anchored at the table's bottom
+                // (probe `tj-c3`); a bar as thick as the strip
+                // keeps the strip's own top.
+                let own = bottom.filter(|b| matches!(b.style, BorderStyle::Single | BorderStyle::Thick) && b.size > 0)
+                    .map(horizontal_stroke_width).unwrap_or(0.0);
+                if own > 0.0 && own < bottom_strip - 0.01 {
+                    let ink_dots = (((bottom_strip * 20.0).round() as i32 * 5) / 12).max(1);
+                    row_h - ink_dots as f32 * 0.12
+                } else {
+                    row_h - bottom_strip
+                }
+            } else {
+                row_h
+            };
             edges.extend([(bottom, true, bottom_y, x0, x1, c.col..end, 0), (left, false, if rtl { x1 } else { x0 }, 0.0, 0.0, c.col..end, 0), (right.filter(|_| right_cell.is_none()), false, if rtl { x0 } else { x1 }, 0.0, 0.0, c.col..end, 0)]);
             let own_tops = edges.len() - 3;
             let before = lines.len();
@@ -2145,7 +2161,10 @@ fn layout_table_inner(
                                     if k == own_tops {
                                         open_piece = open_left;
                                     }
-                                    if cols.start == 0 && k < own_tops && pos == 0.0 && ri > 0
+                                    if k < own_tops && pos == 0.0 && tiling[ri][cols.start] {
+                                        junction_left = Junction::Tiled;
+                                        left_w = [v_above, v_below].into_iter().flatten().map(edge_width).fold(0.0, f32::max);
+                                    } else if cols.start == 0 && k < own_tops && pos == 0.0 && ri > 0
                                         && ((own_top != 0 && solid_v(v_above).is_some() != solid_v(v_below).is_some())
                                             || (own_top == 0 && solid_v(v_above).is_none() && solid_v(v_below).is_some()))
                                     {
