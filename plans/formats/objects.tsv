@@ -1,0 +1,505 @@
+# Pictures, shapes, charts, SmartArt, equations, objects and ink. See tools/scope.py for the form.
+# Main DrawingML: theme
+a:CT_OfficeStyleSheet/*	25
+a:CT_OfficeStyleSheet/a:theme@thm15:id	none: an identifier of the theme, never drawn
+a:CT_BaseStylesOverride/*	25,67
+a:CT_BaseStyles/*	25
+a:CT_EmptyElement/*	none: marks a PowerPoint slide master or theme manager, which no Word part holds
+a:CT_CustomColor*	none: only adds colours to the colour picker, each use is saved as its own colour
+a:CT_SupplementalFont/*	25
+a:CT_FontCollection/*	25
+a:CT_FontScheme/*	25
+a:CT_ColorScheme/*	25
+a:CT_ColorSchemeAndMapping/*	none: a spare colour scheme that Word doesn't use until someone picks it
+a:CT_ColorSchemeList/*	none: a list of spare colour schemes that Word doesn't use until someone picks one
+a:CT_Color2/*	25
+a:CT_ColorMapping/*	25,67
+a:CT_StyleMatrix/*	25,54
+a:CT_FillStyleList/*	25,54
+a:CT_LineStyleList/*	25,53
+a:CT_EffectStyle*	25,54
+a:CT_BackgroundFillStyleList/*	25,54
+a:CT_ObjectStyleDefaults/*	25,53,55
+a:CT_DefaultShapeDefinition/*	25,53,55
+a:ST_FontCollectionIndex=*	25,53
+a:ST_ColorSchemeIndex=*	25,67
+a:ST_SchemeColorVal=*	25,54
+a:ST_SystemColorVal=*	25,54
+a:CT_SystemColor/*	25,54
+a:CT_SchemeColor/*	25,54
+# Main DrawingML: colours
+a:CT_*Percentage/*	54
+a:CT_*Transform/a:*	54
+a:CT_PositiveFixedAngle/*	54
+a:CT_Angle/*	54
+a:CT_ScRgbColor/*	54
+a:CT_SRgbColor/*	54
+a:CT_SRgbColor/a:srgbClr@a14:legacySpreadsheetColorIndex	none: remembers the palette number of an old Excel file, the colour itself is in val
+a:CT_HslColor/*	54
+a:CT_PresetColor/*	54
+a:ST_PresetColorVal=*	54
+a:CT_Color/	54
+a:CT_Color/a:highlight	67,68
+a:CT_Color/a:buClr	68
+a:CT_Color/a:clr*	51
+a:CT_Color/a:*	54
+# Main DrawingML: fills, effects, 3D
+a:CT_*Fill*/a:*	54
+a:CT_LinearShadeProperties/*	54
+a:CT_PathShadeProperties/*	54
+a:CT_TileInfoProperties/*	54
+a:CT_StretchInfoProperties/*	54
+a:CT_BlipFillProperties/a:*	51,54
+a:CT_RelativeRect/	51,54
+a:CT_RelativeRect/@*	51,54
+a:CT_RelativeRect/a:srcRect	51
+a:CT_RelativeRect/a:*	54
+a:CT_Gradient*	54
+a:ST_RectAlignment=*	54
+a:ST_PathShadeType=*	54
+a:ST_TileFlipMode=*	54
+a:ST_PresetPatternVal=*	54
+a:ST_BlendMode=*	54
+a:ST_EffectContainerType=*	54
+a:CT_EffectContainer*	54
+a:CT_EffectReference/*	54
+a:CT_EffectProperties/a:*	54
+a:CT_EffectList/*	54
+a:CT_*Effect/a:*	54
+a:CT_Alpha*Effect/a:*	51
+a:CT_AlphaModulateFixedEffect/a:*	51,54
+a:CT_AlphaOutsetEffect/a:*	54
+a:CT_BiLevelEffect/*	51
+a:CT_BlurEffect/*	51,54
+a:CT_Color*Effect/a:*	51
+a:CT_DuotoneEffect/*	51
+a:CT_FillOverlayEffect/*	51,54
+a:CT_GrayscaleEffect/*	51
+a:CT_LuminanceEffect/*	51
+a:CT_TintEffect/*	51
+a:ST_PresetShadowVal=*	54
+a:CT_Scene3D/a:*	54
+a:CT_Shape3D/a:*	54
+a:CT_FlatText/*	54
+a:CT_SphereCoords/*	54
+a:CT_Camera/*	54
+a:CT_LightRig/*	54
+a:CT_Backdrop/*	54
+a:CT_Point3D/a:*	54
+a:CT_Vector3D/a:*	54
+a:CT_Vector3D/	54
+a:CT_Vector3D/@*	54
+a:CT_Bevel/*	54
+a:ST_PresetCameraType=*	54
+a:ST_LightRig*	54
+a:ST_BevelPresetType=*	54
+a:ST_PresetMaterialType=*	54
+a:CT_StyleMatrixReference/	53,54
+a:CT_StyleMatrixReference/@*	53,54
+a:CT_StyleMatrixReference/a:lnRef	53
+a:CT_StyleMatrixReference/a:*	54
+a:CT_FontReference/*	53,55
+# Main DrawingML: pictures
+a:CT_Blip/a:blip*	48,52
+a:ST_BlipCompression=*	52
+# Main DrawingML: geometry and lines
+a:CT_CustomGeometry2D/*	53
+a:CT_PresetGeometry2D/*	53
+a:CT_PresetTextShape/*	57
+a:ST_TextShapeType=*	57
+a:ST_ShapeType=*	53
+a:CT_LineJoin*	53
+a:CT_PresetLineDashProperties/*	53
+a:CT_DashStop*	53
+a:CT_LineProperties/	53
+a:CT_LineProperties/@*	53
+a:CT_LineProperties/a:ln	53
+a:CT_LineProperties/a:uLn	67,68
+a:CT_LineProperties/a:ln?*	56
+a:CT_LineEndProperties/*	53
+a:ST_LineEnd*	53
+a:ST_PresetLineDashVal=*	53
+a:ST_LineCap=*	53
+a:ST_PenAlignment=*	53
+a:ST_CompoundLine=*	53
+a:ST_PathFillMode=*	53
+a:CT_GeomGuide*	53
+a:CT_GeomRect/*	53,55
+a:CT_AdjPoint2D/*	53
+a:CT_AdjPoint2D/a:pos	none: where an editing handle or a connector's glue point sits; the saved outline is what is drawn
+a:CT_XYAdjustHandle/*	none: an editing handle; the outline follows a:avLst, whatever the handle allows
+a:CT_PolarAdjustHandle/*	none: an editing handle; the outline follows a:avLst, whatever the handle allows
+a:CT_AdjustHandleList/*	none: a list of editing handles, which are never printed
+a:CT_ConnectionSite*	none: where a connector may be glued while drawing; the connector's own place is saved with it
+a:CT_Path2D*	53
+a:CT_Connection/*	53
+a:CT_Ratio/a:*	56
+a:CT_Ratio/	56,69
+a:CT_Ratio/@*	56,69
+a:CT_Point2D/	49,50,53,56
+a:CT_Point2D/@*	49,50,53,56
+a:CT_Point2D/a:off	53,56
+a:CT_Point2D/a:chOff	56
+a:CT_PositiveSize2D/	48,53,56
+a:CT_PositiveSize2D/@*	48,53,56
+a:CT_PositiveSize2D/a:ext	48,53,56
+a:CT_PositiveSize2D/a:chExt	56
+a:CT_Transform2D/a:*	51,53
+a:CT_GroupTransform2D/*	56
+a:CT_ShapeStyle/a:*	53,54
+a:CT_ShapeProperties/a:*	53
+a:CT_ShapeProperties/a:spPr@:bwMode	51,53
+a:ST_BlackWhiteMode=*	51,53
+a:CT_*Locking/*	none: only limits what can be done to the object in the editor
+a:CT_NonVisualPictureProperties/*	none: preferRelativeResize only sets what the size dialog scales from
+a:CT_NonVisualDrawingProps/*@:name	none: the name shown in the selection pane
+a:CT_NonVisualDrawingProps/*@:title	52
+a:CT_NonVisualDrawingProps/*@:descr	52
+a:CT_NonVisualDrawingProps/*@:id	53
+a:CT_NonVisualDrawingProps/*@:hidden	53
+a:CT_NonVisualDrawingProps/*	53
+a:CT_NonVisualDrawingShapeProps/*	53,55
+a:CT_NonVisualConnectorProperties/*	53
+a:CT_NonVisualGraphicFrameProperties/*	none: only holds editing locks
+a:CT_NonVisualGroupDrawingShapeProps/*	none: only holds editing locks
+a:CT_GraphicalObject*	48,49
+a:CT_GraphicalObjectFrameLocking/*	none: only limits what can be done to the object in the editor
+# Main DrawingML: pasted PowerPoint objects (locked canvas) and DrawingML tables
+a:CT_Gvml*	56
+a:CT_GroupShapeProperties/a:*	56
+a:CT_GroupShapeProperties/*	56
+a:CT_Table*	56
+a:CT_Cell3D/*	56
+a:CT_ThemeableLineStyle*	56
+a:ST_Guid/a:tableStyleId	56
+a:ST_OnOffStyleType=*	56
+# Main DrawingML: text of charts, SmartArt and pasted shapes (Word's own text boxes hold w:p)
+a:CT_TextBodyProperties/a:*	55,67,68
+a:CT_TextNoAutofit/*	55,67,68
+a:CT_TextNormalAutofit/*	55,67,68
+a:CT_TextShapeAutofit/*	55,67,68
+a:ST_TextVertOverflowType=*	55,67,68
+a:ST_TextHorzOverflowType=*	55,67,68
+a:ST_TextVerticalType=*	55,67,68
+a:ST_TextWrappingType=*	55,67,68
+a:ST_TextAnchoringType=*	55,67,68
+a:CT_TextBullet*	68
+a:CT_TextNoBullet/*	68
+a:CT_TextAutonumberBullet/*	68
+a:CT_TextCharBullet/*	68
+a:CT_TextBlipBullet/*	68
+a:ST_TextAutonumberScheme=*	68
+a:CT_TextListStyle/*	67,68
+a:CT_Text*	67,68
+xsd:string/a:t	67,68
+a:CT_TextCharacterProperties/@:dirty	none: remembers that the text needs a spelling check
+a:CT_TextCharacterProperties/@:err	none: remembers a spelling mistake, whose wavy line is never printed
+a:CT_TextCharacterProperties/@:noProof	none: only switches off the spelling check
+a:CT_TextCharacterProperties/@:smtClean	none: remembers that smart tags were checked
+a:CT_TextCharacterProperties/@:smtId	none: number of a smart tag, never drawn
+a:CT_TextCharacterProperties/@:bmk	none: the name of a link target, never drawn
+a:CT_TextField/a:fld@:id	none: an identifier of the field, never drawn
+a:ST_TextUnderlineType=*	67,68
+a:ST_TextStrikeType=*	67,68
+a:ST_TextCapsType=*	67,68
+a:ST_TextTabAlignType=*	68
+a:ST_TextAlignType=*	67,68
+a:ST_TextFontAlignType=*	67,68
+a:CT_Hyperlink/a:hlinkHover	none: only for pointing at a link with the mouse
+a:CT_Hyperlink/a:hlinkMouseOver	none: only for pointing at a link with the mouse
+a:CT_Hyperlink/a:hlinkClick	67,68
+a:CT_Hyperlink/	67,68
+a:CT_Hyperlink/@*	none: where a link leads or how it reacts to a click, never drawn
+# Main DrawingML: sound, film, animation
+a:CT_*Audio*	none: only PowerPoint's slides can hold sound, and sound has no picture
+a:CT_VideoFile/*	none: only PowerPoint's slides can hold it; Word saves a film as a picture
+a:CT_QuickTimeFile/*	none: only PowerPoint's slides can hold it; Word saves a film as a picture
+a:CT_Animation*	none: PowerPoint's steps of an animation; Word has no slide show
+a:ST_ChartBuildStep=*	none: PowerPoint's steps of an animation; Word has no slide show
+a:ST_DgmBuildStep=*	none: PowerPoint's steps of an animation; Word has no slide show
+a:ST_Animation*	none: PowerPoint's steps of an animation; Word has no slide show
+# Extension lists and extensions of every drawing schema
+a:CT_*ExtensionList/*	none: only holds extensions, each of which has an item of its own
+a:CT_*Extension/*	none: names an extension, whose content has an item of its own
+a:CT_OfficeArtExtension*/*	none: only holds extensions, each of which has an item of its own
+c:CT_*ExtensionList/*	none: only holds extensions, each of which has an item of its own
+c:CT_*Extension/*	none: names an extension, whose content has an item of its own
+cx:CT_Extension*	none: only holds extensions, each of which has an item of its own
+dgm:CT_*Extension*	none: only holds extensions, each of which has an item of its own
+am3d:CT_*Extension*	none: only holds extensions, each of which has an item of its own
+oel:*	none: only holds extensions, each of which has an item of its own
+# Office 2010 to 2022 drawing extensions
+a14:*	51
+*/a14:hidden*	none: remembers a fill, line or effect that has been switched off
+a14:CT_CameraTool/*	none: Excel's live picture of cells, which only a worksheet can hold
+a14:CT_CompatExt/*	69
+a14:CT_IsGvmlCanvas/*	56
+a14:CT_GvmlContentPart*	69
+a14:CT_NonVisualInkContentPartProperties/*	69
+a14:CT_ContentPartLocking/*	none: only limits what can be done to the object in the editor
+a14:CT_ShadowObscured/*	54
+a14:CT_UseLocalDpi/*	52
+a14:CT_TextMath/*	66,67,68
+a:CT_NonVisualDrawingProps/a14:*	69
+a:CT_NonVisualDrawingProps/a14:cNvPr@:name	none: the name shown in the selection pane
+a:CT_NonVisualDrawingProps/a14:cNvPr@:title	69
+a:CT_NonVisualDrawingProps/a14:cNvPr@:descr	69
+a:CT_NonVisualDrawingProps/a14:cNvPr@:id	69
+a:CT_NonVisualDrawingProps/a14:cNvPr@:hidden	69
+a:CT_Transform2D/a14:*	69
+com14:*	57
+comp:*	57
+pic:*	48
+a:CT_ShapeStyle/pic14:*	51
+a:CT_NonVisualDrawingProps/pic:cNvPr	48
+a:CT_NonVisualDrawingProps/pic:cNvPr@:hidden	48
+a:CT_NonVisualDrawingProps/pic:cNvPr@:id	48
+a:CT_BlipFillProperties/pic:*	48,51
+a:CT_BlipFillProperties/pic:blipFill@:dpi	52
+a:CT_ShapeProperties/pic:*	51
+sle:*	none: a slicer, which filters a table in Excel; no Word part holds one
+tsle:*	none: a timeline, which filters a table in Excel; no Word part holds one
+a15:*	none: screen size and black-and-white choice of a PowerPoint slide background, which no Word part holds
+a15:CT_NonVisualGroupProps/*	56
+a15:CT_ObjectPr/*	69
+a15:CT_SignatureLine/*	69
+a16:*	none: an identifier that lets PowerPoint and Word match an object between two versions
+a1611:*	none: where an online picture came from; the visible credit is ordinary text
+asvg:*	52
+aink:*	69
+adec:*	none: tells screen readers to skip the object
+am3d:*	69
+a:CT_*/am3d:*	69
+am3d:CT_*/am3d:*	69
+aanim:*	69
+*/a3danim:*	69
+ahyp:*	67,68
+ask:*	53
+aclsh:*	none: notes that a sensitivity label added the shape, which is drawn like any other
+aoe:*	none: the web address of online content; the page shows its saved picture
+asl:*	none: the address of a script behind a slide's web content, never drawn
+aif:*	none: the formula of a picture in an Excel cell, which no Word part holds
+thm15:*	none: names and sizes of theme variants for PowerPoint's gallery
+*/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_HSLEffect/a:*	51
+a:CT_Point3D/	54,69
+a:CT_Point3D/@*	54,69
+a:CT_SolidColorFillProperties/	67
+a:CT_RegularTextRun/*	67,68
+a:CT_Bool/a:rtl*	67,68
+a:CT_GroupShapeProperties/dsp:*	68
+a:CT_GroupShapeProperties/cdr:*	67
+a:CT_NonVisualDrawingShapeProps/cdr:*	67
+a:CT_NonVisualConnectorProperties/cdr:*	67
+a:CT_TextBody/dsp:*	68
+a:CT_TextCharacterProperties/cs:*	67
+oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_TextParagraphProperties/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_TextBodyProperties/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_FontReference/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_GroupShapeProperties/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_Connection/oac:*	none: commands sent between people editing at once, not saved in a document
+a:CT_NonVisualDrawingProps/oac:cNvPr*	none: commands sent between people editing at once, not saved in a document
+a:CT_TextBody/c:*	67
+a:CT_TextBody/cx:*	67
+a:CT_TextBody/cdr:*	67
+a:CT_TextBody/dgm:*	68
+a:CT_TextListStyle/dgm1612:*	68
+a:CT_TextBodyProperties/cs:*	67
+a:CT_NonVisualDrawingProps/cdr*:cNvPr	67
+a:CT_NonVisualDrawingProps/w14:cNvPr*	69
+# Placing objects in Word
+wp:*	49
+*/wp:*	49
+wp:CT_Inline/*	48
+wp:CT_Anchor/*@:dist?	50
+wp:CT_*/*@wp14:*Id	none: an identifier for editing together, never drawn
+wp:CT_Anchor/wp:anchor@:locked	none: only keeps the anchor in its paragraph while the object is dragged
+wp:CT_Wrap*	50
+wp:ST_WrapText=*	50
+wp:CT_EffectExtent/*	48,49,50
+a:CT_Point2D/wp:start	50
+a:CT_Point2D/wp:lineTo	50
+a:CT_Point2D/wp:simplePos	49
+a:CT_PositiveSize2D/wp:extent*	48,49
+a:CT_NonVisualDrawingProps/wp:docPr	48,49
+a:CT_NonVisualDrawingProps/wp:docPr@:id	48,49
+a:CT_NonVisualDrawingProps/wp:docPr@:hidden	48,49
+a:CT_NonVisualGraphicFrameProperties/wp:*	none: only holds editing locks
+wp14:*	49
+*/wp14:*	49
+wp15:*	none: size and code of the online player; the page shows the film's saved picture
+woe:*	none: address of online content; the page shows its saved picture
+wpg:*	56
+*/wpg:*	56
+a:CT_NonVisualDrawingProps/wpg:cNvPr	56
+a:CT_NonVisualDrawingProps/wpg:cNvPr@:id	56
+a:CT_NonVisualDrawingProps/wpg:cNvPr@:hidden	56
+a:CT_NonVisualGraphicFrameProperties/wpg:*	none: only holds editing locks
+a:CT_NonVisualGroupDrawingShapeProps/wpg:*	none: only holds editing locks
+*/wpc:*	56
+wps:*	53,55
+a:CT_*/wps:*	53
+wps:CT_TextboxInfo/*	55
+wps:CT_LinkedTextboxInformation/*	55
+a:CT_TextBodyProperties/wps:*	55
+wps:CT_WordprocessingShape/wps:wsp@:normalEastAsianFlow	55
+# Charts
+c:*	67
+*/c:*	67
+c:CT_PrintSettings/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:CT_HeaderFooter/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:CT_PageMargins/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:CT_PageSetup/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:ST_PageSetupOrientation=*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:CT_RelId/c:legacyDrawingHF	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:ST_Xstring/c:*Header	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:ST_Xstring/c:*Footer	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+c:CT_Protection/*	none: only limits what can be done to the chart in the editor
+c:CT_Boolean/c:chartObject	none: only limits what can be done to the chart in the editor
+c:CT_Boolean/c:data	none: only limits what can be done to the chart in the editor
+c:CT_Boolean/c:formatting	none: only limits what can be done to the chart in the editor
+c:CT_Boolean/c:selection	none: only limits what can be done to the chart in the editor
+c:CT_Boolean/c:userInterface	none: only limits what can be done to the chart in the editor
+c14:*	67
+*/c14:*	67
+*/c15:*	67
+*/c16:*	67
+c16:CT_ChartUniqueID/*	none: an identifier that ties a point to its format while the data is edited
+c16:CT_ChartDataPointUniqueIDMap*	none: an identifier that ties a point to its format while the data is edited
+xsd:unsignedInt/c16:ptidx	none: an identifier that ties a point to its format while the data is edited
+*/c16ac:*	67
+c16r3:*	67
+*/cdr:*	67
+cdr:*	67
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:name	none: the name shown in the selection pane
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:descr	none: alternative text for screen readers
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:title	none: alternative text for screen readers
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:id	67
+a:CT_NonVisualDrawingProps/cdr*:cNvPr@:hidden	67
+a:CT_NonVisualPictureProperties/cdr:*	none: preferRelativeResize only sets what the size dialog scales from
+a:CT_NonVisualGraphicFrameProperties/cdr:*	none: only holds editing locks
+a:CT_NonVisualGroupDrawingShapeProps/cdr:*	none: only holds editing locks
+cdr:CT_*@:macro	none: the macro a click starts in Excel
+cdr:CT_*@:fPublished	none: whether Excel shows the object on its web pages
+cdr:CT_*@:fLocksText	none: only stops the text from being edited
+*/cdr14:*	67,69
+a14:CT_NonVisualInkContentPartProperties/cdr14:*	67,69
+cdr14:CT_*@:macro	none: the macro a click starts in Excel
+cdr14:CT_*@:fPublished	none: whether Excel shows the object on its web pages
+cs:*	67
+*/cs:*	67
+a:CT_TextCharacterProperties/cs:defRPr@:dirty	none: remembers that the text needs a spelling check
+a:CT_TextCharacterProperties/cs:defRPr@:err	none: remembers a spelling mistake, whose wavy line is never printed
+a:CT_TextCharacterProperties/cs:defRPr@:noProof	none: only switches off the spelling check
+a:CT_TextCharacterProperties/cs:defRPr@:smtClean	none: remembers that smart tags were checked
+a:CT_TextCharacterProperties/cs:defRPr@:smtId	none: number of a smart tag, never drawn
+a:CT_TextCharacterProperties/cs:defRPr@:bmk	none: the name of a link target, never drawn
+cx:*	67
+*/cx:*	67
+xsd:unsignedInt/cx:openxmlsdk_*	none: a stand-in name made up by Microsoft's Open XML SDK, not in any file
+cx:CT_PrintSettings/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+cx:CT_HeaderFooter/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+cx:CT_PageMargins/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+cx:CT_PageSetup/*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+cx:ST_PageOrientation=*	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+xsd:string/cx:*Header	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+xsd:string/cx:*Footer	none: Excel's page setup for printing a chart by itself; Word prints the chart on its own page
+# SmartArt
+dgm:*	68
+*/dgm:*	68
+*/dsp:*	68
+dsp:*	68
+*/dgm14:*	68
+dgm1611:*	68
+*/dgm1612:*	68
+dgm:CT_*Header*	none: an entry of the SmartArt gallery, which no drawing uses
+dgm:CT_*Name/*	none: a name shown in the SmartArt gallery
+dgm:CT_*Description/*	none: a description shown in the SmartArt gallery
+dgm:CT_*Categor*	none: a group of the SmartArt gallery
+dgm:CT_SampleData*	none: example content for the preview in the SmartArt gallery
+a:CT_NonVisualDrawingProps/d*:cNvPr@:name	none: the name shown in the selection pane
+a:CT_NonVisualDrawingProps/d*:cNvPr@:title	none: alternative text for screen readers
+a:CT_NonVisualDrawingProps/d*:cNvPr@:descr	none: alternative text for screen readers
+a:CT_NonVisualDrawingProps/d*:cNvPr@:id	68
+a:CT_NonVisualDrawingProps/d*:cNvPr@:hidden	68
+a:CT_NonVisualDrawingProps/d*:cNvPr	68
+a:CT_NonVisualDrawingShapeProps/dsp:*	68
+a:CT_NonVisualGroupDrawingShapeProps/dsp:*	none: only holds editing locks
+# Equations
+m:*	66
+# Old drawings (VML)
+v:*	57
+v:ST_*	57
+v:CT_*@:class	none: names a web style sheet class, which Word doesn't read
+v:CT_*@:href	none: where a click leads, never drawn
+v:CT_*@:target	none: where a click leads, never drawn
+v:CT_*@:title	none: the tip shown when pointing at the shape
+v:CT_*@o:title	none: the original name of a picture file, never drawn
+v:CT_*@:alt	52
+v:CT_*@o:spid	none: an identifier of the shape, never drawn
+v:CT_*@o:regroupid	none: remembers which shapes were once grouped
+v:CT_*@o:doubleclicknotify	none: what a double click does
+v:CT_*@o:button	none: whether the shape reacts to a click
+v:CT_*@o:detectmouseclick	none: whether the shape reacts to a click
+v:CT_*@o:gfxdata	49,50,53,57
+v:CT_*@:equationxml	66
+v:CT_*@:style	48,49,50,55,57
+v:CT_*@:wrapcoords	50,57
+v:CT_*@o:allow*	49,57
+v:CT_*@o:ole*	57,69
+v:CT_ImageData/*	51,57
+v:CT_ImageData/v:imagedata@r:id	52,57
+v:CT_ImageData/v:imagedata@r:href	52,57
+v:CT_ImageData/v:imagedata@o:title	none: the original name of a picture file, never drawn
+v:CT_ImageData/v:imagedata@o:detectmouseclick	none: whether the shape reacts to a click
+v:CT_Background/*	43,57
+v:CT_Textbox/*	55,57
+v:CT_Textbox/v:textbox@o:singleclick	none: how a click reaches the text, and Office ignores it
+v:CT_Textbox/v:textbox@:style	55,57
+v:CT_*@r:id	52,57
+o:*	57
+o:CT_IdMap/*	none: numbers set aside for shape identifiers, never drawn
+o:CT_ShapeLayout/*	none: only holds lists for the editor; the rules inside have items of their own
+o:CT_RegroupTable/*	none: remembers which shapes were once grouped
+o:CT_Entry/*	none: remembers which shapes were once grouped
+o:CT_ColorM*	none: colours offered in the colour picker
+o:CT_Lock/*	none: only limits what can be done to the shape in the editor
+o:CT_Complex/*	none: an empty mark without any setting of its own
+o:CT_ShapeDefaults/o:shapedefaults@:spidmax	none: the next free identifier for a shape
+o:CT_Ink/*	69
+o:CT_SignatureLine/*	69
+o:CT_OLEObject/*	69
+o:ST_OLE*	69
+xsd:string/o:FieldCodes	69
+w10:*	50,57
+w10:CT_Border*	48,57
+w10:ST_BorderType=*	48,57
+w10:CT_AnchorLock/*	none: only keeps the anchor in its paragraph while the object is dragged
+w10:ST_*Anchor=*	49,57
+w10:CT_Wrap/w10:wrap@:anchor?	49,57
+# Controls and ink
+ax:*	69
+ax:CT_Ocx/ax:ocx@ax:license	none: the licence key of a control, never drawn
+*/ax:*	69
+inkml:*	69
+inkml:CT_Annotation*	none: a note about the ink for other programs, never drawn
+inkml:CT_Latency/*	none: how slow the pen device was
+inkml:CT_Timestamp/*	none: when the ink was written
+emma:*	none: what handwriting recognition read out of the ink; only the strokes are drawn
+msink:*	none: what handwriting recognition made of the ink's layout; only the strokes are drawn
+# Objects in WordprocessingML
+w:CT_Drawing/w:drawing	48,49,53,55,56,57,67,68,69
+w:CT_Picture/*	48,55,57
+w:CT_Picture/w:pict@w14:anchorId	none: an identifier for editing together, never drawn
+w:CT_Rel/w:movie	57
+w:CT_Object/*	69
+w:CT_Object/w:object@w14:anchorId	none: an identifier for editing together, never drawn
+w:CT_Object?*/*	69
+w:CT_Control/*	69
+w:CT_MathCtrl*	61,66
+w:CT_OnOff/w:oMath	66
+w:CT_TxbxContent/*	55
+w:CT_ShapeDefaults/*	57
+w:CT_OnOff/w:doNotAutoCompressPictures	52
+w:CT_TwipsMeasure/w:drawingGrid*	none: the grid that objects snap to while they are dragged
