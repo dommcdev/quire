@@ -4953,7 +4953,7 @@ impl<'a> Paginator<'a> {
             self.note_reserve = reserve.clone();
             self.note_areas = Vec::new();
             self.note_trial = true;
-            self.note_reject = false;
+            self.note_reject = rejecting;
             if let Some(&kept) = reserve.get(first_page) {
                 self.footnote_h = self.footnote_h.max(kept);
             }
@@ -5002,7 +5002,7 @@ impl<'a> Paginator<'a> {
                 let mut kept = reserve.clone();
                 kept.resize(areas.len(), 0.0);
                 for (k, area) in areas.iter().enumerate() {
-                    kept[k] = if k < reserve.len() { kept[k].max(*area) } else { *area };
+                    kept[k] = if k < reserve.len() { kept[k].min(*area) } else { *area };
                 }
                 reserve = kept;
                 rejecting = true;

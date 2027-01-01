@@ -9,6 +9,7 @@ mod field_advance;
 mod html_autospacing;
 mod inline_pictures;
 mod kerning_across_runs;
+mod note_columns;
 mod note_separator;
 mod numbering_tabs;
 mod old_kern_tables;
