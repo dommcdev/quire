@@ -1231,16 +1231,19 @@ impl<'a> Printer<'a> {
         if !whole && matches!(align, Align::Center | Align::Right) && line.beside.is_empty() && geom.fill == 1.0 && !geom.bidi
             && pl.label.as_ref().is_none_or(|(label, _)| label.text.is_empty())
             && (range.start..shown).all(|k| out.placed[k - range.start] || matches!(cl[k].kind, Kind::Tab | Kind::Object(_)))
-            && let (Some(first), Some(last)) = (out.glyphs.first(), out.glyphs.last())
+            && let Some(first) = out.glyphs.first()
             && (range.start..first.cluster as usize).all(|k| cl[k].kind == Kind::Tab)
-            && last.cluster as usize + 1 == shown
+            && let Some(shift) = {
+                let start = first.x - dots(from_points(pl.xs[first.cluster as usize] - pl.xs[range.start]));
+                let ends = [out.glyphs.iter().rev().find(|g| cl[g.cluster as usize].kind != Kind::Space), out.glyphs.last()];
+                // Only the rounding differs: where it's more, the layout counted spaces at the end or
+                // squeezed marks there.
+                ends.into_iter().flatten().filter(|last| (last.cluster as usize + 1..shown).all(|k| cl[k].kind == Kind::Space)).map(|last| {
+                    let total = last.x + last.advance - start;
+                    (if align == Align::Center { left + (right - left - total).div_euclid(2) } else { right - total }) - start
+                }).find(|shift| shift.abs() <= 2)
+            }
         {
-            let start = first.x - dots(from_points(pl.xs[first.cluster as usize] - pl.xs[range.start]));
-            let total = last.x + last.advance - start;
-            let shift = match align {
-                Align::Center => left + (right - left - total).div_euclid(2),
-                _ => right - total,
-            } - start;
             for g in &mut out.glyphs {
                 g.x += shift;
             }
