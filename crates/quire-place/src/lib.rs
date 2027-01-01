@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn operations_are_cut_by_length_and_at_hyphens() {
         let cut = |text: &str, line, runs: &[usize]| {
-            pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true)
+            pdf::operations(&text.chars().collect::<Vec<_>>(), line, runs, true, |_| false)
         };
         assert_eq!(cut("a well-known b - c", 0..18, &[0, 13]), [0, 6, 7, 13, 15, 16, 17]);
         assert_eq!(cut("a -- b", 0..6, &[0]), [0, 2, 4, 5]);
@@ -643,6 +643,9 @@ mod tests {
         // Word's separator probes split consecutive backslashes and trademark signs,
         // and the following space, but leave forward slashes in their text.
         assert_eq!(cut(r"a\\ b/c™™d", 0..10, &[0]), [0, 1, 2, 3, 4, 7, 8, 9]);
+        // Every space stands alone in text with a border.
+        let text: Vec<char> = "a few  words".chars().collect();
+        assert_eq!(pdf::operations(&text, 0..12, &[0], true, |i| i > 1), [0, 5, 7]);
         // Before mode 15, a line that starts at character 511 counts as a run's start.
         assert!(pdf::restarts(0, 511) && pdf::restarts(511, 1022) && !pdf::restarts(0, 512) && !pdf::restarts(0, 0));
     }

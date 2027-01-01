@@ -174,6 +174,8 @@ pub struct DrawStyle {
     /// Character border (`w:bdr`) boxed around the text.
     pub border: Option<Border>,
     pub border_shadow: bool,
+    /// Whether its border is set at all: `none` with a frame draws nothing, but still isn't Word's default.
+    pub framed: bool,
     /// Marks over or under the letters (`w:em`).
     pub emphasis: Emphasis,
     /// Circles over the letters come from the theme's Korean font, which has them higher.
@@ -990,6 +992,7 @@ impl Shaper {
             leader_adv: [size * 0.28, size * 0.33, size * 0.55, size * 0.28],
             border: c.border.filter(|b| b.style != BorderStyle::None),
             border_shadow: c.border_shadow == Some(true),
+            framed: c.border_frame == Some(true) || c.border.is_some_and(|b| b.style != BorderStyle::None),
             emphasis: c.emphasis.unwrap_or_default(),
             high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
             upright: false,

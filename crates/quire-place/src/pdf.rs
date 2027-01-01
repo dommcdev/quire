@@ -231,12 +231,14 @@ pub fn font_size(em: i32) -> f32 {
 /// characters. Each one's numbers are rounded afresh, so the cuts matter for exact output.
 ///
 /// `runs` holds where the paragraph's runs start, neighbours of the same formatting joined, and the
-/// lines that [`restarts`] says count as one. `mode15` is Word's compatibility mode.
+/// lines that [`restarts`] says count as one. `mode15` is Word's compatibility mode. `framed` says
+/// whether a character's text has a border.
 pub fn operations(
     paragraph: &[char],
     line: Range<usize>,
     runs: &[usize],
     mode15: bool,
+    framed: impl Fn(usize) -> bool,
 ) -> Vec<usize> {
     let mut starts = Vec::new();
     let (mut run, mut part) = (0, line.start);
@@ -258,7 +260,8 @@ pub fn operations(
             }
         }
         // Word prints a group of identical dashes or no-break spaces by itself. Only PDF rounding
-        // restarts here; the printer's advance correction still runs across the whole line.
+        // restarts here; the printer's advance correction still runs across the whole line. Spaces of
+        // text with a border are printed so too (951 of 951 in real documents; 4 of 5,600 in others).
         if c == '\u{AD}' {
             starts.push(i + 1);
         } else if matches!(c, '\\' | '™') {
@@ -266,7 +269,7 @@ pub fn operations(
             starts.push(i);
             part = i + 1;
             starts.push(part);
-        } else if matches!(c, '-' | '\u{2011}' | '–' | '—' | '\u{A0}' | '\u{2002}') {
+        } else if matches!(c, '-' | '\u{2011}' | '–' | '—' | '\u{A0}' | '\u{2002}') || c == ' ' && framed(i) {
             if i == line.start || paragraph[i - 1] != c {
                 starts.push(i);
             }

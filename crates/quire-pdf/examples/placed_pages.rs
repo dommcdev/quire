@@ -93,7 +93,7 @@ fn main() {
             let at = (dots(margin) + shift, shape.baseline(top, space));
             let chars: Vec<char> = paragraph.chars().collect();
             let first = paragraph[..begin].chars().count();
-            let mut cuts = pdf::operations(&chars, first..first + placed.len(), &[0], true);
+            let mut cuts = pdf::operations(&chars, first..first + placed.len(), &[0], true, |_| false);
             cuts.push(first + placed.len());
             let mut x = at.0;
             for cut in cuts.windows(2) {
