@@ -371,6 +371,12 @@ impl CellShade {
 pub struct RuleGrid {
     pub offset: f32,
     pub float: Option<RuleFloat>,
+    /// A nested table, or a floating one with no measured float rule: its
+    /// column boundaries round where they fall on the page, not from the
+    /// table's own left edge, so a horizontal bar ends at the side stroke
+    /// below it instead of a dot short of it (`table-style-conf-nested`,
+    /// `fdo76741`).
+    pub absolute: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -381,6 +387,9 @@ pub enum RuleFloat {
 
 impl RuleGrid {
     fn column(self, x: f32, delta: f32) -> i32 {
+        if self.absolute {
+            return dot(x + delta);
+        }
         let origin = x - self.offset;
         let (anchor, inset) = match self.float {
             // Explicit page positions round to the nearest dot, the lower one

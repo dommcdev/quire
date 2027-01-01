@@ -21,6 +21,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             corner: true,
         },
@@ -33,6 +34,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             left: 0.5,
             right: 0.5,
@@ -50,6 +52,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 120.25,
                 float: None,
+                absolute: false,
             },
             corner: false,
         },
@@ -62,6 +65,7 @@ fn single_borders_on_letter() {
             columns: RuleGrid {
                 offset: 0.25,
                 float: None,
+                absolute: false,
             },
             top: 0.5,
             bottom: 0.0,
@@ -373,6 +377,7 @@ fn side_stroke_meets_the_closing_bar() {
         columns: RuleGrid {
             offset: 0.25,
             float: None,
+            absolute: false,
         },
     }
     .bars(72.0, 343.008, 0.5, 0.5, Rgb::BLACK, |bar| rects.push(bar.edges));
