@@ -740,3 +740,24 @@ fn vertical_starts_in_the_whole_strip_and_its_square_is_painted_again_where_the_
     assert!(bars.iter().any(|e| e[0] == 600 && e[2] == 869), "{bars:?}");
     assert!(!bars.iter().any(|e| e[0] == 600 && e[2] > 850 && e[2] < 869 && e[3] - e[2] > 19), "{bars:?}");
 }
+
+#[test]
+fn nested_anchor_rounds_to_the_even_dot_from_halfway() {
+    // A nested table's anchor at 1530 twips is 637.5 dots and Word
+    // rounds it up to the even dot (`1d566de30c17`); at 1542 twips it
+    // is 642.5 dots and rounds down to the even dot
+    // (`lrnested15n11`).
+    let mut rects = Vec::new();
+    for x in [76.5, 77.1] {
+        Rule::Down {
+            columns: RuleGrid { offset: 0.25, float: None, absolute: false, nested: true },
+            top: 0.5,
+            bottom: 0.0,
+            corner: false,
+            junction: 0.0,
+        }
+        .bars(x, 72.0, 0.5, 15.5, Rgb::BLACK, |bar| rects.push(bar.edges));
+    }
+    assert_eq!(rects[0][0], 636);
+    assert_eq!(rects[2][0], 640);
+}
