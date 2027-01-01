@@ -2425,9 +2425,16 @@ fn layout_table_inner(
                                     let (left_bar, right_bar) = bars_at(boundary);
                                     // No square at the top-left corner
                                     // where the first cell's top is
-                                    // missing (probe `tj-a9`); the
+                                    // missing and the strip and side
+                                    // are under a point thick (probe
+                                    // `tj-a9`, sizes 4 and 6; at sizes
+                                    // 8 and 12 Word paints it, as in
+                                    // `jr15nil11` and `jr15nil12`); the
                                     // vertical starts below the strip.
-                                    if !(ri == 0 && boundary == 0 && right_bar.is_none()) {
+                                    // The top-right corner always has
+                                    // its square (`jr15cellall0`).
+                                    if !(ri == 0 && boundary == 0 && right_bar.is_none()
+                                        && strip_tops[ri] < 1.0 && w < 1.0) {
                                     let junction = [left_bar, right_bar].into_iter().flatten().fold(f32::INFINITY, f32::min);
                                     let join = Item::Line { x, y, w, h: top, color, style: Rule::Join {
                                         columns,
