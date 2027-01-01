@@ -140,6 +140,48 @@ pub(crate) fn draw_cut(s: &mut Surface, page: &Page, height: f32, run: Run<'_>, 
     }
 }
 
+/// Draws `run` in the space it's laid out in (turned text, before its turn is applied): its letters
+/// take whole dots from `at`, in points, as Word's turned letters do (their advances in its PDFs
+/// are whole dots from the line's start, in cells, frames and shapes alike).
+pub(crate) fn draw_local(s: &mut Surface, run: &Run, at: [f32; 2]) {
+    let number = |v: String| v.parse::<f32>().unwrap_or_default();
+    let (widths, advances): (Vec<_>, Vec<_>) = run.glyphs.iter().map(|g| (g.width, g.advance)).unzip();
+    let size = run.em as f32 * 0.12;
+    let mut adjust = Vec::new();
+    let spacing = number(pdf::number(pdf::text_op_by(&widths, |k| pdf::points_f32(advances[k]) / run.scale, size, &mut adjust).into(), 3));
+    let glyphs: Vec<Out> = run
+        .glyphs
+        .iter()
+        .zip(adjust)
+        .map(|(g, adjustment)| Out {
+            id: GlyphId::new(g.id),
+            text: g.text.clone(),
+            advance: g.advance as f32 / run.em as f32 / run.scale,
+            numbers: Placed { adjustment, spacing },
+        })
+        .collect();
+    if run.embolden {
+        s.set_stroke(Some(Stroke { paint: run.paint.paint.clone(), opacity: run.paint.opacity, width: size / 35.0, ..Default::default() }));
+    }
+    // Placed glyphs are written in PDF's own directions: flip about the baseline, as `draw` does
+    // about the page's bottom, so they stand upright in the space they're laid out in.
+    s.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 2.0 * at[1]));
+    if run.scale == 1.0 && run.skew == 0.0 {
+        s.draw_glyphs(Point::from_xy(at[0], at[1]), &glyphs, run.font.clone(), run.text, size, false);
+    } else {
+        s.push_transform(&Transform::from_translate(at[0], at[1]));
+        let k = run.skew.to_radians().tan();
+        s.push_transform(&Transform::from_row(run.scale, 0.0, k, 1.0, 0.0, 0.0));
+        s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, run.font.clone(), run.text, size, false);
+        s.pop();
+        s.pop();
+    }
+    s.pop();
+    if run.embolden {
+        s.set_stroke(None);
+    }
+}
+
 /// Draws text of one font and size at `at` of a space that has PDF's directions, in its points: each glyph
 /// with its id, text, width as in [`PlacedGlyph`] and advance.
 pub(crate) fn draw_free(s: &mut Surface, font: &Font, size: f32, at: [f32; 2], text: &str, glyphs: &[(u32, Range<usize>, i32, f32)]) {

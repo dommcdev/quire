@@ -594,7 +594,9 @@ impl Ctx<'_> {
 
     /// The letters of `line` from cluster `from` on that look the same and follow each other. Returns
     /// the cluster after them.
-    fn placed_letters(&mut self, s: &mut Surface, pp: &ParaPlace, line: &PrintedLine, chars: &Chars, from: usize, baseline: i32) -> usize {
+    /// `turned`: where the line's start and baseline stand in its own space, in points, when the
+    /// text is turned: its letters take whole dots from there, not from the page's corner.
+    fn placed_letters(&mut self, s: &mut Surface, pp: &ParaPlace, line: &PrintedLine, chars: &Chars, from: usize, baseline: i32, turned: Option<[f32; 2]>) -> usize {
         let sh = &pp.layout.shaped;
         let cl = &sh.clusters;
         let style = cl[from].style;
@@ -652,7 +654,10 @@ impl Ctx<'_> {
         let shift = st.rise();
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
             let run = placed::Run { font: &font, em: st.em(), scale: st.printed_scale(), effects: st.fx.modern || self.grouped, at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]], skew: sh.fonts[last.font as usize].skew, embolden: sh.fonts[last.font as usize].embolden && !st.metrics.is_some_and(quire_model::symbols::is_symbol_font), paint: fill.clone() };
-            placed::draw(s, &self.page.0, self.page.1, &run);
+            match turned {
+                Some([dx, dy]) => placed::draw_local(s, &run, [dots_to_points(run.at.0) + dx, dy - shift as f32 * 0.12]),
+                None => placed::draw(s, &self.page.0, self.page.1, &run),
+            }
         }
         end
     }
@@ -936,13 +941,22 @@ impl Ctx<'_> {
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
         let pl = pp.layout.clone();
         let sh = &pl.shaped;
-        let mut printer = (!self.turned).then(|| (Printer::new(&pl), Chars::new(pp)));
+        let mut printer = Some((Printer::new(&pl), Chars::new(pp)));
+        // Turned text's first line stands where its box puts it; the lines after it are whole
+        // dots apart, as its letters are whole dots along the line (measured in Word's PDFs of
+        // turned cells, frames and shapes: line spacing and letter advances are whole dots
+        // from the first line and the line's start, wherever those stand).
+        let mut turned_first: Option<(f32, f32)> = None;
         for li in pp.lines.clone() {
             let li = li as usize;
             let line = &pl.lines[li];
-            // (Turned text has no whole dots of its own to stand on.)
             let exact = pp.line_top(li) + line.baseline;
-            let baseline = if self.turned { exact } else { pp.baseline(li) };
+            let baseline = if self.turned {
+                let (first_exact, first_dot) = *turned_first.get_or_insert((exact, pp.baseline(li)));
+                first_exact + (pp.baseline(li) - first_dot)
+            } else {
+                pp.baseline(li)
+            };
             if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
@@ -972,8 +986,11 @@ impl Ctx<'_> {
                 }
             }
             let printed = printer.as_mut().map(|(p, _)| p.line(li));
-            let marked = printed.as_ref().map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
-            if let Some(p) = &printed {
+            // Its highlights and underlines aren't on the page's dots yet: they keep their exact
+            // places, so only its letters use the printed line.
+            let bars = if self.turned { None } else { printed.as_ref() };
+            let marked = bars.map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
+            if let Some(p) = bars {
                 pp.highlights(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
                 pp.shadings(li, p).into_iter().for_each(|b| self.table_bar(s, b));
             }
@@ -1009,7 +1026,7 @@ impl Ctx<'_> {
                 let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
                 if let Some(c) = st.highlight
                     && (!marked || st.shaded)
-                    && !printed.as_ref().is_some_and(|p| pp.printed_shading(p, f).is_some())
+                    && !bars.is_some_and(|p| pp.printed_shading(p, f).is_some())
                     && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
                 {
                     shade_rect(s, pp.x + x, baseline + y, w, h, c, st.shade_pattern);
@@ -1019,8 +1036,14 @@ impl Ctx<'_> {
                 if let (Some(p), Some((_, chars))) = (&printed, &printer)
                     && p.is_placed(own.clone())
                 {
+                    // Turned letters are whole dots from where the line starts, which stands
+                    // where its box puts it.
+                    let turned = self.turned.then(|| {
+                        let start = p.glyphs.iter().find(|g| g.cluster as usize >= own.start).map_or(0, |g| pp.edge() + g.x);
+                        [pp.x + f.x - dots_to_points(start), baseline]
+                    });
                     while drawn.max(own.start) < own.end {
-                        drawn = self.placed_letters(s, pp, p, chars, drawn.max(own.start), to_dots(baseline));
+                        drawn = self.placed_letters(s, pp, p, chars, drawn.max(own.start), to_dots(baseline), turned);
                     }
                 } else {
                     self.text_across(s, &t, st, x, baseline, across);
@@ -1054,7 +1077,7 @@ impl Ctx<'_> {
                     self.strike(s, st, x, f.w, baseline);
                 }
             }
-            if let Some(p) = &printed {
+            if let Some(p) = bars {
                 pp.rules(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
             }
         }
