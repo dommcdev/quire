@@ -420,7 +420,7 @@ fn printed_letters(pl: &Arc<ParaLayout>, li: usize, k: f32) -> Rc<[(Glyphs, f32)
                 let (data, id) = font.data.data.clone().into_raw_parts();
                 let glyphs = same.iter().map(|g| (g.id, dots_to_points(g.x), 0.0));
                 let glyphs = Glyphs::new(ExternalFont::from_raw_parts(data, id), font.data.index, dots_to_points(st.em()), font.embolden, 0.0, glyphs, k, fill_color(st));
-                (glyphs, whole_dots(st.shift) + rise(&same[0]))
+                (glyphs, dots_to_points(st.rise()) + rise(&same[0]))
             }).collect()
         }).clone()
     })

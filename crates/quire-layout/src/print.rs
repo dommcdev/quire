@@ -127,6 +127,13 @@ impl DrawStyle {
         })
     }
 
+    /// How far its text is raised, in whole dots. Half a dot rounds away from the line: a subscript
+    /// lowered by 1.5 pt is 13 dots down (Word's 1,376 Trebuchet MS scripts).
+    pub fn rise(&self) -> i32 {
+        let up = dots(from_points(self.shift.abs()));
+        if self.shift < 0.0 { -up } else { up }
+    }
+
     /// Whether `text` standing by itself is printed by the measured rules.
     pub fn prints(&self, text: &str) -> bool {
         !text.is_empty() && (text.chars().all(measured) && self.printable()
@@ -689,7 +696,7 @@ impl ParaPlace {
         let struck = |k: usize| {
             let st = style(k);
             let bars = (marked[k - line.first] && (st.strike || st.dstrike)).then(|| st.strike_bars())??;
-            Some((bars, dots(from_points(st.shift)) + rise_of(k), st.color))
+            Some((bars, st.rise() + rise_of(k), st.color))
         };
         for (r, (bars, shift, c)) in alike(line.first, shown, struck) {
             out.extend(bars.iter().map(|b| self.bar(line, &r, baseline - shift + b.top, baseline - shift + b.top + b.height, c)));
