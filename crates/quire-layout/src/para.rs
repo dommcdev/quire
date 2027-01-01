@@ -1607,6 +1607,20 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         add += wider;
                     }
                     seg_right += whole_units(add);
+                } else if spaces + gaps == 0 && idx > 0 && free > 0 && !geom.legacy && content_end > s_start && !(geom.east_asian && (after_tab..content_end).any(wide)) {
+                    // From Word 2013, a justified part of a line after an object, with no
+                    // space to stretch, stands at its right edge, or centred between two
+                    // objects; the first part stands at its left edge, and before Word 2013
+                    // every part does (measured in Word: single words right of a frame end
+                    // on the column's edge, and single words between two frames are centred
+                    // in the gap, in justified text in mode 15 and in columns; a single word
+                    // right of a picture in a document with no compatibility mode stays at
+                    // the left edge).
+                    let shift = if idx + 1 == seg_ranges.len() { free } else { free / 2 };
+                    for k in s_start..s_end {
+                        xs[k] += shift;
+                    }
+                    seg_right += shift;
                 } else if spaces + gaps > 0 {
                     // In Word 2013+ unequal spaces shrink in proportion to their
                     // widths. They grow the same way up to half their width,
