@@ -576,7 +576,12 @@ impl Ctx<'_> {
                 let text = if k == cl.len() {
                     b - a..text.len()
                 } else {
-                    let next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
+                    let mut next = glyphs.get(i + 1).map_or(end, |g| (g.cluster as usize).min(end));
+                    // Marks of no width aren't text of the letter before them: with them it would be
+                    // drawn by itself, wherever it stands in the document.
+                    while next > k + 1 && cl[next - 1].adv == 0.0 {
+                        next -= 1;
+                    }
                     cl[k].start as usize - a..cl[next - 1].end as usize - a
                 };
                 // (A damaged font may lack the glyph it names.)

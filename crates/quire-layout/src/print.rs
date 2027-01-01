@@ -756,7 +756,9 @@ impl<'a> Printer<'a> {
                 _ => false,
             };
             let nothing = st.hidden || ch == '\u{AD}' || matches!(c.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
-            if nothing && c.adv == 0.0 {
+            // The rounding goes on across the mark of a comment or an index entry too (measured in Word).
+            let mark = matches!(c.kind, Kind::Object(_)) && !is_picture;
+            if (nothing || mark) && c.adv == 0.0 && pl.advs[k] == 0.0 {
                 if !is_picture {
                     pictures_ok = false;
                 }
