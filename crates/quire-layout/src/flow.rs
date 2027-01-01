@@ -788,12 +788,19 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
     } else {
         (dot(left), dot(left + w))
     };
-    let mut left_inner = l_dot - room(b.left) - gap(b.left);
+    let left_inner = l_dot - room(b.left) - gap(b.left);
     let mut right_inner = r_dot + room(b.right) + gap(b.right);
+    // Shading fills the border space on the top, right and bottom, but not on the left
+    // unless there is a right border too: with only a left border (or left with top or
+    // bottom) it stops the side room from the text however wide the space, and the
+    // border stands outside it; with both side borders it fills both spaces (printed
+    // para-shade-gap.docx, para-shade-gap2.docx, para-shade-gap-allfour.docx and
+    // para-shade-gap-sides.docx, spaces 0-31, mode 11 and 15 alike).
+    let mut shade_left = if r.is_some() { left_inner } else { l_dot - room(b.left) };
     if let Some(h_space) = framed {
         // The frame's horizontal space clips a borderless side's room (measured in Word).
         if takes_room(b.left).is_none() {
-            left_inner = left_inner.max(dot(x - h_space));
+            shade_left = shade_left.max(dot(x - h_space));
         }
         if takes_room(b.right).is_none() {
             right_inner = right_inner.min(dot(x + pl.width + h_space));
@@ -804,8 +811,8 @@ fn decor_box(pl: &ParaLayout, lines: std::ops::Range<usize>, beside: (f32, f32),
         let top_dot = if first && !join.joined { text_top - gap(top_line) } else { text_top };
         let shade_bottom = if last { text_bottom + gap(bottom_line) } else { text_bottom };
         let mut rect = |from: i32, to: i32| {
-            if to > from && right_inner > left_inner {
-                out.push(Item::grid_shading(to_pt(left_inner), to_pt(from), to_pt(right_inner - left_inner), to_pt(to - from), c, g.shade_pattern));
+            if to > from && right_inner > shade_left {
+                out.push(Item::grid_shading(to_pt(shade_left), to_pt(from), to_pt(right_inner - shade_left), to_pt(to - from), c, g.shade_pattern));
             }
         };
         if join.joined {
