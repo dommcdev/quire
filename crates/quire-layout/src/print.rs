@@ -25,6 +25,12 @@ fn wide(c: char) -> bool {
     matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{FF01}'..='\u{FF60}')
 }
 
+/// Arrows, boxes, check marks and other symbols, often from another font than the text around them: a
+/// letter of the line like any other, whose rounding goes on across it.
+fn symbol(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2BFF}')
+}
+
 /// Points in twips. Nearly always whole, but layout has them in 1/4096 pt: 18 twips are 7.5 dots, and a bit
 /// less would round down.
 fn twips(points: f32) -> f64 {
@@ -150,8 +156,8 @@ impl DrawStyle {
 
     /// Whether `text` standing by itself is printed by the measured rules.
     pub fn prints(&self, text: &str) -> bool {
-        !text.is_empty() && (text.chars().all(measured) && self.printable()
-            || text.chars().all(wide) && self.prints_wide()
+        !text.is_empty() && (text.chars().all(|c| measured(c) || symbol(c)) && self.printable()
+            || text.chars().all(|c| wide(c) || symbol(c)) && self.prints_wide()
             || text.chars().count() == 1 && self.in_symbol_font() && self.plain())
     }
 
@@ -851,9 +857,9 @@ impl<'a> Printer<'a> {
                 continue;
             }
             let glyphs = &sh.glyphs[from..found];
-            let is_wide = wide(ch) && st.prints_wide() && geom.char_space == 0.0;
+            let is_wide = (wide(ch) || symbol(ch)) && st.prints_wide() && geom.char_space == 0.0;
             let own = matches!(c.kind, Kind::Text | Kind::Space)
-                && (self.printable[c.style as usize] && measured(ch) || self.symbols[c.style as usize] || is_wide)
+                && (self.printable[c.style as usize] && (measured(ch) || symbol(ch)) || self.symbols[c.style as usize] || is_wide)
                 && c.adv > 0.0
                 && match glyphs {
                     [g, rest @ ..] => rest.is_empty() && !g.moved || sh.text[c.start as usize..c.end as usize].chars().count() == 1 && self.whole_glyph(g.font, ch).is_some(),
