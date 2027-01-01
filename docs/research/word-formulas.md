@@ -44,3 +44,10 @@ unless hidden, whether or not there is an operand. At 12 pt in probes
 98.3/95.9/88.7 pt; the empty slots add 9.48 pt above and below at 12 pt,
 as already measured for an empty operand. Not checked: integrals and
 limits beside the operator in text.
+
+## One-row matrices
+
+A one-row matrix is centred on the math axis like a taller one. In probes
+`delim-par/brk/brc/bar-1row` at 12 pt, Word's digits sit 1.08 pt below the
+fence baseline; sitting the row on the baseline put them 0.48 pt high.
+Not checked: one-row equation arrays without fences.

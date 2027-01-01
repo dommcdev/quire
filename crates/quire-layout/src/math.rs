@@ -1623,22 +1623,21 @@ impl MathCx<'_> {
         }
         // Matrix columns sit an em apart (measured in Word from 8 to 28 pt).
         let col_gap = size;
-        let (bases, mut first_top, mut last_bot) = self.row_bases(&rows, size);
+        let (bases, first_top, last_bot) = self.row_bases(&rows, size);
         let span = bases.last().copied().unwrap_or(0.0);
         let y0 = centred(first_top, span, last_bot, size);
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
         let mut b = MathBox { w, asc: -y0 + first_top, desc: y0 + span + last_bot, ..Default::default() };
         if rows.len() == 1 {
-            // Single-row matrix/eqArr sits on the paragraph baseline without vertical shift, in the
-            // middle of the line it's at least as tall as (measured in Word).
+            // A single row is centred on the axis like several: Word's one-row matrix
+            // at 12 pt has its digits 1.08 pt below the fence baseline (probes
+            // `delim-*-1row`), where sitting on the baseline put them 0.48 pt high.
             let extra = (size * (LINE.0 + LINE.1) - first_top - last_bot).max(0.0) / 2.0;
-            first_top += extra;
-            last_bot += extra;
-            (b.asc, b.desc) = (first_top, last_bot);
+            (b.asc, b.desc) = (first_top + extra - y0, last_bot + extra + y0);
             let mut x = 0.0;
             for (i, c) in rows.into_iter().next().unwrap().into_iter().enumerate() {
                 let dx = (col_w[i] - c.w) / 2.0;
-                b.add(c, x + dx, 0.0);
+                b.add(c, x + dx, y0);
                 x += col_w[i] + col_gap;
             }
             return b;
