@@ -1973,19 +1973,14 @@ fn floating_images(
             (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
         placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2] - less, y1: y + h + pad[3] - less, allow_overlap: a.allow_overlap, wrapped });
-        // Wrapping uses the raw offset, while the object is drawn at whole twips (measured in Word,
-        // as in header/footer banner pictures).
-        let raw_off_x = if a.align_x.is_none() && a.pct_x.is_none() && a.rel_size[0].is_none() {
-            units::emu_to_pt(a.x) - ((a.x / 635) as f32) / 20.0
-        } else {
-            0.0
-        };
+        // Down the page, square wrapping uses the raw offset still, while the object is drawn at whole
+        // twips.
         let raw_off_y = if a.align_y.is_none() && a.pct_y.is_none() && a.rel_size[1].is_none() {
             units::emu_to_pt(a.y) - ((a.y / 635) as f32) / 20.0
         } else {
             0.0
         };
-        let (wx, wy) = (x + raw_off_x, y + raw_off_y);
+        let wy = y + raw_off_y;
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
@@ -2021,7 +2016,8 @@ fn floating_images(
                     (d[0], d[1]) = (0.0, 0.0);
                 }
                 let from = excl.len();
-                polygon_excls(wx, wy, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // It goes by whole twips (measured in Word).
+                polygon_excls(x, y, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
                 // Before Word 2013 nothing makes room for one all of whose polygon is in the page's side
                 // margins, however far it keeps text away (measured in Word).
                 let (x0, x1) = excl[from..].iter().fold((f32::MAX, f32::MIN), |(a, b), e| (a.min(e.x0 + d[2]), b.max(e.x1 - d[3])));

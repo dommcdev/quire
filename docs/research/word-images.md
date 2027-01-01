@@ -192,6 +192,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   - Between the two it is placed as a whole line of that width is (word-text.md rules 5 to 7), each part of a line by itself. A first-line indent counts in the first part with text only.
   - Not covered: lines with tabs, fields, labels or hyphens beside objects (only their start is right), justified lines in more than one part, and frames and floating tables, whose edge still rounds from the column (`tdf109316_dropCaps` is exact that way). An object from VML seems to end one twip further right (`b1ed4a6b0228`, `n592908-frame`, `n592908-picture`).
 - **Built: the first line below an object** (31 December). The object's bottom, distance included, becomes the line's top as it is, without cutting to twips, and rounds to a dot like any line's top (word-text.md rule 14). The push is no space before: that would round together with the ascent, and could put the line a dot too low. Exact documents of the 372 printed ones with wrapping: 229 → 249.
+- **Measured, not built: where text goes on below an object** (31 December). A DrawingML object's offset down and height are cut to whole twips too. With top-and-bottom wrapping the next line starts right at the bottom that gives, with square wrapping half a twip above it. Found by moving the bottom in steps of 0.1 twips: of 0, 0.3 to 0.7 and 1, only 0.5 has every line right in all four real documents with square wrapping (`2b11f7849310`, `11a0a9caebda`, `e8d0ea34005c`, `tdf124600b`), and it has the most exact printed documents (253 of 372, 249 without). Why half a twip isn't known. VML and DOC aren't measured.
 
 ### 3.2 Indents, alignments, and lists beside floats · *confirmed*
 - **Functions:** `layout.py:Layout._paragraph_wrap`, `predict.py:parse_numbering`, `assign_lists_blocks`, `_label_pieces_for_out`
@@ -216,6 +217,7 @@ Build in this order: square & top-and-bottom wrapping → indents, alignment, an
   4. Minimum lane width: **mode 15** requires `>= 360 twips` on the left and **`> 360 twips`** on the right (interior `<= 360` discarded); **modes 14/12/11** require `180 twips` and round available lane width to whole twips before packing.
   5. `largest`: **mode 15** chooses side once from the picture bounding box (tie left); **modes 14/12/11** choose band-wise from the projected span (tie right).
   6. When no lane fits, advance by one whole line height (not jumping to polygon bottom).
+- **Built: the object's place** (31 December). The outline starts from the object's place in whole twips, where it's drawn, not from the uncut offset.
 
 ### 3.5 Tables beside or below wrapped floats · *confirmed*
 - **Functions:** `predict.py:_layout_with_wrap`, `_layout_table_block`
