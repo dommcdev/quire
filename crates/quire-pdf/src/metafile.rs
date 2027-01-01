@@ -193,6 +193,8 @@ struct Dc {
     /// The raster operation is the usual one.
     copies: bool,
     color: u32,
+    /// The background colour, for text with the opaque option.
+    back: u32,
     align: u32,
     opaque: bool,
 }
@@ -414,6 +416,7 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
         clip: [None; 2],
         copies: true,
         color: 0,
+        back: 0xFF_FFFF,
         align: 0,
         opaque: true,
     };
@@ -454,7 +457,7 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
             18 => dc.opaque = n(0)? == 2,
             22 => dc.align = n(0)? as u32,
             24 => dc.color = n(0)? as u32,
-            25 => {}
+            25 => dc.back = n(0)? as u32,
             33 => saved.push(dc.clone()),
             34 => {
                 // -1 is the last one saved, 1 the first.
@@ -555,8 +558,12 @@ fn play(b: &[u8], grid: &Grid, mixed: bool) -> Option<Vec<Op>> {
                 ops.push(Op { clip: meet(dc.clip[0], dc.clip[1]), what: What::Fill { at: area, color: color(at?) } });
             }
             84 => {
-                let (text, clip) = text(r, &dc, grid)?;
-                ops.push(Op { clip: meet(meet(dc.clip[0], dc.clip[1]), clip), what: What::Text(text) });
+                let (text, clip, fill) = text(r, &dc, grid)?;
+                let clip = meet(meet(dc.clip[0], dc.clip[1]), clip);
+                if let Some(at) = fill {
+                    ops.push(Op { clip, what: What::Fill { at, color: color(dc.back) } });
+                }
+                ops.push(Op { clip, what: What::Text(text) });
             }
             114 => {
                 let [x, y, w, h] = [n(4)?, n(5)?, n(6)?, n(7)?].map(f64::from);
@@ -698,14 +705,18 @@ fn blended(bmi: &[u8], bits: &[u8], src: [i32; 4]) -> Option<Pixels> {
 }
 
 /// The text of an `EMR_EXTTEXTOUTW` record, and its own clip.
-fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
+/// The text, its own clip, and the box the opaque option fills with the background colour
+/// (nothing when that box is empty, as in every such record in the corpus: 20 in `tdf122563`,
+/// 4 in `mathtype`, all with an empty rectangle and a transparent background mode).
+fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>, Option<Box4>)> {
+    const OPAQUE: u32 = 2;
     const CLIPPED: u32 = 4;
     const WITHOUT_RECTANGLE: u32 = 0x100;
     let font = dc.font.as_ref().filter(|f| f.plain && f.height != 0.0)?;
     let [[sx, dx], [sy, dy]] = dc.upright()?;
     let n = |i: usize| i32_at(r, 36 + i * 4);
     let (count, options) = (n(2)? as usize, n(4)? as u32);
-    if dc.opaque || options & !(CLIPPED | WITHOUT_RECTANGLE) != 0 || dc.align & !30 != 0 {
+    if dc.opaque || options & !(OPAQUE | CLIPPED | WITHOUT_RECTANGLE) != 0 || dc.align & !30 != 0 {
         return None;
     }
     let chars = part(r, n(3)? as usize, count.checked_mul(2)?)?;
@@ -734,6 +745,7 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
     };
     let rect = [n(5)?, n(6)?, n(7)?, n(8)?].map(f64::from);
     let clip = if options & CLIPPED != 0 { Some(grid.area(dc.area(rect)?)) } else { None };
+    let fill = if options & OPAQUE != 0 && rect[2] > rect[0] && rect[3] > rect[1] { Some(grid.area(dc.area(rect)?)) } else { None };
     let text = Text {
         advances: steps.iter().map(|s| whole(f64::from(*s) * sx * grid.scale[0])).collect(),
         at: [grid.at(x * sx + dx, 0), grid.at(y * sy + dy + down, 1)],
@@ -744,7 +756,7 @@ fn text(r: &[u8], dc: &Dc, grid: &Grid) -> Option<(Text, Option<Box4>)> {
         color: color(dc.color),
         text,
     };
-    Some((text, clip))
+    Some((text, clip, fill))
 }
 
 /// A [`Drawing`] with its fonts found.
@@ -1115,6 +1127,21 @@ mod tests {
             near(d.up(*y), wy);
         }
     }
+
+    #[test]
+    fn opaque_text_fills_its_rectangle_with_the_background_colour() {
+        // `tdf122563` and `mathtype`: the opaque option with an empty rectangle fills nothing;
+        // with a rectangle it fills that rectangle in the background colour, under the text.
+        let mut opaque = words([40, 47], [102, 66], "Slide", &[6, 2, 2, 6, 6]);
+        opaque[52..56].copy_from_slice(&2i32.to_le_bytes());
+        let d = read(&emf([3649, 2361], [1366, 768, 482, 271], &[record(18, &[1]), record(25, &[0xFF]), font(-11, "Tahoma"), record(37, &[1]), opaque])).unwrap();
+        let [fill, text] = &d.ops[..] else { panic!("{} operations", d.ops.len()) };
+        let What::Fill { at, color } = fill.what else { panic!() };
+        assert_eq!(color, Rgb(0xFF_0000));
+        assert_eq!(at[0], 0);
+        assert!(matches!(text.what, What::Text(_)));
+    }
+
 
     #[test]
     fn damaged_metafiles_and_others_stay_pictures() {
