@@ -53,3 +53,12 @@ as `[]`. The corpus document `layout__tdf134866` has the same shape
 
 Not checked: `VALUE` formatting under a label number format, percentage
 rounding at halves, and labels on chart kinds other than pie.
+
+## A series with no name is "Series1"
+
+A series whose file gives it no `c:tx` is named `Series1`, `Series2`, …
+with no space, in the legend and wherever its name is shown
+(`layout__tdf75659`, whose three unnamed series Word legends as Series1–3;
+documents that store "Series 1" in `c:tx` keep the space). Not checked:
+the name in a data-label series-name field, and other UI languages.
+

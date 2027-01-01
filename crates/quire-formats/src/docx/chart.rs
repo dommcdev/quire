@@ -1552,7 +1552,7 @@ pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<C
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| rich_text(t))
             })
-            .unwrap_or_else(|| format!("Series {}", si + 1));
+            .unwrap_or_else(|| format!("Series{}", si + 1));
         let cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
         if cats.len() > categories.len() {
             categories = cats;
@@ -1669,6 +1669,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 source_num_fmt.as_deref(),
             )
         });
+        // A series with no name of its own is "Series1", with no space (measured in Word).
         ser.name = s
             .child("c:tx")
             .map(|t| {
@@ -1680,7 +1681,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| rich_text(t))
             })
-            .unwrap_or_else(|| format!("Series {}", si + 1));
+            .unwrap_or_else(|| format!("Series{}", si + 1));
         ser.named = s.child("c:tx").is_some();
         // Numeric categories show in their cached format, so a date column shows its dates.
         let cat_code = s.child("c:cat").and_then(|c| c.child("c:numRef")).and_then(|r| r.child("c:numCache")).and_then(|n| n.child("c:formatCode")).map(|f| f.text());
