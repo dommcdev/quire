@@ -51,3 +51,11 @@ A one-row matrix is centred on the math axis like a taller one. In probes
 `delim-par/brk/brc/bar-1row` at 12 pt, Word's digits sit 1.08 pt below the
 fence baseline; sitting the row on the baseline put them 0.48 pt high.
 Not checked: one-row equation arrays without fences.
+
+## Fraction height and control size
+
+The room above a fraction's numerator is 0.17 em of the paragraph size,
+not of the fraction's `m:ctrlPr` size. Probes `frac-ctrl20` and
+`frac-ctrl8` in 12 pt text sat 1.2 pt high and 0.66 pt low with the
+control size; `math-font-size-mixed` (20 pt control, 12 pt runs) is the
+corpus case. Not checked: nested fractions with their own control sizes.

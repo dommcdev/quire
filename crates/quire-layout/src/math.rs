@@ -1031,7 +1031,10 @@ impl MathCx<'_> {
                 let den_shift = csz * if display { 0.669 } else if stack { 0.376 } else { 0.503 };
                 let num_y = -num_shift.max(f_axis + bar / 2.0 + gap + num_desc);
                 let den_y = den_shift.max(-f_axis + bar / 2.0 + gap + den_asc);
-                b.asc = -num_y + num_asc + csz * 0.17;
+                // The room above the numerator is 0.17 em of the paragraph size, not
+                // of the fraction's control size: probes `frac-ctrl20`/`frac-ctrl8`
+                // at 12 pt were 1.2 pt high and 0.66 pt low with the control size.
+                b.asc = -num_y + num_asc + size * 0.17;
                 b.desc = den_y + den_desc;
                 let (nw, dw) = (num.w, den.w);
                 b.add(num, (w - nw) / 2.0, num_y);
