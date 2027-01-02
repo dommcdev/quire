@@ -49,7 +49,7 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 
 ## Not in the file
 - **When Word updates**: on opening, on laying out pages, before printing, or only by hand, different per field. Else the saved result prints. This is the main question of the area.
-- The option "update fields before printing", "print field codes instead of their values", "update linked data before printing", "field codes showing".
+- Word's options to update fields or links before printing, or to print the codes: [74](74-print-and-view-options.md).
 - The clock, time zone, user name, initials and address, file name and place, system language with its separators, printer. `DATE` and `TIME` in reference prints are those of that day.
 - Error texts such as "Error! Bookmark not defined." in Word's own language, and the bold type they have.
 - Grey shading of fields is only on screen.

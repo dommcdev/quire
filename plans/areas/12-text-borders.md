@@ -2,6 +2,7 @@
 A box around words, and colour behind them. The same on paragraphs: [22](22-paragraph-borders.md). Highlight: [11](11-lines-and-colour.md).
 
 ## Settings
+Shared type: `w:CT_Border/`.
 - **Border** `w:bdr` (1% of documents), one setting for all four sides:
   - `w:val`: `nil`, `none`, `single`, `thick`, `double`, `dotted`, `dashed`, `dotDash`, `dotDotDash`, `triple`, `thinThickSmallGap`, `thickThinSmallGap`, `thinThickThinSmallGap`, `thinThickMediumGap`, `thickThinMediumGap`, `thinThickThinMediumGap`, `thinThickLargeGap`, `thickThinLargeGap`, `thinThickThinLargeGap`, `wave`, `doubleWave`, `dashSmallGap`, `dashDotStroked`, `threeDEmboss`, `threeDEngrave`, `outset`, `inset` (the last two are drawn as single, by Microsoft's notes)
   - `w:sz` eighths of a point 2 to 96 (picture borders: whole points 1 to 31), `w:space` points 0 to 31, both 0 if absent

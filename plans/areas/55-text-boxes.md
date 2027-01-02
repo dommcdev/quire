@@ -1,5 +1,5 @@
 # 55. Text boxes
-Word text inside shapes: its room, insets, direction, vertical place, fitting, linked boxes and what's cut. The shape is [53](53-shapes-lines-arrows.md), its place [49](49-floating-position.md), WordArt bending [57](57-vml-wordart-watermarks.md). Text of charts and SmartArt is in [67](67-charts.md) and [68](68-smartart.md).
+Word text inside shapes: its room, insets, direction, vertical place, fitting, linked boxes and what's cut. The shape is [53](53-shapes-lines-arrows.md), its place [49](49-floating-position.md), WordArt bending [57](57-vml-wordart-watermarks.md). Text of charts and SmartArt is [73](73-drawing-text.md).
 
 ## Settings
 **DrawingML**, `wps:wsp`

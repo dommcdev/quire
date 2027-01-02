@@ -4,10 +4,10 @@ Distance between paragraphs and at the edges of pages, cells and boxes. Line hei
 ## Settings
 - **On `w:spacing`**, twips 0 to 31680: `w:before` (36% of documents), `w:after` (59%).
 - **In lines** `w:beforeLines`, `w:afterLines`: hundredths of a line; not zero beats twips, by Microsoft's notes also from a lower level.
-- **Automatic, as in web pages** (10%) `w:beforeAutospacing`, `w:afterAutospacing`: notes found 14 pt, with many exceptions.
-- **Not between paragraphs of one style** `w:contextualSpacing` (16%).
+- **Automatic, as in web pages** (10%) `w:beforeAutospacing`, `w:afterAutospacing`, on or off: notes found 14 pt, with many exceptions.
+- **Not between paragraphs of one style** `w:contextualSpacing` (16%), on or off (`w:val`).
 - **Old options:** `w:doNotUseHTMLParagraphAutoSpacing` (79), `w:allowSpaceOfSameStyleInTable` (303), `w:suppressSpBfAfterPgBrk`.
-- **Divisions from web pages** ([18](18-indents.md)): `w:divId` `w:val`, `w:div`, `w:divs`, `w:divsChild`, `w:webSettings`, `w:id`, `w:blockQuote`, `w:bodyDiv`, `w:marTop`, `w:marBottom`, `w:marLeft`, `w:marRight`.
+- **Blocks of a web page** have margins above and below of their own: [71](71-imported-content.md).
 
 ## Not in the file
 - The larger of two neighbours counts, or their sum. Which cases add instead.

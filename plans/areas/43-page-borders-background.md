@@ -13,13 +13,13 @@ Shared type: `w:CT_Border/`.
 - **Space**, `w:space`: 0 to 31 points from the edge or the text.
 - **Whole document**: `w:bordersDoNotSurroundHeader`, `w:bordersDoNotSurroundFooter` (only with "text"), `w:alignBordersAndEdges` (pulls paragraph and table borders within 10.5 pt onto the page border). Absent: off.
 - **First page different**, `w:titlePg`: to check whether it matters for `w:display`.
-- **Page background**, `w:background` (3%): `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`, or a drawing inside (gradient, texture, pattern, picture).
+- **Page background**, `w:background` (3%): `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`, or a drawing inside (gradient, texture, pattern, picture): `v:background` `fill` `fillcolor` `o:bwmode` `o:bwpure` `o:bwnormal` ([72](72-colours.md)) `o:targetscreensize`, or `w:drawing`.
 - **Show the background**, `w:displayBackgroundShape`: on, off. Absent: off.
 - Dialog: Borders and Shading > Page Border: None, Box, Shadow, 3-D, Custom; Apply to whole document, this section, first page only, all except first page; width ¼ to 6 pt for lines, 1 to 31 pt for art; Options: margins, Measure from, Align paragraph borders and table edges with page border, Always display in front, Surround header, Surround footer.
 
 ## Not in the file
 - Pictures of the art borders: they are part of Word. Their tiling, stretching, corners, and how colour applies.
-- Word prints the background only if the option "print background colours and images" is on (off in a new installation).
+- Word prints the background only if the option "print background colours and images" is on (off in a new installation; [74](74-print-and-view-options.md)).
 - Exact place of thick and compound lines against the distance; rounding; corners.
 - Automatic text colour on a dark background.
 

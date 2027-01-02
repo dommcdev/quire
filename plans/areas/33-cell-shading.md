@@ -36,5 +36,5 @@ Cell, conditional style, table style, row exception, table.
 5. Does shading hide a floating object behind the text, and a watermark?
 6. What is painted in cell spacing, skipped columns and the finished cells of a split row?
 7. Which shading does a cell merged down show on each row and page?
-8. How are theme tint and shade worked out and rounded?
+8. → [72](72-colours.md), question 3.
 9. Does the print option for background colours change cells?

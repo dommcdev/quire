@@ -8,7 +8,7 @@ Which set of layout rules a document gets, and everything about the file as a wh
 - **Buttons of old versions** `w:uiCompat97To2003`: only said to hide features.
 - **On and off** in general (`w:val` of every switch): `1`, `true`, `on`, `0`, `false`, `off`, and no value, which means on unless the element says otherwise.
 - Containers: `w:settings`, `w:document`, `w:body`. A missing settings part counts as no mode.
-- **Imported content** `w:altChunk` with `r:id`: HTML, MHT, RTF, text, DOC or DOCX inside the file, turned into ordinary paragraphs on opening.
+- **Imported content** of another mode: [71](71-imported-content.md).
 
 ## Not in the file
 - Markup compatibility: `mc:AlternateContent`, `mc:Choice` with `Requires`, `mc:Fallback`, `mc:Ignorable`, `mc:ProcessContent`, `mc:MustUnderstand`. Which branch Word takes decides what is drawn.
@@ -26,7 +26,7 @@ Known or suspected to change with the mode: spaces squeezed in justified lines (
 Also 13, 15, 34, 35, 36, 39, 40, 42, 45, 48, 49, 53, 56, 57, 66, 67, 68, 69, 70, as their entries say.
 
 ## Extremes
-The same document in all five modes; 15 with every old option on; two `compatibilityMode` settings that disagree; another `w:uri`; mode 15 in a strict file; a transitional file that says strict; an empty settings part; `altChunk` with styles of the same names; features newer than the mode.
+The same document in all five modes; 15 with every old option on; two `compatibilityMode` settings that disagree; another `w:uri`; mode 15 in a strict file; a transitional file that says strict; an empty settings part; features newer than the mode.
 
 ## Questions for step 2
 1. Which mode does Word use for none, 10, 13, 16, 0, an empty value, doubled settings and another `w:uri`? Does a missing settings part differ from missing mode?
@@ -35,7 +35,7 @@ The same document in all five modes; 15 with every old option on; two `compatibi
 4. Does strict change anything beyond names and units: defaults, `w:val` of switches, percentages?
 5. Which `mc:Choice` does Word take, for which namespaces, nested ones and doubled ones too?
 6. Do `w:uiCompat97To2003` and `w:forceUpgrade` change layout?
-7. What does `altChunk` become for each kind of content, whose styles win, and which mode applies to it?
+7. → [71](71-imported-content.md), questions 1 and 2.
 8. Which mode does a template's, .docm's, flat XML's or ODT's content get?
 9. Unknown elements, `w:smartTag`, a wrong order, a cell without a paragraph, missing parts: does Word open the file without a word, keep the text inside, or refuse?
 10. What does an old mode do with settings newer than itself: `w14:` effects, DrawingML shapes, charts, newer number formats?

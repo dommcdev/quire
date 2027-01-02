@@ -3,12 +3,12 @@ Things Word shows by a stored picture or draws for another program: OLE objects,
 
 ## Settings
 **OLE object,** `w:object` `w:dxaOrig` `w:dyaOrig` (twips), holding
-- a VML shape (`o:ole`, `o:oleicon`, `v:imagedata`) and `o:OLEObject` `Type` (Embed, Link) `ProgID` `ShapeID` `DrawAspect` (Content, Icon) `ObjectID` `r:id` `UpdateMode` (Always, OnCall) > `o:LinkType` (Picture, Bitmap, EnhancedMetaFile; absent = Bitmap), `o:LockedField`, `o:FieldCodes`. Without `r:id`, `ObjectID`, `ProgID` or `ShapeID`, Office shows a fixed picture;
+- a VML shape (`o:ole`, `o:oleicon`, `v:imagedata`) and `o:OLEObject` `Type` (Embed, Link) `ProgID` `ShapeID` `DrawAspect` (Content, Icon) `ObjectID` `r:id` `UpdateMode` (Always, OnCall; in `w:updateMode` always, onCall) > `o:LinkType` (Picture, Bitmap, EnhancedMetaFile; absent = Bitmap), `o:LockedField`, `o:FieldCodes`. Without `r:id`, `ObjectID`, `ProgID` or `ShapeID`, Office shows a fixed picture;
 - or `w:drawing` with `w:objectEmbed` `w:drawAspect` `w:progId` `w:shapeId` `w:fieldCodes` `r:id`, or `w:objectLink` with also `w:updateMode` `w:lockedField`; `w:movie` in old files.
 - Programs: Excel, PowerPoint, Visio, Word, Equation Editor 3.0 and MathType, Microsoft Graph, Organization Chart, WordArt 2, Paint, packages (any file as an icon), PDF, sound, video. Binary or Open XML parts.
 - In DrawingML: `a15:objectPr` `objectId` `isActiveX` `linkType`, `a14:compatExt` `spid`.
 
-**Control,** `w:control` `w:name` `w:shapeid` `r:id`, with a VML or DrawingML shape and its picture; `ax:ocx` `classid` `persistence` (persistPropertyBag, persistStream, persistStreamInit, persistStorage) `r:id` > `ax:ocxPr` `name` `value` > `ax:font`, `ax:picture`.
+**Control,** `w:control` `w:name` `w:shapeid` `r:id`, with a VML or DrawingML shape and its picture; `ax:ocx` `classid` `license` (a key, never drawn) `persistence` (persistPropertyBag, persistStream, persistStreamInit, persistStorage) `r:id` > `ax:ocxPr` `name` `value` > `ax:font`, `ax:picture`.
 - Forms 2.0: label, text box, combo box, list box, check box, option button, toggle button, command button, frame, tab strip, multipage, scroll bar, spin button, image; also HTML form controls, calendar, media player. Each with size, caption, colours, font, border, value, picture.
 
 **Signature line,** `o:signatureline` or `a15:signatureLine` `issignatureline` (`isSignatureLine`) `id` `provid` (`provId`) `signinginstructionsset` (`signingInstructionsSet`) `allowcomments` (`allowComments`) `showsigndate` (`showSignDate`) `suggestedsigner` (`suggestedSigner`) `suggestedsigner2` (`suggestedSigner2`) `suggestedsigneremail` (`suggestedSignerEmail`) `signinginstructions` (`signingInstructions`) `addlxml` (`addlXml`) `sigprovurl` (`sigProvUrl`) `v:ext`: on a picture that shows name, line and cross. Signed: another picture in the signature part.
@@ -30,7 +30,8 @@ Things Word shows by a stored picture or draws for another program: OLE objects,
 - Its attributes `liveFeedProps` (live camera) and VML `oleid` are in Microsoft's newest documents but not in our item list.
 - Animated models: `a3danim:embedAnim` `animId`, `a3danim:posterFrame` `frame`, `a3danim:animPr` and `aanim:animPr` `name` `length` `count` (or indefinite) `auto` `offset` `st` `end`. Microsoft: the `a3danim:posterFrame` is what's shown on paper.
 
-**Others:** web video (`wp15:webVideoPr` `embeddedHtml` `h` `w`), online content (`woe:oembed` `oEmbedUrl` `mediaType` `picLocksAutoForOEmbed`, `aoe:oembedShared` `srcUrl` `type`) and add-in frames (`we:webextensionref`) are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF chunks (`w:altChunk`) are text, not objects.
+**Others:** web video (`wp15:webVideoPr` `embeddedHtml` `h` `w`), online content (`woe:oembed` `oEmbedUrl` `mediaType` `picLocksAutoForOEmbed`, `aoe:oembedShared` `srcUrl` `type`) and add-in frames are pictures on paper; a graphic of unknown kind shows its fallback; HTML and RTF imported by `w:altChunk` are text, [71](71-imported-content.md).
+- Add-in frame, `we:webextensionref` to `we:webextension` `frozen` with a saved picture `we:snapshot`; the rest serves the program: `we:reference` and `we:alternateReferences` (`id`, `version`, `store`, `storeType`), `we:properties` > `we:property` `name` `value`, `we:bindings` > `we:binding` `id` `type` `appref`.
 
 ## Not in the file
 - Whether Word prints the stored picture, or asks the program or its own drawing (ink, controls) for a new one, also when nothing was activated.

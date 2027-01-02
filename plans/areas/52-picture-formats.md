@@ -8,7 +8,7 @@ Documents: PNG 29%, JPEG 21%, EMF 3.6%, WMF 2.8%, GIF 0.3%, SVG 0.1%.
 - Compression at the last saving, `cstate`: email, screen, print, hqprint, none (absent = none). Office doesn't compress at hqprint as the standard says.
 - Resolution given to a picture fill, `dpi` on `a:blipFill` and `pic:blipFill`.
 - `a14:useLocalDpi` `val`: the picture's own setting beats the document's.
-- Document: `w14:defaultImageDpi` (0, 96, 150, 220, 330, 32767), `w:doNotAutoCompressPictures`, `w14:discardImageEditingData`; web settings `w:pixelsPerInch`.
+- Document: `w14:defaultImageDpi` (0, 96, 150, 220, 330, 32767), `w:doNotAutoCompressPictures`, `w14:discardImageEditingData` (true, false); web settings `w:pixelsPerInch`.
 - SVG: `asvg:svgBlip` `r:embed` `r:link` in the `a:blip` of its PNG stand-in.
 - Shown when the picture can't be: alternative text `descr`, `title` (`wp:docPr`, `pic:cNvPr`, `wps:cNvPr`, `wpg:cNvPr`), VML `alt`.
 - The content type and file name ending in the package may contradict the data.

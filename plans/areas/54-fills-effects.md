@@ -1,14 +1,7 @@
 # 54. Fills, transparency, effects
-Colours and how they're changed; plain, gradient, pattern, picture fills; transparency; shadow, glow, reflection, soft edge, blur; 3-D. For shapes, lines, pictures, charts, SmartArt and drawing text. The theme itself is [area 25](25-styles-and-themes.md); text effects in `w14:` are area 13; recolouring pictures is [51](51-crop-rotate-recolour.md).
+Plain, gradient, pattern, picture fills; transparency; shadow, glow, reflection, soft edge, blur; 3-D. For shapes, lines, pictures, charts, SmartArt and drawing text. Colours and every change made to them are [72](72-colours.md); the theme is [25](25-styles-and-themes.md); text effects in `w14:` are area 13; recolouring pictures is [51](51-crop-rotate-recolour.md).
 
 ## Settings
-**Colour**
-- `a:srgbClr` `val`; `a:scrgbClr` `r` `g` `b` (linear, percent); `a:hslClr` `hue` `sat` `lum`; `a:sysClr` `val` `lastClr`; `a:schemeClr` `val`; `a:prstClr` `val`.
-- Scheme: bg1, tx1, bg2, tx2, accent1, accent2, accent3, accent4, accent5, accent6, hlink, folHlink, phClr, dk1, lt1, dk2, lt2, through the document's colour mapping (`w:clrSchemeMapping`) or an override.
-- System: scrollBar, background, activeCaption, inactiveCaption, menu, window, windowFrame, menuText, windowText, captionText, activeBorder, inactiveBorder, appWorkspace, highlight, highlightText, btnFace, btnShadow, grayText, btnText, inactiveCaptionText, btnHighlight, 3dDkShadow, 3dLight, infoText, infoBk, hotLight, gradientActiveCaption, gradientInactiveCaption, menuHighlight, menuBar.
-- Named: aliceBlue, antiqueWhite, aqua, aquamarine, azure, beige, bisque, black, blanchedAlmond, blue, blueViolet, brown, burlyWood, cadetBlue, chartreuse, chocolate, coral, cornflowerBlue, cornsilk, crimson, cyan, dkBlue, dkCyan, dkGoldenrod, dkGray, dkGreen, dkKhaki, dkMagenta, dkOliveGreen, dkOrange, dkOrchid, dkRed, dkSalmon, dkSeaGreen, dkSlateBlue, dkSlateGray, dkTurquoise, dkViolet, deepPink, deepSkyBlue, dimGray, dodgerBlue, firebrick, floralWhite, forestGreen, fuchsia, gainsboro, ghostWhite, gold, goldenrod, gray, green, greenYellow, honeydew, hotPink, indianRed, indigo, ivory, khaki, lavender, lavenderBlush, lawnGreen, lemonChiffon, ltBlue, ltCoral, ltCyan, ltGoldenrodYellow, ltGray, ltGreen, ltPink, ltSalmon, ltSeaGreen, ltSkyBlue, ltSlateGray, ltSteelBlue, ltYellow, lime, limeGreen, linen, magenta, maroon, medAquamarine, medBlue, medOrchid, medPurple, medSeaGreen, medSlateBlue, medSpringGreen, medTurquoise, medVioletRed, midnightBlue, mintCream, mistyRose, moccasin, navajoWhite, navy, oldLace, olive, oliveDrab, orange, orangeRed, orchid, paleGoldenrod, paleGreen, paleTurquoise, paleVioletRed, papayaWhip, peachPuff, peru, pink, plum, powderBlue, purple, red, rosyBrown, royalBlue, saddleBrown, salmon, sandyBrown, seaGreen, seaShell, sienna, silver, skyBlue, slateBlue, slateGray, snow, springGreen, steelBlue, tan, teal, thistle, tomato, turquoise, violet, wheat, white, whiteSmoke, yellow, yellowGreen, darkBlue, darkCyan, darkGoldenrod, darkGray, darkGrey, darkGreen, darkKhaki, darkMagenta, darkOliveGreen, darkOrange, darkOrchid, darkRed, darkSalmon, darkSeaGreen, darkSlateBlue, darkSlateGray, darkSlateGrey, darkTurquoise, darkViolet, lightBlue, lightCoral, lightCyan, lightGoldenrodYellow, lightGray, lightGrey, lightGreen, lightPink, lightSalmon, lightSeaGreen, lightSkyBlue, lightSlateGray, lightSlateGrey, lightSteelBlue, lightYellow, mediumAquamarine, mediumBlue, mediumOrchid, mediumPurple, mediumSeaGreen, mediumSlateBlue, mediumSpringGreen, mediumTurquoise, mediumVioletRed, dkGrey, dimGrey, dkSlateGrey, grey, ltGrey, ltSlateGrey, slateGrey.
-- Changes, in file order: `a:tint`, `a:shade`, `a:comp`, `a:inv`, `a:gray`, `a:alpha`, `a:alphaOff`, `a:alphaMod`, `a:hue`, `a:hueOff`, `a:hueMod`, `a:sat`, `a:satOff`, `a:satMod`, `a:lum`, `a:lumOff`, `a:lumMod`, `a:red`, `a:redOff`, `a:redMod`, `a:green`, `a:greenOff`, `a:greenMod`, `a:blue`, `a:blueOff`, `a:blueMod`, `a:gamma`, `a:invGamma`. Values over 100%, below 0, the same twice. (Most share the type `a:CT_Percentage/`.)
-
 **Fills**
 - `a:noFill`; `a:solidFill`; `a:grpFill` (the group's); none at all (then the style's).
 - `a:gradFill` `flip` (none, x, y, xy), `rotWithShape`: `a:gsLst` > `a:gs` `pos` (two or more, any order, same position twice); `a:lin` `ang` `scaled`; `a:path` `path` (shape, circle, rect) with `a:fillToRect` `l` `t` `r` `b`; `a:tileRect`. Neither `a:lin` nor `a:path`.
@@ -33,7 +26,6 @@ Colours and how they're changed; plain, gradient, pattern, picture fills; transp
 **Switched off:** `a14:hiddenFill`, `a14:hiddenLine` (`w`, `cap`, `cmpd`, `algn`), `a14:hiddenEffects`, `a14:hiddenScene3d`, `a14:hiddenSp3d` (`z`, `extrusionH`, `contourW`, `prstMaterial`): what the shape had before "none" was chosen.
 
 ## Not in the file
-- Colour arithmetic: linear or not, hue and lightness formulas, rounding after every change or once, out-of-range values.
 - Gradients: interpolation in which colour space, gamma; number of steps; drawn as a PDF shading, as strips or as pixels; angle in non-square shapes; transparency along it.
 - Patterns: the 8 × 8 dots, their size on paper, where they start, drawn as pixels or as a PDF pattern.
 - Tiles: starting point, size from resolution, seams.
@@ -60,14 +52,13 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 - Blur, distance, radius 0, 1 EMU, 100 pt, larger than the shape or page; scale 0%, 100%, 200%, negative; skew ±89°.
 - Lines and pictures without area; empty text; free forms with holes; shape of 1 pt and of a whole page.
 - Every effect together; group effect and child effect; effect on inline object, in a cell, at the page edge, in the header behind text.
-- Unknown scheme colour, `phClr` without style, missing theme, system colours other than saved.
 - 3-D with turning only, no depth; text in it; fov 0 and 180°; parts of a turned group at different `z`; a bevel wider than half the shape; `a:backdrop`.
 - Modes 15 to 11; DrawingML against VML fallback, which has fewer effects.
 
 ## Questions for step 2
-1. What colour does Word print for every kind of colour, and for each change alone, at all values?
-2. How do pairs and chains of changes combine and round, and does their order matter?
-3. Does `sysClr` use `val` or `lastClr`? What do unknown names give?
+1. → [72](72-colours.md), question 1.
+2. → [72](72-colours.md), question 2.
+3. → [72](72-colours.md), question 4.
 4. How is a linear gradient drawn: ends, angle with `scaled` on and off, stops, number of steps, colour space, and in turned and mirrored shapes with each `rotWithShape`?
 5. And `circle`, `rect` and `shape` gradients, with each `a:fillToRect`, `a:tileRect`, `flip` and `rotWithShape`?
 6. What is the picture, size, origin and resolution of every pattern?

@@ -1,11 +1,11 @@
 # 68. SmartArt
-Diagrams laid out by Office: what's stored, what's drawn, and when Word lays them out again. Also bullets of drawing text. Place and size: 48, 49. Shapes: [53](53-shapes-lines-arrows.md), colours and effects: [54](54-fills-effects.md). Old diagrams (Word 2002, 2003) are VML groups, [57](57-vml-wordart-watermarks.md).
+Diagrams laid out by Office: what's stored, what's drawn, and when Word lays them out again. Text in them is [73](73-drawing-text.md). Place and size: 48, 49. Shapes: [53](53-shapes-lines-arrows.md), colours and effects: [54](54-fills-effects.md). Old diagrams (Word 2002, 2003) are VML groups, [57](57-vml-wordart-watermarks.md).
 
 ## Settings
 `a:graphicData` > `dgm:relIds` `r:dm` `r:lo` `r:qs` `r:cs`: parts for data, layout, style, colours.
 
 **The saved drawing,** `dsp:drawing` (found by `dsp:dataModelExt` `relId` `minVer` in the data part): the finished shapes.
-- `dsp:spTree` > `dsp:sp` `modelId`, `dsp:grpSp` (`dsp:CT_GroupShape/`): `dsp:nvSpPr`, `dsp:cNvPr` `id` `hidden`, `dsp:cNvSpPr` `txBox`, `dsp:nvGrpSpPr`, `dsp:cNvGrpSpPr`, `dsp:grpSpPr`, `dsp:spPr` `bwMode`, `dsp:style`, `dsp:txBody`, and a frame for the text alone, `dsp:txXfrm` `rot` `flipH` `flipV`.
+- `dsp:spTree` > `dsp:sp` `modelId`, `dsp:grpSp` (`dsp:CT_GroupShape/`): `dsp:nvSpPr`, `dsp:cNvPr` `id` `hidden` `descr`, `dsp:cNvSpPr` `txBox`, `dsp:nvGrpSpPr`, `dsp:cNvGrpSpPr`, `dsp:grpSpPr`, `dsp:spPr` `bwMode`, `dsp:style`, `dsp:txBody`, and a frame for the text alone, `dsp:txXfrm` `rot` `flipH` `flipV`.
 - Absent in files from Word 2007 and other programs: then only the layout gives the drawing.
 
 **Data,** `dgm:dataModel`
@@ -26,16 +26,11 @@ Diagrams laid out by Office: what's stored, what's drawn, and when Word lays the
 **Style,** `dgm:styleDef` > `dgm:scene3d`, `dgm:styleLbl` `name` > `dgm:scene3d`, `dgm:sp3d` (`z` `extrusionH` `contourW` `prstMaterial`), `dgm:txPr`, `dgm:style` (references to the theme).
 **Colours,** `dgm:colorsDef` > `dgm:styleLbl` > `dgm:fillClrLst`, `dgm:linClrLst`, `dgm:effectClrLst`, `dgm:txLinClrLst`, `dgm:txFillClrLst`, `dgm:txEffectClrLst`, each `meth` (span, cycle, repeat) `hueDir` (cw, ccw; Office ignores it).
 
-**Text,** `dsp:txBody` and `dgm:t`: DrawingML text, with every setting and value listed in [67, part F](67-charts.md#f-text) (not repeated here, so `scope.py area 68` shows them with `?`). Here also
-- bullets: `a:buNone`, `a:buChar` `char`, `a:buAutoNum` `startAt` (1 to 32767) `type`, `a:buBlip`; colour `a:buClr`, `a:buClrTx`; size `a:buSzPct` (25 to 400%), `a:buSzPts`, `a:buSzTx`; font `a:buFont`, `a:buFontTx`. Numbers: alphaLcParenBoth, alphaUcParenBoth, alphaLcParenR, alphaUcParenR, alphaLcPeriod, alphaUcPeriod, arabicParenBoth, arabicParenR, arabicPeriod, arabicPlain, romanLcParenBoth, romanUcParenBoth, romanLcParenR, romanUcParenR, romanLcPeriod, romanUcPeriod, circleNumDbPlain, circleNumWdBlackPlain, circleNumWdWhitePlain, arabicDbPeriod, arabicDbPlain, ea1ChsPeriod, ea1ChsPlain, ea1ChtPeriod, ea1ChtPlain, ea1JpnChsDbPeriod, ea1JpnKorPlain, ea1JpnKorPeriod, arabic1Minus, arabic2Minus, hebrew2Minus, thaiAlphaPeriod, thaiAlphaParenR, thaiAlphaParenBoth, thaiNumPeriod, thaiNumParenR, thaiNumParenBoth, hindiAlphaPeriod, hindiNumPeriod, hindiNumParenR, hindiAlpha1Period.
-- links, `a:hlinkClick`, `a:hlinkMouseOver` with `r:id`, `action`, `invalidUrl`: coloured and underlined by being there;
-- marks of the spelling check on letters, `dirty`, `err`, `noProof`, `smtClean`, `smtId`, and `bmk`: nothing to see, unless they cut text;
-- tabs, levels, spacing in percent, columns; equations `a14:m`; fields `a:fld` `type`.
+**Text,** `dsp:txBody` and `dgm:t`: DrawingML text, with every setting, bullets and links: [73](73-drawing-text.md). Place of the text: `dsp:txXfrm`.
 
 ## Not in the file
 - Which wins: the saved drawing or a fresh layout; when Word lays out again (on opening, resizing, missing or old drawing, other fonts).
 - The ten layout methods and their arithmetic; order of rules; font size that fits all shapes alike, in whole points, down to the rule's lowest (often 5 pt).
-- DrawingML line breaking and line height, which differ from Word's: percent spacing of the font's height, first line, no space before the first paragraph, hanging punctuation, kerning.
 - Automatic insets that follow the font size; turning text upright.
 - Placeholder text "[Text]": never printed?
 - Scaling of the saved drawing to `wp:extent`. Rounding. Cut at the frame?
@@ -63,10 +58,10 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 2. When the drawing is missing, what does Word print, and does it need the layout part or its own copy by `uniqueId`?
 3. How is the saved drawing placed and scaled in the frame, and is anything cut?
 4. Where does text stand in `dsp:sp`: `dsp:txXfrm`, insets, `anchor`, `rot`, upright text?
-5. How does DrawingML text break lines, measure heights, space paragraphs and round, compared with Word text? At which positions do letters print?
-6. What do `a:spcPct`, `a:spcPts`, `a:lnSpc`, `a:normAutofit` and `fontAlgn` do exactly?
-7. How are bullets, numbers, tabs, indents and levels placed, and how is every `a:buAutoNum` kind written?
-8. Which settings of drawing text does Word ignore (columns, overflow, `kumimoji`, `normalizeH`, `hangingPunct`, `eaLnBrk`)?
+5. → [73](73-drawing-text.md), questions 1 to 4.
+6. → [73](73-drawing-text.md), questions 1, 2, 5 and 7.
+7. → [73](73-drawing-text.md), questions 9 and 10.
+8. → [73](73-drawing-text.md), question 12.
 9. How does text size fit its shape, and is it saved or worked out?
 10. For each of the ten methods, without `dsp:drawing`: which places, sizes and common letter size come from its parameters, and how do constraints and rules change them?
 11. How do colour and style parts give each shape its look when laid out again?
@@ -77,5 +72,5 @@ Data of each point, `dgm:spPr` and `custT` changes by hand, style and colour par
 16. Do built-in layouts in Word differ from the definition in the file?
 17. Does right-to-left setting mirror the saved drawing?
 18. What does Word print for the VML diagrams of older versions?
-19. When does a link colour and underline drawing text: with an empty or broken target, for `a:hlinkMouseOver` too?
-20. Do marks such as `dirty`, `err` or `bmk` cut drawing text into pieces, and move letters?
+19. → [73](73-drawing-text.md), question 14.
+20. → [73](73-drawing-text.md), question 15.

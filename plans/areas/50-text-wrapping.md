@@ -21,7 +21,8 @@ Documents: square 8%, tight 4%, top and bottom 3%.
 
 **Paragraph and text**
 - `w:br` `w:type="textWrapping"` with `w:clear` (none, left, right, all): go on below the objects. Belongs to line breaks (15) too.
-- Layout option `w:shapeLayoutLikeWW8` (3): wrap as Word 97 did.
+- Layout options (3): `w:shapeLayoutLikeWW8`, wrap as Word 97 did; `w:doNotSuppressIndentation`, indents beside an object ([18](18-indents.md)); tables beside an object `w:layoutRawTableWidth`, `w:layoutTableRowsApart`, `w:doNotAutofitConstrainedTables`, `w:doNotBreakWrappedTables` ([28](28-table-widths.md), [37](37-floating-tables.md)).
+- Text box without line or fill, wrapped tight to its text: `w:textboxTightWrap` `w:val` `none`, `allLines`, `firstAndLastLine`, `firstLineOnly`, `lastLineOnly`.
 
 ## Not in the file
 - The narrowest gap that holds text, for each kind, side and mode.

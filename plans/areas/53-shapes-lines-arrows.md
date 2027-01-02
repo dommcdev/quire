@@ -25,7 +25,7 @@ The outline of every shape: ready-made and free forms, straight and bent lines, 
 
 **Style:** `wps:style` or `a:style` with `a:lnRef` `idx` (0 none, 1 to 3 of the theme's `a:lnStyleLst`), colour for `phClr`; `a:fontRef` `idx` (major, minor, none) in 55. Word's gallery of shape styles uses these.
 
-**Others:** `bwMode` (clr, auto, gray, ltGray, invGray, grayWhite, blackGray, blackWhite, black, white, hidden); `id`, `hidden` of `wps:cNvPr` or `a:cNvPr`; `wps:cNvSpPr`, `a:cNvSpPr` `txBox`; `o:gfxdata` in VML may hold this DrawingML; theme defaults `a:objectDefaults` with `a:spDef`, `a:lnDef`, `a:txDef`, which may only count when drawing something new.
+**Others:** `bwMode` ([72](72-colours.md)); `id`, `hidden` of `wps:cNvPr` or `a:cNvPr`; `wps:cNvSpPr`, `a:cNvSpPr` `txBox`; `o:gfxdata` in VML may hold this DrawingML; theme defaults `a:objectDefaults` with `a:spDef`, `a:lnDef`, `a:txDef`, which may only count when drawing something new.
 
 ## Not in the file
 - The definitions of the ready-made shapes: `presetShapeDefinitions.xml` of the standard, which Word may not follow everywhere.
@@ -78,4 +78,4 @@ Directly; shape style; theme; the shape type in VML; chart elements (67), SmartA
 15. Is a free form filled by the even-odd or the winding rule?
 16. Do `a:spDef`, `a:lnDef` and `a:txDef` change shapes already in the file?
 17. Which scaling applies to line widths, dashes and heads in a scaled group?
-18. → [51](51-crop-rotate-recolour.md), question 11.
+18. → [72](72-colours.md), question 9.

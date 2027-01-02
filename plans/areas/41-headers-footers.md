@@ -5,7 +5,7 @@ Text repeated at the top and bottom of pages: which one prints on which page and
 Shared types: `w:CT_HdrFtr/` (content), `w:CT_HdrFtrRef/` (reference).
 - **Header and footer content**, `w:hdr` (30%), `w:ftr` (36%): any paragraphs, tables (6%), content controls, pictures (23%).
 - **Which one**, `w:headerReference`, `w:footerReference` with `w:type` `default`, `first`, `even` and `r:id` of the part. Missing: taken from the previous section; in the first section none.
-- **Different first page**, `w:titlePg` (11%), per section. If the first page's header is missing, the previous section's first header is used; in the first section it stays empty.
+- **Different first page**, `w:titlePg` (11%), on or off (`w:val`), per section. If the first page's header is missing, the previous section's first header is used; in the first section it stays empty.
 - **Different odd and even pages**, `w:evenAndOddHeaders` (2%), whole document. The page number decides what is odd, including the number the section starts with.
 - **Distance from the paper edge**, `w:pgMar` `w:header`, `w:footer`: 0 to 31680 twips. Required by the format; missing: to measure.
 - A negative top or bottom margin lets header and body overlap ([39](39-paper-margins.md)).

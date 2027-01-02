@@ -4,7 +4,7 @@ Which number a paragraph gets, how it's written, and where it and the text stand
 ## Settings
 - **On the paragraph** `w:numPr`: `w:numId` (0: no list), `w:ilvl` 0 to 8 (255 allowed).
 - **List** `w:num` `w:numId` with `w:abstractNumId` and `w:lvlOverride` (`w:ilvl`, `w:startOverride`, a whole `w:lvl`, or both; Microsoft: `w:start` in that `w:lvl` is ignored).
-- **Definition** in `w:numbering`: `w:abstractNum` `w:abstractNumId`, `w:nsid` (may join definitions), `w:multiLevelType` `singleLevel`, `multilevel`, `hybridMultilevel`, `w:name`, `w:styleLink`, `w:numStyleLink`, and `w15:restartNumberingAfterBreak` (0 in 325 of 613 files, 1 in none, missing from our list of items): restart in each section.
+- **Definition** in `w:numbering`: `w:abstractNum` `w:abstractNumId`, `w:nsid` (may join definitions), `w:multiLevelType` `singleLevel`, `multilevel`, `hybridMultilevel`, `w:name`, `w:styleLink`, `w:numStyleLink`, and `w15:restartNumberingAfterBreak` (0 in 325 of 613 files, 1 in none; not in our list of items). Microsoft: 1 starts the numbers again in the next section.
 - **Level** `w:lvl` `w:ilvl`:
   - `w:start` 0 or more, upper limit unknown; absent: 0
   - `w:lvlRestart` 0 to 7: 0 never; absent: after any higher level

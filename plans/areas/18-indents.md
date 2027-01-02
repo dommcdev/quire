@@ -4,11 +4,11 @@ Distance of a paragraph from the sides of its column. Tab stops made by indents 
 ## Settings
 - **On `w:ind`**, twips: `w:left` or `w:start` (52% of documents), `w:right` or `w:end` (26%), both −31680 to 31680, negative in 17%; `w:firstLine` (33%), `w:hanging` (23%; wins over `w:firstLine`), both 0 to 31680.
 - **In characters** (7%), hundredths: `w:leftChars`, `w:startChars`, `w:rightChars`, `w:endChars`, `w:firstLineChars`, `w:hangingChars`. Microsoft: a value other than zero beats twips, also from a lower level; zero cancels the lower level's characters.
-- **Mirrored** `w:mirrorIndents` (0.1%): inside and outside; Microsoft: ignored in tables, and a hanging indent is wrong on odd pages. `w:compatSetting` `doNotFlipMirrorIndents` (497).
+- **Mirrored** `w:mirrorIndents` (0.1%), on or off (`w:val`) like the next four: inside and outside; Microsoft: ignored in tables, and a hanging indent is wrong on odd pages. `w:compatSetting` `doNotFlipMirrorIndents` (497).
 - **Right indent fits the character grid** `w:adjustRightInd`; on if absent.
 - **Beside objects** `w:doNotSuppressIndentation` (303): count the indent from the object or the margin.
 - **Direction** `w:bidi`: left and right change sides.
-- **Divisions from web pages:** `w:divId` `w:val` on a paragraph names a `w:div` with `w:id` in the web settings (`w:webSettings`, `w:divs`, `w:divsChild`): `w:marLeft`, `w:marRight`, `w:marTop`, `w:marBottom`, `w:blockQuote`, `w:bodyDiv`. Rare (1 of 613 files); whether print uses them isn't known.
+- **Blocks of a web page** (`w:divId`, `w:div`) have margins of their own: [71](71-imported-content.md).
 
 ## Not in the file
 - Rounding of each part; sums. The width of a "character": default size, paragraph's size, grid pitch.

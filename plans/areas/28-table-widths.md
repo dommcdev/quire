@@ -5,7 +5,7 @@ How wide a table and its columns are and where the table stands between the marg
 Shared types: `w:CT_TblWidth/` (width), `w:CT_OnOffOnly/` (switch).
 - **Table**, `w:tbl` with `w:tblPr`, `w:tblGrid`, then rows. 49% of documents. At most 63 cells in a row; more and Word won't open the file.
 - **Preferred table width**, `w:tblW`: `w:type` `auto` (28%), `dxa` (twips, 31%), `pct` (fiftieths of a percent, 7%; a number with `%` is whole percent and overrides the type), `nil` (read as auto). `w:w` 0 to 32767, 0 means auto; also with a unit (`mm`, `cm`, `in`, `pt`, `pc`, `pi`). Absent: auto.
-- **Column grid**, `w:gridCol` `w:w` in twips, one per column. Absent, too few, too many, 0, or at odds with the cells: to measure.
+- **Column grid**, `w:gridCol` `w:w` in twips, one per column (5 files by PHPWord add `w:type` `dxa`, which no schema knows). Absent, too few, too many, 0, or at odds with the cells: to measure.
 - **Preferred cell width**, `w:tcW`: same types and values; `dxa` 47%, `pct` 5%, `auto` 3%. 0 and `nil` mean auto.
 - Word's AutoFit commands write these: fit to contents (`auto`), fit to window (`pct` 100%), fixed width.
 - **Column sizing**, `w:tblLayout` `w:type`: `autofit` (34%) or `fixed` (26%). Absent: autofit.
@@ -30,7 +30,7 @@ Dialogs: Table Properties > Table (preferred width in inches or percent, alignme
 
 ## Works together with
 - [30](30-cell-margins.md) cell margins and spacing are part of the minimum; [32](32-table-borders.md) border thickness moves edges and takes width; [31](31-merged-cells.md) merged cells spread their needs over columns; [36](36-nested-tables.md) the inner table sets the outer's minimum; [38](38-turned-text.md) turned text swaps width and height; [37](37-floating-tables.md).
-- 3: `layoutRawTableWidth`, `doNotAutofitConstrainedTables`, `autofitToFirstFixedWidthCell`, `growAutofit`, `alignTablesRowByRow`, `doNotBreakConstrainedForcedTable`, `useWord2002TableStyleRules`. 2: every mode.
+- 3: `layoutRawTableWidth`, `layoutTableRowsApart`, `doNotAutofitConstrainedTables`, `autofitToFirstFixedWidthCell`, `growAutofit`, `alignTablesRowByRow`, `doNotBreakConstrainedForcedTable`, `useWord2002TableStyleRules`. 2: every mode.
 - 48, 49: pictures in cells, and tables beside floating objects. 42: column as the available width. 64: right-to-left. 19: a single decimal tab aligns cell text by itself. 15: break opportunities.
 - 4 widths of letters, on paper or exact, in a column's minimum; 27 the label in a column's minimum; 6 kerning in a column's minimum; 26 bullets in a column's minimum. Also 16, 24, 29, 34, 39, 45, 50, 55, 58, 60, 61, 63, 65, 66, 70, as their entries say.
 

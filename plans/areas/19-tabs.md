@@ -2,6 +2,7 @@
 Jumps to a position in the line, and dots in between. The tab after a number belongs to [27](27-numbering.md), but follows these stops.
 
 ## Settings
+Shared type: `w:CT_NonNegativeShort/`.
 - **Stops** `w:tabs`, `w:tab` with `w:pos` −31680 to 31680 twips, and `w:val`: `left` or `start` (20% of documents), `center` (10%), `right` or `end` (12%), `decimal` (0.1%), `bar` (a line, not a stop), `clear` (removes an inherited stop), `num` (old lists). At most 64 stops, as far as is known.
 - **Leader** `w:leader` (3%): `none`, `dot`, `hyphen`, `underscore`, `heavy`, `middleDot`.
 - **Default stops** `w:defaultTabStop`: twips, 0 to 32767, 720 if absent.

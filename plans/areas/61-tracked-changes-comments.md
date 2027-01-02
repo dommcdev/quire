@@ -19,7 +19,7 @@ Shared types: `w:CT_TrackChange/`, `w:CT_RunTrackChange/`, `w:CT_Markup/`, `w:CT
 - **Fixed reading pages for ink**, `w:readModeInkLockDown`: `w:actualPg`, `w:w`, `w:h`, `w:fontSz`.
 
 ## Not in the file
-- **Print settings**: with markup or without; Simple, All, No markup, Original.
+- **With markup or without**, and which view (Simple, All, None, Original): [74](74-print-and-view-options.md).
 - **Look** (Word Options > Track Changes > Advanced), kept per user: insertions (none, colour only, bold, italic, underline, double underline, strikethrough, double strikethrough), deletions and moved text also hidden, caret, number sign, colour by author or fixed, changed lines (left, right, outside border, none), comment colour, cells (inserted light blue, deleted pink, merged light yellow, split light orange), formatting.
 - The reference Word has: insertions underlined, deletions struck through, both by author; moves green, doubly struck through and doubly underlined; bars at the outside border; formatting unmarked.
 - **Balloons**: for all changes, for none, or for comments and formatting (reference Word); width in inches (3.7) or percent; left or right margin; lines to the text (on); paper in printing: Auto, Preserve (reference Word), Force landscape. Also which kinds and whose changes are shown (Show Markup: insertions and deletions, formatting, people, highlight updates, other authors, ink).

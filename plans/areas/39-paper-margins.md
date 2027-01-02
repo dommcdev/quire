@@ -21,7 +21,7 @@ Shared types: `w:CT_Rel/` (`r:id`), `w:CT_NonNegativeShort/` (`w:val`).
 
 ## Not in the file
 - The printer: its smallest margins, its resolution, its paper sizes; Word may move text or warn. The reference printer's choice matters.
-- Word Options and the Print pane: scale to another paper size (A4 and Letter resized automatically), pages per sheet, print on both sides, reverse order, draft quality, "print background colours and images", print drawings created in Word, print document properties on a page of their own, hidden text, markup, XML tags, field codes instead of values, only the data of a form, update fields or linked data first.
+- Word's print options, such as scaling between A4 and Letter and several pages on a sheet: [74](74-print-and-view-options.md).
 - The page size and margins Word uses when the file gives none, from its language and template.
 - Rounding of page size and margins to printer dots.
 - How a page is turned in the PDF when the section is landscape or its text is turned.
