@@ -39,17 +39,17 @@ Every test of a rule, passed or failed. An area has one row for each question, a
 | 2027-01-01 | a20, question 9: breaks and last lines | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 45 | 5 | 0 of 5 documents, 0 of 245 values | passed |
 | 2027-01-01 | a20, question 10: cells, headers, footers | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 30 | 5 | 5 of 5 documents, 88 of 280 values | **FAILURE** |
 | 2027-01-01 | a20, mixed: all mixed | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | – | 20 | 11 of 20 documents, 278 of 1219 values | **FAILURE** |
-| 2027-01-01 | a39, question 1: no page settings | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
-| 2027-01-01 | a39, question 2: direction and paper code | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 151 values | passed |
-| 2027-01-01 | a39, question 3: values out of range | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 112 values | passed |
-| 2027-01-01 | a39, question 4: mirrored pages | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 147 values | passed |
-| 2027-01-01 | a39, question 5: gutter | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 261 values | passed |
-| 2027-01-01 | a39, question 6: two-on-one and book fold | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 181 values | **FAILURE**: script right, but a written rule is wrong |
-| 2027-01-01 | a39, question 7: text direction | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 115 values | passed |
-| 2027-01-01 | a39, question 8: two directions on a page | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 117 values | passed |
-| 2027-01-01 | a39, question 9: paper tray | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
-| 2027-01-01 | a39, question 11: page size in the PDF | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 132 values | passed |
-| 2027-01-01 | a39, question 12: turned headers | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 111 values | passed |
+| 2027-01-01 | a39, question 1: no page settings | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 2: direction and paper code | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 151 values | passed |
+| 2027-01-01 | a39, question 3: values out of range | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 112 values | passed |
+| 2027-01-01 | a39, question 4: mirrored pages | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 147 values | passed |
+| 2027-01-01 | a39, question 5: gutter | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 261 values | passed |
+| 2027-01-01 | a39, question 6: two-on-one and book fold | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 181 values | **FAILURE**: script right, but a written rule is wrong |
+| 2027-01-01 | a39, question 7: text direction | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 115 values | passed |
+| 2027-01-01 | a39, question 8: two directions on a page | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 117 values | passed |
+| 2027-01-01 | a39, question 9: paper tray | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 11: page size in the PDF | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 132 values | passed |
+| 2027-01-01 | a39, question 12: turned headers | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 718 for the area | 5 | 0 of 5 documents, 0 of 111 values | passed |
 | 2027-01-01 | a39, mixed: all mixed | 2 | Gemini Neon, high | 16 documents of try 1 by Neon, 40 new by Opus, Opus ran the test | over 50 | 56 | 4 of 56 documents, 125 of 3442 values | **FAILURE** |
 
 **Passed on the first try:** 14 of 28 questions, 0 of 3 areas
