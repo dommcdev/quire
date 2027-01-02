@@ -2,16 +2,16 @@
 
 **Step 1: Define.** [The list](plans/step-1.md) is complete and waits for Dominic's approval. Nothing is measured or built before that.
 
-**Step 2, first three areas** (Dominic, 1 January 2027). Muse works on one issue per area:
+**Step 2, first three areas** (Dominic, 1 January 2027). Muse is paused. Three models measure one area each, to see how they compare:
 
-| Area | Issue |
-| --- | --- |
-| [20 Line spacing](plans/areas/20-line-spacing.md) | 99 |
-| [18 Indents](plans/areas/18-indents.md) | 100 |
-| [39 Paper and margins](plans/areas/39-paper-margins.md) | 101 |
+| Area | Issue | Model (all on high) |
+| --- | --- | --- |
+| [20 Line spacing](plans/areas/20-line-spacing.md) | 99 | GPT-6.2 Sol |
+| [18 Indents](plans/areas/18-indents.md) | 100 | DeepSeek V4.1 Flash |
+| [39 Paper and margins](plans/areas/39-paper-margins.md) | 101 | Gemini Neon |
 
-- Muse opens a pull request with the rules and a script that applies them. Then run `exam.py a20 SCRIPT exams/secret/a20` in `../quire-corpus/sweep/`, check by hand what the issue leaves to writing, and record the result in [plans/results.md](plans/results.md) **before** anything else.
-- After a failure Muse gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
+- They commit the rules and a script that applies them to a branch (`exams/AUTHOR.md`). Then run `exam.py a20 SCRIPT exams/secret/a20` in `../quire-corpus/sweep/`, check by hand what the issue leaves to writing, and record the result in [plans/results.md](plans/results.md) **before** anything else.
+- After a failure the author gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
 - `exams/areas.py` makes the issues. Each test compares only what its own area decides.
 
 The trial with 20 single questions ended the same evening. One was tested and failed; the other 19 were closed before a rule came in. Muse's documents for them are in `../quire-corpus/sweep/muse-q*`, the tests in `exams/used/`.
