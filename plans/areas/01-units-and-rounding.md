@@ -18,6 +18,7 @@ Nothing in the file sets a unit, but the file's units decide what gets rounded:
 
 ## Works together with
 Every area. First of all 04, 06, 17, 18, 20, 28, 39 and 49.
+- Also 74, as their entries say.
 
 ## Extremes
 Page of 0.1 inch and of 22 inches; text below and right of 1,000 pt (fewer decimals in the PDF); values of 0, 1 and 31680 twips, negative ones, one above the limit, above 32767 and above 2^31; a file with decimals where whole numbers belong; units in a file that isn't strict; hundreds of lines whose heights end on a half; page sizes that no printer has.

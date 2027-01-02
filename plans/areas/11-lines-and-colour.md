@@ -24,7 +24,7 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Raised text (8), capitals (9), spacing and width (10), tabs and leaders (19), justified gaps (17), exact line heights (20), mixed sizes, right-to-left (64), vertical text, where the line may change sides (63), tracked changes, which add lines and colours (61), fields.
 
-06 where kerned or spaced text is cut, lines are cut too. 14 which symbols, spaces and marks without width get a line. Also 02, 12, 13, 16, 22, 23, 33, 34, 43, 48, 49, 59, 65, 66, as their entries say.
+06 where kerned or spaced text is cut, lines are cut too. 14 which symbols, spaces and marks without width get a line. Also 02, 12, 13, 16, 22, 23, 33, 34, 43, 48, 49, 59, 65, 66, 72, as their entries say.
 
 ## Extremes
 Underlined spaces only, tabs only, a whole empty line; 1 and 1638 pt; ten fonts in one line; a line broken over pages; white on white; `auto` on a theme fill; RGB in small letters, short or with `#`; a theme colour that disagrees with `w:val`; a missing theme; highlight under raised letters and beside a picture; a style's highlight.
@@ -34,7 +34,7 @@ Underlined spaces only, tabs only, a whole empty line; 1 and 1638 pt; ten fonts 
 2. How does a line run through mixed fonts, sizes, colours, languages, raised letters and small capitals? Which runs share one?
 3. What's underlined, struck or highlighted at line ends, tabs, objects, breaks and empty paragraphs?
 4. Exactly when does `auto` turn white, for each kind of background, pattern and mode?
-5. How are `w:themeTint` and `w:themeShade` worked out, and which value wins when both RGB and theme are given?
+5. → [72](72-colours.md), questions 3 and 5.
 6. What do `w:strike` and `w:dstrike` do together, and across style levels?
 7. What rectangle does highlight cover for each line spacing, and which wins over shading?
 8. What does each of `w:ulTrailSpace`, `w:spaceForUL`, `w:underlineTabInNumList` and `w:printColBlack` change, in each mode? Does the last one also turn underlines, highlight and shading black, and in a PDF too?

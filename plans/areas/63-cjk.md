@@ -40,7 +40,7 @@ Given above. Signs for lines can also come from the program's own list ("Standar
 ## Works together with
 Mode (2): squeezing and hanging differ before 15. Grid (45), alignment (17), line breaks (15), fonts and hints (5), kerning (6), letter spacing and width (10), line spacing (20), lists, tabs, cells, text boxes, hyphenation of Latin words, footnotes, ruby in contents lists.
 
-18 indents counted in characters. 62 the Asian hint on these letters, room beside Asian text. Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 58, 66, 67, 68, as their entries say.
+18 indents counted in characters. 62 the Asian hint on these letters, room beside Asian text. Also 04, 08, 11, 12, 26, 38, 39, 50, 57, 58, 66, 67, 68, 73, 74, as their entries say.
 
 ## Extremes
 A line of only signs; 20 opening brackets; a column one letter wide; a hanging sign at the paper's edge; ruby longer than its base, over a line's end, and in exact lines; two-in-one with an odd count, over 2 lines; `w:vert` of 1 and 20 letters, in horizontal text; marks on spaces and Latin; three languages in a line; Asian text with no Asian font; letter spacing of −5 pt; all these in vertical pages.

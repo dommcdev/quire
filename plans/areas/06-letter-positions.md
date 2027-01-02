@@ -19,6 +19,7 @@ Where each letter stands on its line and how that is written to the PDF. Chosen 
 - Kerning across runs, across fields, with spaces, with the hyphen that Word adds, and between languages.
 - Typed ligature letters (U+FB00 to U+FB06), combining marks, letters in composed or taken-apart form.
 - PDF numbers: size, `Tc`, `TJ`, `/Widths`, text matrix, which letters a subset contains and in what order things are drawn.
+- Word's options "Use Advanced Typography", "Use subpixel positioning" and "Optimize character positioning for layout" ([74](74-print-and-view-options.md)).
 
 ## Where it can be set
 Direct, character and paragraph style, defaults, numbering level, table style. `enableOpenTypeFeatures` for the document.

@@ -4,7 +4,7 @@ Drawings in the old VML form, warped text (old and new WordArt), watermarks and 
 Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in an equivalent form.
 
 ## Settings
-**Shapes:** `v:shape` `type`, `v:shapetype` (`o:master`), `v:rect`, `v:roundrect` `arcsize` (absent 0.2), `v:oval`, `v:line` `from` `to`, `v:polyline` `points`, `v:curve` `from` `control1` `control2` `to`, `v:arc` `startangle` (0) `endangle` (90), `v:image` `src`, `v:group`, `v:background` `fill` `fillcolor` `o:targetscreensize` (page background, 43).
+**Shapes:** `v:shape` `type`, `v:shapetype` (`o:master`), `v:rect` (LibreOffice adds a `path`, which the schema doesn't allow there; does Word read it?), `v:roundrect` `arcsize` (absent 0.2), `v:oval`, `v:line` `from` `to`, `v:polyline` `points`, `v:curve` `from` `control1` `control2` `to`, `v:arc` `startangle` (0) `endangle` (90), `v:image` `src`, `v:group`, `v:background` `fill` `fillcolor` `o:targetscreensize` (page background, 43).
 - Each: `id`, `o:spid`, `o:spt` (built-in kind, 0 to 202: 1 rectangle, 2 rounded, 3 ellipse, 20 line, 75 picture, 136 to 175 WordArt, 202 text box), `class`, `coordsize`, `coordorigin`, `path`, `adj` (up to 8 numbers, some may be empty), `style` (49, 55), `print` (absent = true), `o:connectortype` (none, straight, elbow, curved), `o:bwmode`, `o:bwpure`, `o:bwnormal` (color, auto, grayScale, lightGrayScale, inverseGray, grayOutline, highContrast, black, white, undrawn, blackTextAndLines), `o:clip`, `o:cliptowrap`, `o:preferrelative`, `o:bullet`, `o:userdrawn`, `o:userhidden`, `o:oned`, `o:gfxdata`, `equationxml` (an equation saved for older versions, 66).
 - `o:insetmode`: auto, custom. Older diagrams: `o:dgmlayout`, `o:dgmnodekind`, `o:dgmlayoutmru`, `editas` (68).
 
@@ -19,7 +19,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 **Line:** `stroked` (true), `strokecolor` (black), `strokeweight` (0.75 pt in Office, 1 pt in the standard), `insetpen`, `o:forcedash`; `v:stroke` `id` `on` `weight` `color` `color2` `opacity` `linestyle` (single, thinThin, thinThick, thickThin, thickBetweenThin) `miterlimit` `joinstyle` (round, bevel, miter) `endcap` (flat, square, round) `dashstyle` (solid, shortdash, shortdot, shortdashdot, shortdashdotdot, dot, dash, longdash, dashdot, longdashdot, longdashdotdot, or numbers) `filltype` (solid, tile, pattern, frame) `src` `r:id` `imageaspect` `imagesize` `imagealignshape`; `startarrow`, `endarrow` (none, block, classic, oval, diamond, open), `startarrowwidth`, `endarrowwidth` (narrow, medium, wide), `startarrowlength`, `endarrowlength` (short, medium, long).
 - Single sides: `o:left`, `o:top`, `o:right`, `o:bottom`, `o:column`, with the same settings; drawn only if `on`, and the path is closed with x.
 
-**Shadow:** `v:shadow` `id` `on` `type` (single, double, emboss, perspective, shapeRelative, drawingRelative) `obscured` `color` (808080) `color2` `opacity` `offset` (2pt,2pt) `offset2` `origin` `matrix`.
+**Shadow:** `v:shadow` `id` `on` `type` (single, double, emboss, perspective, shapeRelative, drawingRelative) `obscured` `color` (808080) `color2` `opacity` `offset` (2pt,2pt) `offset2` `origin` `matrix`. Word for Mac adds a blur, `mv:blur` (such as `40000f`, 2 in our files), which isn't in Microsoft's papers.
 
 **3-D:** `o:extrusion` `on` `type` (perspective, parallel) `render` (solid, wireFrame, boundingCube) `viewpointorigin` `viewpoint` `plane` (XY, ZX, YZ) `skewangle` `skewamt` `foredepth` (0 to 600 pt) `backdepth` (0 to 9600 pt) `orientation` `orientationangle` `lockrotationcenter` `autorotationcenter` `rotationcenter` `rotationangle` `color` `colormode` (auto, custom) `shininess` `specularity` `diffusity` `metal` `edge` `facet` `lightface` `brightness` `lightposition` `lightlevel` `lightharsh` `lightposition2` `lightlevel2` `lightharsh2`; `o:skew` `id` `on` `offset` `origin` `matrix`. `colormode` and `plane` are in the standard, not in our item list. Every element's `v:ext`: view, edit, backwardCompatible.
 
@@ -53,7 +53,7 @@ Documents: 1.2% have a horizontal rule. `.doc` files hold all their drawings in 
 - Font replacement and "auto" size (`font-size:1pt`) in watermarks.
 
 ## Where it can be set
-On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPicBullet`; `w:background`. Design > Watermark (text, language, font, size, colour, semitransparent, diagonal or horizontal; picture, scale, washout). Text Effects > Transform.
+On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPicBullet`; `w:background`. Design > Watermark (text, ten suggestions such as CONFIDENTIAL and DRAFT, language, font, size Auto or 36 to 144, colour, semitransparent, diagonal or horizontal; picture, scale Auto, 50, 100, 150, 200 or 500%, washout). Text Effects > Transform.
 
 ## Works together with
 - Fonts and font replacement (4, 5), right-to-left and East Asian text (63, 64) in WordArt.
@@ -61,7 +61,7 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 - Shadow and transparency in the PDF (54); pictures washed out (51); picture compression (52).
 - Modes (2): in mode 15 text effects and old WordArt coexist. `mc:AlternateContent` (53).
 - Rules: paragraph indents, cells, columns, line spacing.
-- 48 old pictures and rules in the line. 50 the old form's own wrap settings and outline. 22 shading hides the watermark; borders and indents beside a rule. Also 13, 55, 56, 58, 66, 67, 69, 70, as their entries say.
+- 48 old pictures and rules in the line. 50 the old form's own wrap settings and outline. 22 shading hides the watermark; borders and indents beside a rule. Also 13, 55, 56, 58, 66, 67, 69, 70, 72, 73, 74, as their entries say.
 
 ## Extremes
 - Every old WordArt kind with 1 letter, a long line, several lines, empty `string`, letters without outline (bitmap fonts, emoji), a missing font.
@@ -88,7 +88,7 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 11. How does `font-size:1pt` or a missing size choose the size of a watermark?
 12. Which pages and sections show the watermark, over what, and how is half transparency written?
 13. How wide, high, and where is a rule for each `o:hr*` setting; what line height does it take, and which colours does its shaded form use?
-14. What do `v:background` and `print` do on paper? For `o:bwmode` and `o:bwpure` see [51](51-crop-rotate-recolour.md), question 11.
+14. What do `v:background` and `print` do on paper? For `o:bwmode` and `o:bwpure` see [72](72-colours.md), question 9.
 15. Which value wins when they disagree: `filled`, `fillcolor`, `stroked`, `strokecolor`, `strokeweight`, `path` on the shape or those of `v:fill`, `v:stroke`, `v:path`; `style` or `w10:wrap` `anchorx` `anchory`?
 16. Does `o:callout` change a callout's shape on opening?
 17. When are `o:shapedefaults` used for shapes in the file?

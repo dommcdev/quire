@@ -1,8 +1,8 @@
 # 70. Old .doc files
-What the binary format stores differently from .docx, what must be read, and what Word lays out differently in such files. Also, as a guest without an area of its own: imported parts and web-page remains in .docx. Each setting's effect is measured in its own area; the numbers in brackets name it.
+What the binary format stores differently from .docx, what must be read, and what Word lays out differently in such files. Imported parts and web pages in .docx are [71](71-imported-content.md). Each setting's effect is measured in its own area; the numbers in brackets name it.
 
 ## Settings
-Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeasure/`, `w:CT_Divs/` (attribute `w:val`). Source: Microsoft's MS-DOC. 32% of our documents are .doc. "Sprm" is Microsoft's word for one stored property; the code follows the name.
+Source: Microsoft's MS-DOC. 32% of our documents are .doc. "Sprm" is Microsoft's word for one stored property; the code follows the name.
 
 **File and text**
 - A container (MS-CFB) with streams `WordDocument`, `0Table` or `1Table` (`fWhichTblStm` says which), `Data`, `ObjectPool`, property sets `SummaryInformation` and `DocumentSummaryInformation`, `Macros`, `MsoDataStore` (custom XML), signatures.
@@ -84,11 +84,6 @@ Shared types: `w:CT_PixelsMeasure/`, `w:CT_TwipsMeasure/`, `w:CT_SignedTwipsMeas
 - **Versions before Word 97** (`nFib` below 00C1: Word 2, 6, 95) have another layout and aren't in Microsoft's paper.
 - A file named .doc may really be RTF, a web page, plain text, or .docx.
 
-**Imported parts and web-page remains** (.docx)
-- **Imported file**, `w:altChunk` `r:id`, `w:altChunkPr` `w:matchSrc` on, off (keep the source's look): Word, template, macro, RTF, web page, text, XML. **Subdocument**, `w:subDoc`. Shared type `w:CT_Rel/` `r:id`.
-- **Blocks of a web page**, `w:webSettings`, `w:divs`, `w:divsChild`, `w:div` `w:id` (not 0), pointed at by `w:divId` in paragraphs and rows: `w:marLeft`, `w:marRight`, `w:marTop`, `w:marBottom`, `w:divBdr` with `w:top`, `w:left`, `w:bottom`, `w:right` (borders as in [32](32-table-borders.md)), `w:blockQuote`, `w:bodyDiv` on, off.
-- **Frames of a web page**, `w:frameset`, `w:frame`: `w:sz`, `w:frameLayout` `rows`, `cols`, `none`, `w:framesetSplitbar` (`w:w`, `w:color`, `w:noBorder`, `w:flatBorders`), `w:sourceFileName`, `w:src`, `w:marW`, `w:marH` in pixels, `w:scrollbar` `on`, `off`, `auto`, `w:noResizeAllowed`, `w:linkedToFile`; `w:pixelsPerInch` 0 to 1023 turns their pixels into inches.
-
 ## Not in the file
 - Compatibility mode: a .doc opens in old mode ("Compatibility Mode"); which number equals which version, and whether it lays out exactly as a .docx with that mode.
 - Defaults that differ: missing options here mean old behaviour; character set by font and language; default style sheet.
@@ -102,14 +97,13 @@ Properties on characters, paragraphs, rows (through the row-end mark), sections,
 ## Works together with
 - Every area; most with 2, 3, 20, 21, [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [36](36-nested-tables.md), [37](37-floating-tables.md), 24, 26, 27, [47](47-notes.md), 48 to 55, [58](58-page-numbers-dates-fields.md), [60](60-forms-content-controls.md), 5, 62.
 - 52, 55, 57, 69: old shapes, text boxes and OLE pictures (WMF, EMF, PICT, DIB).
-- Also 64, as their entries say.
+- Also 64, 71, 72, as their entries say.
 
 ## Extremes
 - Quick-saved files; text in 8-bit pieces with odd characters; encrypted with no password; template; glossary; damaged tables; empty file; 32 MB of text; story lengths that disagree.
 - Row with 63 cells; nested rows by depth numbers; `sprmPHugePapx`, `sprmPTableProps` with properties in `Data`; unknown sprm codes of each length; operands shorter than they should be.
 - Files by other programs that fill only the old or the new form, or both with different values.
 - Files of Word 97, 2000, 2002, 2003, 2007 and later, Mac versions, Word 6 and 95; web page, RTF and text named .doc.
-- `w:altChunk` in a cell, in a header, missing, nested; divs around lists and tables, with negative margins.
 
 ## Questions for step 2
 1. Which mode and option set does Word use for each `nFib`, and does it match a .docx of that mode line by line?
@@ -127,7 +121,7 @@ Properties on characters, paragraphs, rows (through the row-end mark), sections,
 13. Are embedded objects printed from `ObjectPool`, from `Data`, or from the drawing?
 14. Which special characters print something when they stand without their property?
 15. Does a converted .docx print exactly like its .doc, with and without "Maintain compatibility"? Which settings are changed or lost?
-16. In .docx, when an `w:altChunk` or `w:subDoc` is present, what does Word print: the imported text, with which styles, sections and headers?
-17. → [22](22-paragraph-borders.md), question 12.
-18. What prints for a document with a frameset?
+16. → [71](71-imported-content.md), questions 1, 2 and 7.
+17. → [71](71-imported-content.md), question 10.
+18. → [71](71-imported-content.md), question 12.
 19. Does a .doc saved by Word 2007 or later keep a theme of fonts and colours, and does Word use it? Microsoft's paper calls the places for it undefined.

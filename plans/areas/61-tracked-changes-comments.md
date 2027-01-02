@@ -19,9 +19,10 @@ Shared types: `w:CT_TrackChange/`, `w:CT_RunTrackChange/`, `w:CT_Markup/`, `w:CT
 - **Fixed reading pages for ink**, `w:readModeInkLockDown`: `w:actualPg`, `w:w`, `w:h`, `w:fontSz`.
 
 ## Not in the file
-- **Print settings**: with markup or without; Simple, All, No markup, Original.
-- **Look** (Word Options > Track Changes > Advanced), kept per user: insertions and deletions (colour only, bold, italic, underline, double underline, strikethrough, hidden, caret, number sign, none), moves (also double strikethrough), colour by author or fixed, changed lines (left, right, outside border, none), comment colour, cells (inserted light blue, deleted pink, merged light yellow, split light orange), formatting.
-- **Balloons**: on or off or only comments and formatting; width in inches or percent; left or right margin; lines to the text; paper in printing: Auto, Preserve, Force landscape.
+- **With markup or without**, and which view (Simple, All, None, Original): [74](74-print-and-view-options.md).
+- **Look** (Word Options > Track Changes > Advanced), kept per user: insertions (none, colour only, bold, italic, underline, double underline, strikethrough, double strikethrough), deletions and moved text also hidden, caret, number sign, colour by author or fixed, changed lines (left, right, outside border, none), comment colour, cells (inserted light blue, deleted pink, merged light yellow, split light orange), formatting.
+- The reference Word has: insertions underlined, deletions struck through, both by author; moves green, doubly struck through and doubly underlined; bars at the outside border; formatting unmarked.
+- **Balloons**: for all changes, for none, or for comments and formatting (reference Word); width in inches (3.7) or percent; left or right margin; lines to the text (on); paper in printing: Auto, Preserve (reference Word), Force landscape. Also which kinds and whose changes are shown (Show Markup: insertions and deletions, formatting, people, highlight updates, other authors, ink).
 - With markup Word shrinks the page to make room for balloons; by how much.
 - Order of colours for authors; texts such as "Formatted:", "Deleted:" in Word's language.
 
@@ -30,7 +31,7 @@ Text and paragraphs everywhere except in comments; not in table styles. Word doe
 
 ## Works together with
 - All areas: with "no markup" the document must lay out as if all changes were accepted, which includes joined paragraphs, removed rows and cells, old sections. [28](28-table-widths.md), [31](31-merged-cells.md), [34](34-table-styles.md) bands. 27 numbers of deleted paragraphs. 21 to 23 joined paragraphs. [58](58-page-numbers-dates-fields.md) changed field codes. [47](47-notes.md) deleted notes and numbers. [39](39-paper-margins.md) scaled pages. [40](40-sections-breaks.md) deleted section marks. 66 changes in equations. 48, 49 deleted pictures. [44](44-line-numbers.md) margin. 11 underline and strike drawn by markup.
-- Also 25, 26, 32, 33, 41, 42, 55, 59, 60, 69, as their entries say.
+- Also 25, 26, 32, 33, 41, 42, 55, 59, 60, 69, 71, 72, 74, as their entries say.
 
 ## Extremes
 - Everything deleted; a deleted paragraph mark before a table, at a section end, at the end of a cell, of the document; a whole table deleted; only some cells.

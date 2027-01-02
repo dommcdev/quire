@@ -13,7 +13,7 @@ a:CT_ColorScheme/*	25
 a:CT_ColorSchemeAndMapping/*	none: a spare colour scheme that Word doesn't use until someone picks it
 a:CT_ColorSchemeList/*	none: a list of spare colour schemes that Word doesn't use until someone picks one
 a:CT_Color2/?*	25
-a:CT_ColorMapping/?*	25,67
+a:CT_ColorMapping/?*	67,72
 a:CT_StyleMatrix/*	25,54
 a:CT_FillStyleList/*	25,54
 a:CT_LineStyleList/*	25,53
@@ -23,23 +23,23 @@ a:CT_ObjectStyleDefaults/*	25,53,55
 a:CT_DefaultShapeDefinition/?*	25,53,55
 a:ST_FontCollectionIndex=*	25,53
 a:ST_ColorSchemeIndex=*	25,67
-a:ST_SchemeColorVal=*	25,54
-a:ST_SystemColorVal=*	25,54
-a:CT_SystemColor/*	25,54
-a:CT_SchemeColor/*	25,54
+a:ST_SchemeColorVal=*	72
+a:ST_SystemColorVal=*	72
+a:CT_SystemColor/*	25,72
+a:CT_SchemeColor/*	72
 # Main DrawingML: colours
-a:CT_*Percentage/*	54
-a:CT_*Transform/a:*	54
-a:CT_PositiveFixedAngle/*	54
-a:CT_Angle/*	54
-a:CT_ScRgbColor/*	54
-a:CT_SRgbColor/*	54
+a:CT_*Percentage/*	72
+a:CT_*Transform/a:*	72
+a:CT_PositiveFixedAngle/*	72
+a:CT_Angle/*	72
+a:CT_ScRgbColor/*	72
+a:CT_SRgbColor/*	72
 a:CT_SRgbColor/a:srgbClr@a14:legacySpreadsheetColorIndex	none: remembers the palette number of an old Excel file, the colour itself is in val
-a:CT_HslColor/*	54
-a:CT_PresetColor/*	54
-a:ST_PresetColorVal=*	54
-a:CT_Color/a:highlight	67,68
-a:CT_Color/a:buClr	68
+a:CT_HslColor/*	72
+a:CT_PresetColor/*	72
+a:ST_PresetColorVal=*	72
+a:CT_Color/a:highlight	73
+a:CT_Color/a:buClr	73
 a:CT_Color/a:clr*	51
 a:CT_Color/a:*	54
 # Main DrawingML: fills, effects, 3D
@@ -109,7 +109,7 @@ a:CT_PresetLineDashProperties/*	53
 a:CT_DashStop*	53
 a:CT_LineProperties/@*	53
 a:CT_LineProperties/a:ln	53
-a:CT_LineProperties/a:uLn	67,68
+a:CT_LineProperties/a:uLn	73
 a:CT_LineProperties/a:ln?*	56
 a:CT_LineEndProperties/?*	53
 a:ST_LineEnd*	53
@@ -140,8 +140,8 @@ a:CT_Transform2D/a:*	51,53
 a:CT_GroupTransform2D/*	56
 a:CT_ShapeStyle/a:*	53,54
 a:CT_ShapeProperties/a:*	53
-a:CT_ShapeProperties/a:spPr@:bwMode	51,53
-a:ST_BlackWhiteMode=*	51,53
+a:CT_ShapeProperties/a:spPr@:bwMode	72
+a:ST_BlackWhiteMode=*	72
 a:CT_*Locking/*	none: only limits what can be done to the object in the editor
 a:CT_NonVisualPictureProperties/*	none: preferRelativeResize only sets what the size dialog scales from
 a:CT_NonVisualDrawingProps/*@:name	none: the name shown in the selection pane
@@ -166,24 +166,24 @@ a:CT_ThemeableLineStyle*	56
 a:ST_Guid/a:tableStyleId	56
 a:ST_OnOffStyleType=*	56
 # Main DrawingML: text of charts, SmartArt and pasted shapes (Word's own text boxes hold w:p)
-a:CT_TextBodyProperties/a:*	55,67,68
-a:CT_TextNoAutofit/*	55,67,68
-a:CT_TextNormalAutofit/*	55,67,68
-a:CT_TextShapeAutofit/*	55,67,68
-a:ST_TextVertOverflowType=*	55,67,68
-a:ST_TextHorzOverflowType=*	55,67,68
-a:ST_TextVerticalType=*	55,67,68
-a:ST_TextWrappingType=*	55,67,68
-a:ST_TextAnchoringType=*	55,67,68
-a:CT_TextBullet*	68
-a:CT_TextNoBullet/*	68
-a:CT_TextAutonumberBullet/*	68
-a:CT_TextCharBullet/*	68
-a:CT_TextBlipBullet/*	68
-a:ST_TextAutonumberScheme=*	68
-a:CT_TextListStyle/*	67,68
-a:CT_Text*	67,68
-xsd:string/a:t	67,68
+a:CT_TextBodyProperties/a:*	55,73
+a:CT_TextNoAutofit/*	55,73
+a:CT_TextNormalAutofit/*	55,73
+a:CT_TextShapeAutofit/*	55,73
+a:ST_TextVertOverflowType=*	55,73
+a:ST_TextHorzOverflowType=*	55,73
+a:ST_TextVerticalType=*	55,73
+a:ST_TextWrappingType=*	55,73
+a:ST_TextAnchoringType=*	55,73
+a:CT_TextBullet*	73
+a:CT_TextNoBullet/*	73
+a:CT_TextAutonumberBullet/*	73
+a:CT_TextCharBullet/*	73
+a:CT_TextBlipBullet/*	73
+a:ST_TextAutonumberScheme=*	73
+a:CT_TextListStyle/*	73
+a:CT_Text*	73
+xsd:string/a:t	73
 a:CT_TextCharacterProperties/@:dirty	none: remembers that the text needs a spelling check
 a:CT_TextCharacterProperties/@:err	none: remembers a spelling mistake, whose wavy line is never printed
 a:CT_TextCharacterProperties/@:noProof	none: only switches off the spelling check
@@ -191,15 +191,15 @@ a:CT_TextCharacterProperties/@:smtClean	none: remembers that smart tags were che
 a:CT_TextCharacterProperties/@:smtId	none: number of a smart tag, never drawn
 a:CT_TextCharacterProperties/@:bmk	none: the name of a link target, never drawn
 a:CT_TextField/a:fld@:id	none: an identifier of the field, never drawn
-a:ST_TextUnderlineType=*	67,68
-a:ST_TextStrikeType=*	67,68
-a:ST_TextCapsType=*	67,68
-a:ST_TextTabAlignType=*	68
-a:ST_TextAlignType=*	67,68
-a:ST_TextFontAlignType=*	67,68
+a:ST_TextUnderlineType=*	73
+a:ST_TextStrikeType=*	73
+a:ST_TextCapsType=*	73
+a:ST_TextTabAlignType=*	73
+a:ST_TextAlignType=*	73
+a:ST_TextFontAlignType=*	73
 a:CT_Hyperlink/a:hlinkHover	none: only for pointing at a link with the mouse
 a:CT_Hyperlink/a:hlinkMouseOver	none: only for pointing at a link with the mouse
-a:CT_Hyperlink/a:hlinkClick	67,68
+a:CT_Hyperlink/a:hlinkClick	73
 a:CT_Hyperlink/@*	none: where a link leads or how it reacts to a click, never drawn
 # Main DrawingML: sound, film, animation
 a:CT_*Audio*	none: only PowerPoint's slides can hold sound, and sound has no picture
@@ -230,7 +230,7 @@ a14:CT_NonVisualInkContentPartProperties/*	69
 a14:CT_ContentPartLocking/*	none: only limits what can be done to the object in the editor
 a14:CT_ShadowObscured/*	54
 a14:CT_UseLocalDpi/*	52
-a14:CT_TextMath/*	66,67,68
+a14:CT_TextMath/*	66,73
 a:CT_NonVisualDrawingProps/a14:*	69
 a:CT_NonVisualDrawingProps/a14:cNvPr@:name	none: the name shown in the selection pane
 a:CT_NonVisualDrawingProps/a14:cNvPr@:title	69
@@ -264,7 +264,7 @@ a:CT_*/am3d:*	69
 am3d:CT_*/am3d:*	69
 aanim:*	69
 */a3danim:*	69
-ahyp:*	67,68
+ahyp:*	73
 ask:*	53
 aclsh:*	none: notes that a sensitivity label added the shape, which is drawn like any other
 aoe:*	none: the web address of online content; the page shows its saved picture
@@ -274,14 +274,14 @@ thm15:*	none: names and sizes of theme variants for PowerPoint's gallery
 */oac:*	none: commands sent between people editing at once, not saved in a document
 a:CT_HSLEffect/a:*	51
 a:CT_Point3D/@*	54,69
-a:CT_RegularTextRun/*	67,68
-a:CT_Bool/a:rtl*	67,68
+a:CT_RegularTextRun/*	73
+a:CT_Bool/a:rtl*	73
 a:CT_GroupShapeProperties/dsp:*	68
 a:CT_GroupShapeProperties/cdr:*	67
 a:CT_NonVisualDrawingShapeProps/cdr:*	67
 a:CT_NonVisualConnectorProperties/cdr:*	67
 a:CT_TextBody/dsp:*	68
-a:CT_TextCharacterProperties/cs:*	67
+a:CT_TextCharacterProperties/cs:*	73
 oac:*	none: commands sent between people editing at once, not saved in a document
 a:CT_TextParagraphProperties/oac:*	none: commands sent between people editing at once, not saved in a document
 a:CT_TextBodyProperties/oac:*	none: commands sent between people editing at once, not saved in a document
@@ -294,7 +294,7 @@ a:CT_TextBody/cx:*	67
 a:CT_TextBody/cdr:*	67
 a:CT_TextBody/dgm:*	68
 a:CT_TextListStyle/dgm1612:*	68
-a:CT_TextBodyProperties/cs:*	67
+a:CT_TextBodyProperties/cs:*	73
 a:CT_NonVisualDrawingProps/cdr*:cNvPr	67
 a:CT_NonVisualDrawingProps/w14:cNvPr*	69
 # Placing objects in Word

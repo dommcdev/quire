@@ -13,13 +13,13 @@ Shared type: `w:CT_Border/`.
 - **Space**, `w:space`: 0 to 31 points from the edge or the text.
 - **Whole document**: `w:bordersDoNotSurroundHeader`, `w:bordersDoNotSurroundFooter` (only with "text"), `w:alignBordersAndEdges` (pulls paragraph and table borders within 10.5 pt onto the page border). Absent: off.
 - **First page different**, `w:titlePg`: to check whether it matters for `w:display`.
-- **Page background**, `w:background` (3%): `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`, or a drawing inside (gradient, texture, pattern, picture).
+- **Page background**, `w:background` (3%): `w:color` (`auto` or RGB), `w:themeColor`, `w:themeTint`, `w:themeShade`, or a drawing inside (gradient, texture, pattern, picture): `v:background` `fill` `fillcolor` `o:bwmode` `o:bwpure` `o:bwnormal` ([72](72-colours.md)) `o:targetscreensize`, or `w:drawing`.
 - **Show the background**, `w:displayBackgroundShape`: on, off. Absent: off.
-- Dialog: Borders and Shading > Page Border: None, Box, Shadow, 3-D, Custom; Apply to whole document, this section, first page only, all except first page; Options: margins, Measure from, Align paragraph borders and table edges with page border, Always display in front, Surround header, Surround footer.
+- Dialog: Borders and Shading > Page Border: None, Box, Shadow, 3-D, Custom; Apply to whole document, this section, first page only, all except first page; width ¼ to 6 pt for lines, 1 to 31 pt for art; Options: margins, Measure from, Align paragraph borders and table edges with page border, Always display in front, Surround header, Surround footer.
 
 ## Not in the file
 - Pictures of the art borders: they are part of Word. Their tiling, stretching, corners, and how colour applies.
-- Word prints the background only if the option "print background colours and images" is on (off in a new installation).
+- Word prints the background only if the option "print background colours and images" is on (off in a new installation; [74](74-print-and-view-options.md)).
 - Exact place of thick and compound lines against the distance; rounding; corners.
 - Automatic text colour on a dark background.
 
@@ -29,7 +29,7 @@ Borders per section; background for the whole document.
 ## Works together with
 - [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 54 fills, 57 old shapes for the background. 25 theme colours. 11 automatic colour.
 - 3: `printColBlack`.
-- 50 objects that wrap at a page border. Also 33, 44, 46, 51, 52, as their entries say.
+- 50 objects that wrap at a page border. Also 33, 44, 46, 51, 52, 72, 74, as their entries say.
 
 ## Extremes
 - Each line style and art name at the smallest and largest size; size and space beyond the range; only one, two or three sides; a different style on each side; art on one side, line on the other.

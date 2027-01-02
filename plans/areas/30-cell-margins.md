@@ -16,6 +16,7 @@ Shared types: `w:CT_TblWidth/`, `w:CT_TblWidthDxaNil/` (width), `w:CT_OnOffOnly/
 
 ## Where it can be set
 Direct on cell, row exception (`w:tblPrEx`), table, table style, conditional style (where `w:tcMar`, `w:vAlign` and `w:noWrap` then apply to whole rows even if the condition is a column or corner), base style, document default table style.
+Dialogs: Cell Options ("Same as the whole table", four margins, "Wrap text", "Fit text"), Table Options (default cell margins, "Allow spacing between cells"), Cell vertical alignment (Top, Center, Bottom).
 
 ## Works together with
 - [32](32-table-borders.md): half the border stands inside the margin; spacing separates borders and changes conflicts. [33](33-cell-shading.md): table shading shows only in the spacing. [28](28-table-widths.md): margins and spacing in the minimum width and the table's left edge. [35](35-tables-across-pages.md): margins repeated at a page cut. [31](31-merged-cells.md): alignment over merged rows. [38](38-turned-text.md): which side is "top" when text is turned. 64: left and right swap in right-to-left tables.

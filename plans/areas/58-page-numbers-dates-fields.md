@@ -24,16 +24,16 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
   - Numbers: `Arabic`, `ArabicDash`, `ALPHABETIC`, `alphabetic`, `ROMAN`, `roman`, `Ordinal`, `OrdText`, `CardText`, `DollarText`, `Hex`, `AIUEO`, `IROHA`, `ARABICABJAD`, `ARABICALPHA`, `BAHTTEXT`, `CHINESENUM1` to `CHINESENUM3`, `CHOSUNG`, `GANADA`, `CIRCLENUM`, `DBCHAR`, `SBCHAR`, `DBNUM1` to `DBNUM4`, `GB1` to `GB4`, `HEBREW1`, `HEBREW2`, `HINDIARABIC`, `HINDICARDTEXT`, `HINDILETTER1`, `HINDILETTER2`, `KANJINUM1` to `KANJINUM3`, `THAIARABIC`, `THAICARDTEXT`, `THAILETTER`, `VIETCARDTEXT`, `ZODIAC1` to `ZODIAC3`.
   - Text: `Caps`, `FirstCap`, `Lower`, `Upper`.
   - Look of the result: `CHARFORMAT` (like the first letter of the code), `MERGEFORMAT` (keep the old result's look), `MERGEFORMATINET` (keep the picture's size).
-- **Calendar**, `\h` Hijri or Hebrew, `\s` Saka; `\l` last used format.
+- **Calendar**, `\h` Hijri or Hebrew, `\s` Saka, `\u` Um-al-Qura; `\l` last used format.
 
 **Field codes of this area** (not case-sensitive)
 - Numbering: `PAGE` (29.5% of documents), `NUMPAGES` (7.1%), `SECTION`, `SECTIONPAGES`; `REVNUM`, `EDITTIME`.
-- Date and time: `DATE`, `TIME`, `CREATEDATE`, `SAVEDATE`, `PRINTDATE`: `\@`, `\h`, `\s`, `\l`.
+- Date and time: `DATE`, `TIME`, `CREATEDATE`, `SAVEDATE`, `PRINTDATE`: `\@`, `\h` (Hijri), `\s` (Saka), `\u` (Um-al-Qura), `\l`.
 - Document information: `AUTHOR`, `COMMENTS`, `DOCPROPERTY` name, `DOCVARIABLE` name, `FILENAME` `\p`, `FILESIZE` `\k` `\m`, `INFO` category, `KEYWORDS`, `LASTSAVEDBY`, `NUMCHARS`, `NUMWORDS`, `SUBJECT`, `TEMPLATE` `\p`, `TITLE`, `USERADDRESS`, `USERINITIALS`, `USERNAME`.
 - Sums, `=`: operators `+ - * / ^ %` and comparisons `= < > <= >= <>`; `ABS`, `AND`, `AVERAGE`, `COUNT`, `DEFINED`, `FALSE`, `INT`, `MAX`, `MIN`, `MOD`, `NOT`, `OR`, `PRODUCT`, `ROUND`, `SIGN`, `SUM`, `TRUE`, also `IF`; cells `A1`, `A1:B2`, `B:B`, `1:1`, `R1C1`, `ABOVE`, `BELOW`, `LEFT`, `RIGHT`, another table through its bookmark.
 - Choice and questions: `IF`, `COMPARE` (with `*` and `?`), `SET`, `ASK` `\d` `\o`, `FILLIN` `\d` `\o`, `QUOTE`.
 - Mail merge: `MERGEFIELD` `\b` `\f` `\m` `\v`, `MERGEREC`, `MERGESEQ`, `NEXT`, `NEXTIF`, `SKIPIF`, `DATABASE` `\b` `\c` `\d` `\f` `\h` `\l` `\o` `\s` `\t`, `ADDRESSBLOCK` `\c` `\d` `\e` `\f` `\l`, `GREETINGLINE` `\e` `\f` `\l`.
-- Text from elsewhere: `INCLUDETEXT` `\!` `\c` `\n` `\t` `\x` (`\e`, `\m` ignored), `INCLUDE`, `INCLUDEPICTURE` `\c` `\d` (1.1%; also `\x`, `\y` seen in files), `IMPORT`, `LINK` `\a` `\b` `\d` `\f` `\h` `\p` `\r` `\t` `\u`, `DDE`, `DDEAUTO`, `EMBED`, `SHAPE`, `AUTOTEXT`, `GLOSSARY`, `AUTOTEXTLIST` `\s` `\t`.
+- Text from elsewhere: `INCLUDETEXT` and `INCLUDE` ([71](71-imported-content.md)), `INCLUDEPICTURE` `\c` `\d` `\x` `\y` (1.1%; the same), `IMPORT`, `LINK` `\a` `\b` `\d` `\f` `\h` `\p` `\r` `\t` `\u`, `DDE`, `DDEAUTO`, `EMBED`, `SHAPE`, `AUTOTEXT`, `GLOSSARY`, `AUTOTEXTLIST` `\s` `\t`.
 - Letters and position: `SYMBOL` `\a` `\f` `\h` `\j` `\s` `\u`; `ADVANCE` `\d` `\l` `\r` `\u` `\x` `\y`; `EQ` with `\a` (`\ac \al \ar \co \hs \vs`), `\b` (`\bc \lc \rc`), `\d` (`\ba \fo \li`), `\f`, `\i` (`\fc \in \pr \su \vc`), `\l`, `\o` (`\ac \al \ar`, and `\ad` with `\* jc0` and up, `\* "Font:…"`, `\* hps…`, which old phonetic guides use, 63), `\r`, `\s` (`\ai \di \do \up`), `\x` (`\bo \le \ri \to`).
 - Numbers of paragraphs: `LISTNUM` `\l` `\s`; old: `AUTONUM` `\s`, `AUTONUMLGL` `\e` `\s`, `AUTONUMOUT`, `BIDIOUTLINE`.
 - Barcodes: `DISPLAYBARCODE`, `MERGEBARCODE` (plus `\a`) with data and a type (`QR`, `CODE128`, `CODE39`, `JPPOST`, `EAN8`, `EAN13`, `JAN8`, `JAN13`, `UPCA`, `UPCE`, `NW7`, `ITF14`, `CASE`) and `\h` height in twips, `\s` scale 10 to 1000%, `\q` error level, `\p` `STD` `SUP2` `SUP5` `CASE`, `\x`, `\d`, `\c` `STD` `EXT` `ADD`, `\r` turn 0 to 3, `\f` and `\b` colours, `\t` text; `BARCODE` `\b` `\f` `\u`.
@@ -49,18 +49,19 @@ Shared types: `w:CT_String/`, `w:CT_DecimalNumber/`, `w:CT_UnsignedDecimalNumber
 
 ## Not in the file
 - **When Word updates**: on opening, on laying out pages, before printing, or only by hand, different per field. Else the saved result prints. This is the main question of the area.
-- The option "update fields before printing", "print field codes instead of their values", "update linked data before printing", "field codes showing".
+- Word's options to update fields or links before printing, or to print the codes: [74](74-print-and-view-options.md).
 - The clock, time zone, user name, initials and address, file name and place, system language with its separators, printer. `DATE` and `TIME` in reference prints are those of that day.
 - Error texts such as "Error! Bookmark not defined." in Word's own language, and the bold type they have.
 - Grey shading of fields is only on screen.
 
 ## Where it can be set
 Anywhere in text, also in headers, notes, text boxes, cells, links, list text (not), content controls. Look: from the runs of the saved result, or from the switches above.
+Word's Field dialog offers 73 names. It leaves out the barcodes `DISPLAYBARCODE` and `MERGEBARCODE`, `GLOSSARY`, `IMPORT`, `INCLUDE`, `EMBED`, `SHAPE`, `DDE`, `ADDIN` and others, which work when typed or come from older files.
 
 ## Works together with
 - [39](39-paper-margins.md), [40](40-sections-breaks.md) restarts and blank pages. [41](41-headers-footers.md) values for each page. [35](35-tables-across-pages.md) repeated headers. [47](47-notes.md) formats. 27 chapter numbers, `LISTNUM`, number formats. 66 equations beside `EQ`. 8, 20 `ADVANCE`, raised text. 48, 52, 69 included pictures and linked objects. 49, 57 `SHAPE`. 15 result text breaks like other text. 64 digits in right-to-left text. [61](61-tracked-changes-comments.md) changed fields. [60](60-forms-content-controls.md). 5, 14 `SYMBOL` fonts.
 - 3: `convMailMergeEsc`, `uiCompat97To2003`, `displayHangulFixedWidth`.
-- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. 63 East Asian numbers, calendars and phonetic guides in fields. Also 09, 11, 19, 25, 55, 59, 70, as their entries say.
+- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. 63 East Asian numbers, calendars and phonetic guides in fields. Also 09, 11, 19, 25, 55, 59, 70, 71, 72, 74, as their entries say.
 
 ## Extremes
 - Field with no result; no `separate`; no `end`; no code; 10 levels deep; begun in one paragraph, cell or note and ended in another; unknown code; misspelt switch; code split over many runs; locked and dirty at once.

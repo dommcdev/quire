@@ -7,7 +7,7 @@ Where a section, a page or a column of text ends and what follows. What a sectio
 - **How the section starts**, `w:type` `w:val`: `nextPage`, `continuous` (5%), `evenPage`, `oddPage` (0.2%), `nextColumn`. It describes the start of the section that carries it. Absent: next page. Word requires the value.
 - **Break in text**, `w:br` `w:type` `page` (16%); with other values or none it is a line or column break (15, [42](42-columns.md)).
 - **Saved page ends**, `w:lastRenderedPageBreak`: where Word broke last time; only a hint.
-- **Collapsed heading**, `w15:collapsed` in a paragraph's settings: text under it is folded away; on, off.
+- **Collapsed heading**, `w15:collapsed` in a paragraph's settings: text under it is folded away; on, off. Word's option "Expand all headings when opening a document" is off in a new installation ([74](74-print-and-view-options.md)).
 - Dialog: Breaks (Page, Column, Text Wrapping; Next Page, Continuous, Even Page, Odd Page), Page Setup > Layout > Section start.
 
 ## Not in the file
@@ -24,7 +24,7 @@ Sections per paragraph and at the end of the body; page breaks anywhere in body 
 ## Works together with
 - [39](39-paper-margins.md), [41](41-headers-footers.md), [42](42-columns.md), [43](43-page-borders-background.md), [44](44-line-numbers.md), [45](45-line-grid.md), [46](46-page-vertical-alignment.md), [47](47-notes.md), [58](58-page-numbers-dates-fields.md) page number restart. 23 widow control and keep with next around breaks. 20, 21: space before at a page top, after a break. 27: numbering goes on. [35](35-tables-across-pages.md), [37](37-floating-tables.md): tables and floating objects near a break; break inside a table. 24, 49. [61](61-tracked-changes-comments.md): deleted breaks and section marks. 14: hidden breaks.
 - 2, 3: `splitPgBreakAndParaMark`, `suppressSpBfAfterPgBrk`, `suppressSpacingAtTopOfPage`, `suppressTopSpacing`, `noColumnBalance`, `convMailMergeEsc`.
-- Also 50, 59, 60, as their entries say.
+- Also 50, 59, 60, 71, as their entries say.
 
 ## Extremes
 - Break as first and last thing of the document, of a paragraph, of a section; two and three breaks in a row; a break followed only by spaces; page break directly before a section break, after "page break before".

@@ -1,5 +1,5 @@
 # 55. Text boxes
-Word text inside shapes: its room, insets, direction, vertical place, fitting, linked boxes and what's cut. The shape is [53](53-shapes-lines-arrows.md), its place [49](49-floating-position.md), WordArt bending [57](57-vml-wordart-watermarks.md). Text of charts and SmartArt is in [67](67-charts.md) and [68](68-smartart.md).
+Word text inside shapes: its room, insets, direction, vertical place, fitting, linked boxes and what's cut. The shape is [53](53-shapes-lines-arrows.md), its place [49](49-floating-position.md), WordArt bending [57](57-vml-wordart-watermarks.md). Text of charts and SmartArt is [73](73-drawing-text.md).
 
 ## Settings
 **DrawingML**, `wps:wsp`
@@ -43,7 +43,7 @@ Directly in the shape; VML shape type; document defaults for VML (`w:shapeDefaul
 - Turned, mirrored shapes (53), groups with scaling (56): letters keep their size. Transparent fill, shadow on text, 3-D (54).
 - Fields, numbering and page numbers inside: counted in which order with body text? Style lists (26, 27).
 - Tracked changes (61), vertical text (63), right-to-left (64), compatibility modes (2).
-- 21 space at a box's top and bottom. 16 division in boxes. 17 alignment in a box that doesn't wrap. 19 tabs in a box that doesn't wrap. 28 100% width in a box. 35 tables across linked boxes. 41 boxes in headers, do they push the body. 57 the old form of a box. 59 headings and captions in boxes. Also 15, 18, 39, 66, 68, 70, as their entries say.
+- 21 space at a box's top and bottom. 16 division in boxes. 17 alignment in a box that doesn't wrap. 19 tabs in a box that doesn't wrap. 28 100% width in a box. 35 tables across linked boxes. 41 boxes in headers, do they push the body. 57 the old form of a box. 59 headings and captions in boxes. Also 15, 18, 39, 66, 68, 70, 73, 74, as their entries say.
 
 ## Extremes
 - No text at all, one empty paragraph, only a table, a picture wider than the box, a word wider than the box.

@@ -1,0 +1,23 @@
+# Areas shared by many others: colours (72) and Word's own options (74). Added to what the other files say. See tools/scope.py.
+w:CT_*@w:theme*	72
+w:ST_ThemeColor=*	72
+w:ST_HexColorAuto=*	72
+w:CT_ColorSchemeMapping/*	72
+w:ST_ColorSchemeIndex=*	72
+w:CT_OnOff/w:printColBlack	72
+w14:CT_PositiveFixedPercentage/?*	72
+w14:CT_Percentage/?*	72
+w14:CT_SRgbColor/*	72
+w14:CT_SchemeColor/*	72
+w14:ST_SchemeColorVal=*	72
+a:CT_ColorMapping/c*:clrMapOvr*	72
+*@:bwMode	72
+*@o:bw*	72
+o:ST_BWMode=*	72
+w:CT_View/w:view*	74
+w:ST_View=*	74
+w:CT_OnOff/w:displayBackgroundShape	74
+w:CT_OnOff/w:updateFields	74
+w:CT_OnOff/w:printFormsData	74
+w:CT_OnOff/w:printPostScriptOverText	74
+w:CT_TrackChangesView/w:revisionView	74

@@ -26,7 +26,7 @@ Right-to-left paragraphs and runs, mixed directions, joined letters, stretching,
 ## Works together with
 Alignment, indents, tabs and leaders (17 to 19): mirrored. Lists (26, 27): number on the right. Borders' left and right (22), frames and drop caps (24), columns (42), tables with `w:bidiVisual` (28), cells, notes, page numbers, objects' inside and outside, fields and links inside a line, equations, text boxes, old files with code pages (70), fallback fonts (5).
 
-07 size, bold and slant of complex text. 09 small capitals on joined letters. 59 contents and indexes from the right. Also 06, 10, 11, 12, 13, 14, 31, 32, 34, 37, 38, 39, 44, 48, 50, 57, 60, 67, 68, as their entries say.
+07 size, bold and slant of complex text. 09 small capitals on joined letters. 59 contents and indexes from the right. Also 06, 10, 11, 12, 13, 14, 31, 32, 34, 37, 38, 39, 44, 48, 50, 57, 60, 67, 68, 73, 74, as their entries say.
 
 ## Extremes
 English in Arabic in English, three levels deep; only signs or numbers in a right-to-left line; phone numbers, dates, 50%, −5, 1/2; brackets split by a change of run; `w:rtl` on English and none on Arabic; `w:bidi` off with all runs right to left; 61 nested embeddings and unclosed ones; five marks on a letter; letter spacing of ±5 pt; kashida in one-word lines; a tab between directions.

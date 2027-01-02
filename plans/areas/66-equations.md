@@ -55,7 +55,7 @@ Run, control properties, equation, document. Equation Options dialog: default fo
 - Line breaks by hand (15), wrapping around objects (50).
 - East Asian and right-to-left text inside (63, 64); fields, bookmarks and notes inside equations.
 - Modes (2); SmartArt and charts hold `a14:m` or only a picture as fallback.
-- 13 text effects on equations. 57 the picture for older versions. 67 equations kept in chart text. 68 equations in SmartArt text. Also 04, 05, 58, 59, 60, as their entries say.
+- 13 text effects on equations. 57 the picture for older versions. 67 equations kept in chart text. 68 equations in SmartArt text. Also 04, 05, 58, 59, 60, 72, 73, 74, as their entries say.
 
 ## Extremes
 - Every argument empty (placeholder box: printed or not?), one letter, tall, deep, many levels.

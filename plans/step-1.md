@@ -7,11 +7,11 @@ Every area of Word that affects how a page looks.
 ## To do
 
 - [x] Draft the areas
-- [x] Assign every element, attribute and value of Microsoft's file format to an area: 9,211 items, none left (`tools/scope.py`). 1,659 are marked as not changing the page, each with a reason.
+- [x] Assign every element, attribute and value of Microsoft's file format to an area: 9,211 items, none left (`tools/scope.py`). 1,655 are marked as not changing the page, each with a reason.
 - [x] Add what no file contains, such as how Word breaks lines, replaces fonts and rounds
-- [ ] Write each area's entry: 70 of 74
+- [x] Write each area's entry: 74 of 74
 - [x] Check the list against what 2,721 real documents contain
-- [ ] Check the list against Word's own menus and dialogs
+- [x] Check the list against Word's own menus and dialogs. Not seen: what needs a mail merge source (address block, greeting line, rules), Change Chart Type, Select Data, Web Options, Font Substitution, Drawing Grid, and the options Word only shows with an East Asian or right-to-left editing language
 - [x] Have someone who wrote none of it look for gaps
 - [x] Put the areas in order: what others depend on first, then the most common
 - [ ] Dominic agrees
@@ -110,11 +110,11 @@ Percentages are shares of 906 documents from the web, counted in December 2026. 
 | 69 | [Embedded objects, 3-D models and ink](areas/69-embedded-objects.md) | embedded 2% |
 | | **Files** | |
 | 70 | [Old `.doc` files](areas/70-old-doc-files.md) | 32% |
-| 71 | Imported content: other files and web pages inside a document | – |
+| 71 | [Imported content: other files and web pages inside a document](areas/71-imported-content.md) | – |
 | | **Shared by many areas** | |
-| 72 | Colours: theme, tint, shade, conversion | – |
-| 73 | Text inside shapes, charts and SmartArt | – |
-| 74 | Word's own options for printing and viewing | all |
+| 72 | [Colours: theme, tint, shade, conversion](areas/72-colours.md) | – |
+| 73 | [Text inside shapes, charts and SmartArt](areas/73-drawing-text.md) | – |
+| 74 | [Word's own options for printing and viewing](areas/74-print-and-view-options.md) | all |
 
 ## Order
 
@@ -123,9 +123,8 @@ Areas others depend on come first, then the more common ones. "Needs" names the 
 The marks go by [our earlier notes](../docs/research/README.md) alone:
 
 - **mostly measured** (7): the main rules predicted new documents. Questions are still open in each.
-- **partly** (43): a main part is measured, or the rules come from a few documents.
-- **new** (20): nothing, or only single details.
-- Areas 71 to 74 aren't judged until their entries are written.
+- **partly** (44): a main part is measured, or the rules come from a few documents.
+- **new** (23): nothing, or only single details.
 
 Areas 2, 25 and 3 can't be finished in one go: 2 and 25 fix their general rules first, then each area tests its own settings in every mode and at every level. Notes (47) also depend on columns (42): note areas in columns wait for 42. Arabic numbers in lists (64) and grids in cells (45) close with the later of the two areas.
 
@@ -136,9 +135,9 @@ Everything is measured with these, so a mistake here shifts all later results.
 | | Area | Needs | Documents | State |
 | ---: | --- | --- | --- | --- |
 | 1 | 1 [Units and rounding](areas/01-units-and-rounding.md) | – | all | **mostly measured** |
-| 2 | 74 Word's own options for printing and viewing | – | all | not judged yet |
+| 2 | 74 [Word's own options for printing and viewing](areas/74-print-and-view-options.md) | – | all | **new** |
 | 3 | 4 [Font measurements: widths, line heights](areas/04-font-measurements.md) | 1 | all | **partly** |
-| 4 | 72 Colours: theme, tint, shade, conversion | – | – | not judged yet |
+| 4 | 72 [Colours: theme, tint, shade, conversion](areas/72-colours.md) | – | – | **partly** |
 | 5 | 2 [Compatibility modes 15, 14, 12, 11 and none](areas/02-compatibility-modes.md) | – | 15: 47%, 14: 11%, 12: 5%, none: 5%, 11: 1% | **partly** |
 | 6 | 25 [Styles, defaults and themes](areas/25-styles-and-themes.md) | – | – | **partly** |
 | 7 | 5 [Missing and embedded fonts](areas/05-fonts.md) | 4 | embedded 1% | **partly** |
@@ -204,7 +203,7 @@ Needed by tables, notes, columns and floating objects.
 | 43 | 51 [Crop, rotate, recolour](areas/51-crop-rotate-recolour.md) | 52 | crop 6%, rotate 2% | **partly** |
 | 44 | 53 [Shapes, lines and arrows](areas/53-shapes-lines-arrows.md) | 49, 72 | 20% | **partly** |
 | 45 | 55 [Text boxes](areas/55-text-boxes.md) | 20, 21, 49, 53 | 15% | **partly** |
-| 46 | 73 Text inside shapes, charts and SmartArt | 55 | – | not judged yet |
+| 46 | 73 [Text inside shapes, charts and SmartArt](areas/73-drawing-text.md) | 55 | – | **new** |
 | 47 | 54 [Fills and effects of shapes](areas/54-fills-effects.md) | 53, 72 | – | **new** |
 | 48 | 37 [Floating tables](areas/37-floating-tables.md) | 28, 35, 50 | 8% | **new** |
 | 49 | 24 [Frames and drop caps](areas/24-frames-and-drop-caps.md) | 22, 50 | 6% | **partly** |
@@ -245,7 +244,7 @@ Needed by tables, notes, columns and floating objects.
 | 69 | 67 [Charts](areas/67-charts.md) | 53, 54, 72, 73 | – | **partly** |
 | 70 | 66 [Equations](areas/66-equations.md) | 5, 8, 20 | – | **partly** |
 | 71 | 68 [SmartArt](areas/68-smartart.md) | 53, 54, 56, 73 | – | **new** |
-| 72 | 71 Imported content: other files and web pages inside a document | 25, 27, 40 | – | not judged yet |
+| 72 | 71 [Imported content: other files and web pages inside a document](areas/71-imported-content.md) | 25, 27, 40 | – | **new** |
 
 ### Old files and options
 

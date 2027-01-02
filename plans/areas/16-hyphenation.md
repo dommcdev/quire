@@ -2,6 +2,7 @@
 Words divided at a line's end with a hyphen that isn't in the text, and hyphens that are there for it. Typed hyphens: [15](15-line-breaks.md).
 
 ## Settings
+Shared type: `w:CT_TwipsMeasure/`.
 - **Automatic** `w:autoHyphenation` (4% of documents). Absent: off.
 - **Zone** `w:hyphenationZone`: twips (in half the files), 360 if absent says the standard; Microsoft: depends on Windows' language. Word 2013 and newer grey it out for new files.
 - **Lines in a row** `w:consecutiveHyphenLimit`: 0 to 65535, 0 or absent: no limit. 1 of 613 files.
@@ -16,6 +17,7 @@ Words divided at a line's end with a hyphen that isn't in the text, and hyphens 
 - Shortest word, fewest letters before and after; words with digits, apostrophes, hyphens, capitals, addresses; words across runs; compounds.
 - When Word divides instead of moving a word: zone, justified or not, gaps, mode.
 - The added hyphen's font, size, colour, kerning; underline through it.
+- The option "Use Hyphenation" of the Advanced Typography group ([74](74-print-and-view-options.md)): does it touch this at all?
 
 ## Where it can be set
 Document: first four. Paragraph: direct, style, defaults, table style. `w:lang` and `w:noProof`: run, styles, defaults, numbering level.
@@ -23,7 +25,7 @@ Document: first four. Paragraph: direct, style, defaults, table style. `w:lang` 
 ## Works together with
 Justified lines and squeezed spaces (17), narrow columns, cells and text beside objects, page ends and widows (23), footnotes, mode, letter spacing, languages (62), headers, captions, tables' autofit.
 
-14 hidden text and hyphens as characters inside a word. 11 underline and colour of the added hyphen. Also 06, 09, 35, 38, 55, 63, 65, as their entries say.
+14 hidden text and hyphens as characters inside a word. 11 underline and colour of the added hyphen. Also 06, 09, 35, 38, 55, 63, 65, 74, as their entries say.
 
 ## Extremes
 Zone of 0, 1, the column's width and more; limits 1, 2, 65535; a column narrower than a syllable; many optional hyphens in one word, at its start and end, in a row; a word over two pages; a 60-letter word; a whole paragraph in the wrong language; capitals and small capitals; a last line of one syllable.

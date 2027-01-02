@@ -1,4 +1,4 @@
-# Tables, pages, fields, review, document settings and the data parts around a document (areas 28-47, 58-61, 70).
+# Tables, pages, fields, review, document settings and the data parts around a document (areas 28-47, 58-61, 71).
 # Shared types (borders, widths, switches) list every area that uses them.
 
 # --- Tables
@@ -73,10 +73,10 @@ w:CT_Border/@w:*	12,22,32,43
 w:CT_Border/w:bdr	12
 w:CT_Border/w:between	22
 w:CT_Border/w:bar	22
-w:CT_Border/w:top	22,32,43,70
-w:CT_Border/w:bottom	22,32,43,70
-w:CT_Border/w:left	22,32,43,70
-w:CT_Border/w:right	22,32,43,70
+w:CT_Border/w:top	22,32,43,71
+w:CT_Border/w:bottom	22,32,43,71
+w:CT_Border/w:left	22,32,43,71
+w:CT_Border/w:right	22,32,43,71
 w:CT_Border/w:start	32
 w:CT_Border/w:end	32
 w:CT_Border/w:insideH	32
@@ -122,8 +122,8 @@ w:CT_PageMar/w:pgMar*	39
 w:CT_PageMar/w:pgMar@w:header	41
 w:CT_PageMar/w:pgMar@w:footer	41
 w:CT_PaperSource/w:paperSrc*	39
-w:CT_Rel/	39,70
-w:CT_Rel/@r:id	39,70
+w:CT_Rel/	39,71
+w:CT_Rel/@r:id	39,71
 w:CT_Rel/w:printerSettings	none: Word throws this part away when it opens the file (MS-OI29500, 17.6.14); the printer is part of the environment in area 39
 w:CT_OnOff/w:rtlGutter	39
 w:CT_OnOff/w:mirrorMargins	39
@@ -235,7 +235,7 @@ w:CT_Text/w:delInstrText	58,61
 w:CT_Text/w:delText	61
 w:CT_PageNumber/w:pgNumType*	58
 w:ST_ChapterSep=*	58
-w:ST_NumberFormat=*	27,47,58
+w:ST_NumberFormat=*	27,47
 w:CT_Empty/w:pgNum	58
 w:CT_Empty/w:dayShort	58
 w:CT_Empty/w:monthShort	58
@@ -287,7 +287,7 @@ w:CT_OnOff/w:viewMergedData	58
 w:CT_Rel/w:recipientData	58
 w:CT_Rel/w:dataSource	58
 w:CT_Rel/w:headerSource	58
-w:CT_Rel/w:src	58,70
+w:CT_Rel/w:src	58,71
 w:ST_MailMerge*	58
 w:CT_MailMergeDest/*	none: whether a finished merge goes to a printer, a new document, e-mail or fax
 w:ST_MailMergeDest=*	none: whether a finished merge goes to a printer, a new document, e-mail or fax
@@ -461,33 +461,33 @@ ap:CT_V*	none: an index of titles and link targets for other programs, rewritten
 ap:CT_DigSigBlob/ap:DigSig	none: a signature over the file
 lp:*	58
 
-# --- Imported parts and web-page remains (see area 70)
-w:CT_AltChunk*	70
-w:CT_OnOff/w:matchSrc	70
-w:CT_Rel/w:subDoc	70
-w:CT_Rel/w:sourceFileName	70
+# --- Imported parts and web-page remains (area 71)
+w:CT_AltChunk*	71
+w:CT_OnOff/w:matchSrc	71
+w:CT_Rel/w:subDoc	71
+w:CT_Rel/w:sourceFileName	71
 w:CT_Rel/w:movie	69
-w:CT_Div*	18,21,22,70
-w:CT_NonZeroDecimalNumber/w:divId*	18,21,22,70
-w:CT_SignedTwipsMeasure/*	18,21,70
-w:CT_OnOff/w:blockQuote	70
-w:CT_OnOff/w:bodyDiv	70
-w:CT_Frameset*	70
-w:CT_Frame/w:frame	70
-w:CT_FrameLayout/*	70
-w:CT_FrameScrollbar/*	70
-w:ST_Frame*	70
-w:CT_PixelsMeasure/*	70
-w:CT_TwipsMeasure/	16,45,70
-w:CT_TwipsMeasure/@w:val	16,45,70
-w:CT_TwipsMeasure/w:w	70
+w:CT_Div*	71
+w:CT_NonZeroDecimalNumber/w:divId*	71
+w:CT_SignedTwipsMeasure/*	71
+w:CT_OnOff/w:blockQuote	71
+w:CT_OnOff/w:bodyDiv	71
+w:CT_Frameset*	71
+w:CT_Frame/w:frame	71
+w:CT_FrameLayout/*	71
+w:CT_FrameScrollbar/*	71
+w:ST_Frame*	71
+w:CT_PixelsMeasure/*	71
+w:CT_TwipsMeasure/	16,45,71
+w:CT_TwipsMeasure/@w:val	16,45,71
+w:CT_TwipsMeasure/w:w	71
 w:CT_TwipsMeasure/w:hyphenationZone	16
-w:CT_String/w:sz	70
-w:CT_OnOffOnly/w:noResizeAllowed	70
-w:CT_OnOffOnly/w:linkedToFile	70
-w:CT_OnOffOnly/w:noBorder	70
-w:CT_OnOffOnly/w:flatBorders	70
-w:CT_WebSettings/w:webSettings	70
+w:CT_String/w:sz	71
+w:CT_OnOffOnly/w:noResizeAllowed	71
+w:CT_OnOffOnly/w:linkedToFile	71
+w:CT_OnOffOnly/w:noBorder	71
+w:CT_OnOffOnly/w:flatBorders	71
+w:CT_WebSettings/w:webSettings	71
 
 # --- Other document settings
 w:CT_Settings/w:settings	2
@@ -507,7 +507,7 @@ w:CT_OnOff/w:strictFirstAndLastChars	63
 w:CT_Kinsoku*	63
 w:CT_ColorSchemeMapping/w:clrSchemeMapping*	25
 w:ST_ColorSchemeIndex=*	25
-w:CT_ShapeDefaults/*	53,57
+w:CT_ShapeDefaults/*	57
 w:CT_OnOff/w:doNotAutoCompressPictures	52
 w14:CT_OnOff/w14:discardImageEditingData	52
 w14:CT_DefaultImageDpi/*	52
@@ -544,7 +544,7 @@ w:CT_OnOff/w:alwaysMergeEmptyNamespace	none: checking of custom XML while editin
 w:CT_String/w:attachedSchema	none: which schema custom XML is checked against
 w:CT_TargetScreenSz/*	none: screen size that Save As Web Page aims at
 w:ST_TargetScreenSz=*	none: screen size that Save As Web Page aims at
-w:CT_DecimalNumber/w:pixelsPerInch	70
+w:CT_DecimalNumber/w:pixelsPerInch	71
 w:CT_OnOff/w:optimizeForBrowser	none: what Save As Web Page writes
 w:CT_OnOff/w:relyOnVML	none: what Save As Web Page writes
 w:CT_OnOff/w:allowPNG	none: what Save As Web Page writes

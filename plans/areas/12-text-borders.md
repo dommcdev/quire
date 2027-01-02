@@ -2,6 +2,7 @@
 A box around words, and colour behind them. The same on paragraphs: [22](22-paragraph-borders.md). Highlight: [11](11-lines-and-colour.md).
 
 ## Settings
+Shared type: `w:CT_Border/`.
 - **Border** `w:bdr` (1% of documents), one setting for all four sides:
   - `w:val`: `nil`, `none`, `single`, `thick`, `double`, `dotted`, `dashed`, `dotDash`, `dotDotDash`, `triple`, `thinThickSmallGap`, `thickThinSmallGap`, `thinThickThinSmallGap`, `thinThickMediumGap`, `thickThinMediumGap`, `thinThickThinMediumGap`, `thinThickLargeGap`, `thickThinLargeGap`, `thinThickThinLargeGap`, `wave`, `doubleWave`, `dashSmallGap`, `dashDotStroked`, `threeDEmboss`, `threeDEngrave`, `outset`, `inset` (the last two are drawn as single, by Microsoft's notes)
   - `w:sz` eighths of a point 2 to 96 (picture borders: whole points 1 to 31), `w:space` points 0 to 31, both 0 if absent
@@ -21,7 +22,7 @@ Direct, character and paragraph style, defaults, table style, numbering level, p
 ## Works together with
 Line height (20), line breaks (15), paragraph borders and shading (22), cell shading (33), automatic text colour (11), raised text (8), letter spacing (10), tabs (19), right-to-left (64), vertical text (63), cuts in the PDF: spaces in bordered text stand alone (6).
 
-17 boxed spaces in stretched lines. Also 13, 23, 48, as their entries say.
+17 boxed spaces in stretched lines. Also 13, 23, 48, 72, as their entries say.
 
 ## Extremes
 Widest line and largest distance on one letter; a box over three lines and over a page end; two boxes side by side; 0, 1, 97 and 255 as size, 32 as distance; box on spaces, a tab, a picture, a whole paragraph; lines of exact height lower than the box; every side near the margin, and in a narrow cell.

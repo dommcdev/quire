@@ -45,7 +45,7 @@ Around almost any content, also headers and notes. Look of placeholders: style "
 
 ## Works together with
 - [58](58-page-numbers-dates-fields.md) fields inside controls, calculated fields; [59](59-contents-references-captions-indexes.md); 15 breaks at and in check boxes; 20 line height; 5, 14 fonts of check marks; [28](28-table-widths.md), [31](31-merged-cells.md) controls around rows and cells; 48 picture control; 66 equation control; [61](61-tracked-changes-comments.md); 21, 23 paragraphs at the edge of a control; 69 ActiveX pictures; 14 hidden text; 27 lists in controls.
-- 35 controls around rows that split. 40 `w:formProt` of a section. 64 Hijri and Hebrew calendars, controls in right-to-left text. Also 41, 70, as their entries say.
+- 35 controls around rows that split. 40 `w:formProt` of a section. 64 Hijri and Hebrew calendars, controls in right-to-left text. Also 41, 70, 71, 74, as their entries say.
 
 ## Extremes
 - Control with no content, with an empty paragraph, nested 5 deep, around a whole table, one row, one cell, half a sentence, a page break, a section end.

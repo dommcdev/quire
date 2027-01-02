@@ -8,7 +8,7 @@ Documents: PNG 29%, JPEG 21%, EMF 3.6%, WMF 2.8%, GIF 0.3%, SVG 0.1%.
 - Compression at the last saving, `cstate`: email, screen, print, hqprint, none (absent = none). Office doesn't compress at hqprint as the standard says.
 - Resolution given to a picture fill, `dpi` on `a:blipFill` and `pic:blipFill`.
 - `a14:useLocalDpi` `val`: the picture's own setting beats the document's.
-- Document: `w14:defaultImageDpi` (0, 96, 150, 220, 330, 32767), `w:doNotAutoCompressPictures`, `w14:discardImageEditingData`; web settings `w:pixelsPerInch`.
+- Document: `w14:defaultImageDpi` (0, 96, 150, 220, 330, 32767), `w:doNotAutoCompressPictures`, `w14:discardImageEditingData` (true, false); web settings `w:pixelsPerInch`.
 - SVG: `asvg:svgBlip` `r:embed` `r:link` in the `a:blip` of its PNG stand-in.
 - Shown when the picture can't be: alternative text `descr`, `title` (`wp:docPr`, `pic:cNvPr`, `wps:cNvPr`, `wpg:cNvPr`), VML `alt`.
 - The content type and file name ending in the package may contradict the data.
@@ -38,14 +38,14 @@ Documents: PNG 29%, JPEG 21%, EMF 3.6%, WMF 2.8%, GIF 0.3%, SVG 0.1%.
 - File limits: picture size in pixels, memory, damaged data, blocked formats, links to the web or to missing files.
 
 ## Where it can be set
-On the picture, in the document settings, and in Word itself: Options > Advanced > Image Size and Quality (Discard editing data, Do not compress images in file, Default resolution), Print (draft quality, drawings off), "Show picture placeholders". Compress Pictures: 330, 220, 150, 96 ppi, document resolution, delete cropped areas.
+On the picture, in the document settings, and in Word itself: Options > Advanced > Image Size and Quality (Discard editing data, Do not compress images in file, Default resolution), Print (draft quality, drawings off), "Show picture placeholders". Compress Pictures: only this picture, delete cropped areas, high fidelity, 330, 220, 150, 96 ppi, default resolution.
 
 ## Works together with
 - Size on the page (48, 49), crop and recolour (51), turning, groups with odd scaling (56), tiling (54), soft edges and effects (54).
 - Fonts (4, 5) and font replacement in metafiles and SVG. Theme colours in icons (25).
 - Objects, controls and ink (69), charts' `fallbackImg` (67), SmartArt (68): stored previews.
 - The reference environment: printer, resolution, codecs.
-- 26 picture bullets. 43 page background. Also 41, 57, 58, 70, as their entries say.
+- 26 picture bullets. 43 page background. Also 41, 57, 58, 70, 71, 72, 74, as their entries say.
 
 ## Extremes
 - 1×1, 1×10000, 20000×20000 pixels; printed at 0.1 in and 22 in; 1 dpi, 0 dpi, 10000 dpi; different resolution per direction.

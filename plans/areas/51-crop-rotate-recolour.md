@@ -28,7 +28,7 @@ Documents: crop 6%, rotated 2%, recoloured 1%.
 - `a14:backgroundRemoval` `t` `b` `l` `r` with `a14:foregroundMark` and `a14:backgroundMark` `x1` `y1` `x2` `y2`.
 - 22 artistic effects, each but blur with `trans` (0 to 100%): `a14:artisticBlur` `radius` (0–100, absent 10); `artisticCement` `crackSpacing` (0–100); `artisticChalkSketch` `pressure` (0–4); `artisticCrisscrossEtching` `pressure` (0–100); `artisticCutout` `numberOfShades` (0–6); `artisticFilmGrain` `grainSize` (0–100); `artisticGlass` `scaling` (0–100); `artisticGlowDiffused` `intensity` (0–10); `artisticGlowEdges` `smoothness` (0–10); `artisticLightScreen` `gridSize` (0–10, absent 4); `artisticLineDrawing` `pencilSize` (0–100); `artisticMarker` `size` (0–100); `artisticMosiaicBubbles` `pressure` (0–100); `artisticPaintBrush` `brushSize` (0–10); `artisticPaintStrokes` `intensity` (0–10); `artisticPastelsSmooth` `scaling` (0–100); `artisticPencilGrayscale` `pencilSize` (0–100); `artisticPencilSketch` `pressure` (0–100); `artisticPhotocopy` `detail` (0–10); `artisticPlasticWrap` `smoothness` (0–10); `artisticTexturizer` `scaling` (0–100); `artisticWatercolorSponge` `brushSize` (0–10).
 
-**Black and white**, `bwMode` on `pic:spPr` and `a:spPr`: clr, auto, gray, ltGray, invGray, grayWhite, blackGray, blackWhite, black, white, hidden. Meant for printers without colour.
+**Black and white**, `bwMode` on `pic:spPr` and `a:spPr`: [72](72-colours.md).
 
 **Style**, `pic14:style`: a picture's line, fill and effect references to the theme.
 
@@ -42,6 +42,7 @@ Documents: crop 6%, rotated 2%, recoloured 1%.
 
 ## Where it can be set
 Directly on the picture; picture styles of the gallery (saved as direct settings); through theme colours in `a:duotone`; on the group around it (turn, flip); picture fills of shapes, charts, SmartArt and bullets use the same `a:blip` changes. Field switches of `INCLUDEPICTURE` don't change colours.
+Word's Format Picture pane: Sharpness, Brightness, Contrast, Saturation, Temperature, recolour presets, Transparency, Artistic Effects, Crop (size and offset of picture and of crop). Compress Pictures > "Delete cropped areas of pictures" throws the hidden part away when saving.
 
 ## Works together with
 - 48 and 49: room and place of a turned or cropped picture. 50: outline for tight wrapping.
@@ -49,7 +50,7 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 - 53 and 54: outline follows the crop shape; shadow of a transparent picture; 3-D turning; soft edges.
 - 56: turns and flips of groups add up, odd scales. 57: VML of the same picture. 69: preview of an embedded object.
 - Theme (25) for duotone; page background (43) seen through transparency.
-- Also 67, 68, 70, as their entries say.
+- Also 67, 68, 70, 72, as their entries say.
 
 ## Extremes
 - Crops of 0, 1 thousandth, under a pixel, 99.999%, 100%, over 100%, negative, mixed signs, one side only; of a picture 1 pixel wide.
@@ -71,7 +72,7 @@ Directly on the picture; picture styles of the gallery (saved as direct settings
 8. Does Word ever work out an artistic effect again, or is the saved picture always what prints? Also when `visible` is false?
 9. How does each change treat metafiles and SVG?
 10. What does `a:clrChange` match: exact colour, a tolerance, before or after shrinking and compression?
-11. Does `bwMode` ever matter on paper, or in a printer's greyscale setting?
+11. → [72](72-colours.md), question 9.
 12. Does `pic14:style` draw an outline or effect when `pic:spPr` has none?
 13. How is a picture cut to a shape: by a clip path or a mask? What about its fill (`a:solidFill`) behind transparent parts?
 14. Which changes stop Word from keeping palettes, 1-bit or JPEG data?

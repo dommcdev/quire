@@ -40,7 +40,7 @@ Directly. Group text boxes take text settings of each box. Canvas size in Format
 - Fills across the group and effects (54); pictures (51, 52: shrinking by final size).
 - Charts (67), SmartArt (68), ink and 3-D models (69) as parts.
 - Modes (2): canvas in old modes; files saved as both DrawingML and VML.
-- 57 the same groups in the old form. Also 53, as their entries say.
+- 57 the same groups in the old form. Also 53, 73, as their entries say.
 
 ## Extremes
 - Nested three or more deep; each level turned, mirrored and scaled differently.

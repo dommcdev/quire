@@ -15,9 +15,9 @@ w:CT_P/w:p@w14:*	none: identifier or proofing mark of a paragraph that no layout
 w:CT_Text/@xml:space	14,15
 xml:ST_Space=*	14,15
 w:CT_Text/w:t	14,15
-w:CT_AltChunk/w:altChunk*	2,25,70
-w:CT_AltChunkPr/w:altChunkPr	25,70
-w:CT_OnOff/w:matchSrc	25,70
+w:CT_AltChunk/w:altChunk*	71
+w:CT_AltChunkPr/w:altChunkPr	71
+w:CT_OnOff/w:matchSrc	71
 
 # Types of the schema
 w:CT_*/	none: a type of the schema, never written in a file; its elements are listed by themselves
@@ -50,16 +50,16 @@ w:CT_PBdr/w:pBdr	22
 w:CT_Shd/w:shd*	12,22,33
 w:ST_Shd=*	12,22,33
 w:CT_Border/w:bdr*	12
-w:CT_Border/w:top	22,32,43,70
-w:CT_Border/w:left	22,32,43,70
-w:CT_Border/w:bottom	22,32,43,70
-w:CT_Border/w:right	22,32,43,70
+w:CT_Border/w:top	22,32,43,71
+w:CT_Border/w:left	22,32,43,71
+w:CT_Border/w:bottom	22,32,43,71
+w:CT_Border/w:right	22,32,43,71
 w:CT_Border/w:start	32
 w:CT_Border/w:end	32
 w:CT_Border/w:between	22
 w:CT_Border/w:bar	22
 w:CT_Border/@*	12,22,32,43
-w:ST_Border=*	12,22,32,43
+w:ST_Border=*	12,22,43
 w:CT_Tabs/w:tabs	19
 w:CT_TabStop/w:tab*	19
 w:ST_TabJc=*	19
@@ -81,8 +81,8 @@ w:ST_Jc=lowKashida	17,64
 w:ST_Jc=thaiDistribute	17,65
 w:ST_Jc=distribute	17,63
 w:ST_Jc=numTab	17,27
-w:CT_TextDirection/w:textDirection*	24,38,39,40,63
-w:ST_TextDirection=*	24,38,39,40,63
+w:CT_TextDirection/w:textDirection*	24,38,39,63
+w:ST_TextDirection=*	24,38,39,63
 w:CT_TextAlignment/w:textAlignment*	20
 w:ST_TextAlignment=*	20
 w:CT_TextboxTightWrap/w:textboxTightWrap*	50
@@ -98,15 +98,15 @@ w:ST_DropCap=*	24
 w:CT_DecimalNumber/w:outlineLvl	25,59
 
 # Divisions kept from web pages
-w:CT_NonZeroDecimalNumber/w:divId*	18,21,22,70
-w:CT_Divs/w:div*	18,21,22,70
-w:CT_Div/w:div*	18,21,22,70
-w:CT_DivBdr/w:divBdr	22,70
-w:CT_OnOff/w:blockQuote	18,21,22,70
-w:CT_OnOff/w:bodyDiv	18,21,22,70
-w:CT_SignedTwipsMeasure/w:mar*	18,21,22,70
-w:CT_SignedTwipsMeasure/@w:val	18,21,22,70
-w:CT_WebSettings/w:webSettings	18,21,22,70
+w:CT_NonZeroDecimalNumber/w:divId*	71
+w:CT_Divs/w:div*	71
+w:CT_Div/w:div*	71
+w:CT_DivBdr/w:divBdr	71
+w:CT_OnOff/w:blockQuote	71
+w:CT_OnOff/w:bodyDiv	71
+w:CT_SignedTwipsMeasure/w:mar*	71
+w:CT_SignedTwipsMeasure/@w:val	71
+w:CT_WebSettings/w:webSettings	71
 
 # Run settings
 w:CT_String253/w:rStyle	25
@@ -225,7 +225,7 @@ w:CT_PPrDefault/w:pPrDefault	25
 w:CT_Style/w:style*	25
 w:ST_StyleType=*	25
 w:CT_StyleName/w:name*	25
-w:CT_String253/w:aliases	25,58
+w:CT_String253/w:aliases	25
 w:CT_String253/w:basedOn	25
 w:CT_String253/w:link	25
 w:CT_String253/@w:val	25,27
@@ -282,7 +282,7 @@ w:CT_String253/w:styleLink	27
 w:CT_String253/w:name	27,58
 w:CT_String253/w:numStyleLink	27
 w:CT_NumFmt/w:numFmt*	27,47
-w:ST_NumberFormat=*	27,47,58
+w:ST_NumberFormat=*	27,47
 w:ST_NumberFormat=bullet	26,27
 
 # Fonts
@@ -467,7 +467,7 @@ w14:ST_OnOff=*	6,13,52,60,61
 w14:CT_OnOff/w14:checked	60
 w14:CT_SdtCheckbox*	60
 w14:CT_OnOff/w14:conflictMode	61
-w14:CT_OnOff/w14:discardImageEditingData	51,52
+w14:CT_OnOff/w14:discardImageEditingData	52
 w14:CT_DefaultImageDpi/w14:defaultImageDpi*	52
 w14:CT_WordContentPart*	69
 w14:CT_LongHexNumber/w14:docId*	none: identifies the document among copies

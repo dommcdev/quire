@@ -9,6 +9,7 @@ Documents: about 0.2% have a chart.
 True or false settings: absent element = often false, element without `val` = true.
 
 ### A. The chart as a whole
+- Document: `w15:chartTrackingRefBased`, formats and labels follow the point, not its number (option "Properties follow chart data point", on).
 - Link: `c:chart` `r:id` or `cx:chart` `r:id` in `a:graphicData`; `c:chartSpace` > `c:chart` > `c:plotArea`.
 - `c:style` 1 to 48 (absent 2), `c14:style` 101 to 148; style and colour parts (O). `c:roundedCorners` (absent: the schema says true, Office writes it), `c:date1904`, `c:lang`, `c:clrMapOvr` (`bg1`, `tx1`, `bg2`, `tx2`, `accent1` to `accent6`: accent1, accent2, accent3, accent4, accent5, accent6, `hlink`, `folHlink`).
 - `c:spPr` on the chart, `c:plotArea`, walls, axes and each part (also `c14:spPr`, `c15:spPr`, `c16:spPr` in extensions) with `bwMode`: fill, line, effects.
@@ -52,11 +53,7 @@ True or false settings: absent element = often false, element without `val` = tr
 - `c:dTable`: `c:showHorzBorder`, `c:showVertBorder`, `c:showOutline`, `c:showKeys`.
 
 ### F. Text
-`c:txPr`, `c:rich` (`cx:txPr`, `cx:rich`) hold DrawingML text, which isn't Word text. SmartArt ([68](68-smartart.md)), pasted shapes and tables (56) use the same.
-- Body, `a:bodyPr`: `rot` (−90 to 90° for labels), `vert` (horz, vert, vert270, wordArtVert, eaVert, mongolianVert, wordArtVertRtl), `wrap` (none, square), `anchor` (t, ctr, b), `anchorCtr`, insets `lIns` `tIns` `rIns` `bIns`, `vertOverflow` (overflow, ellipsis, clip), `horzOverflow` (overflow, clip), `numCol`, `spcCol`, `rtlCol`, `upright`, `spcFirstLastPara`, `compatLnSpc`, `forceAA`, `fromWordArt`; `a:noAutofit`, `a:normAutofit` `fontScale` `lnSpcReduction`, `a:spAutoFit`.
-- Levels, `a:lstStyle`: `a:defPPr`, `a:lvl1pPr`, `a:lvl2pPr`, `a:lvl3pPr`, `a:lvl4pPr`, `a:lvl5pPr`, `a:lvl6pPr`, `a:lvl7pPr`, `a:lvl8pPr`, `a:lvl9pPr`, chosen by `lvl` (0 to 8).
-- Paragraph, `a:p` > `a:pPr`: `algn` (l, ctr, r, just, justLow, dist, thaiDist), `marL`, `marR`, `indent` (EMU), `defTabSz`, `rtl`, `eaLnBrk`, `latinLnBrk`, `hangingPunct`, `fontAlgn` (auto, t, ctr, base, b); `a:lnSpc`, `a:spcBef`, `a:spcAft` as `a:spcPct` (to 13200%) or `a:spcPts` (to 1584 pt); `a:tabLst` > `a:tab` `pos` `algn` (l, ctr, r, dec); bullets as in 68.
-- Letters, `a:r` or `a:fld` or `a:br` or `a:endParaRPr`, `a:rPr` > or `a:defRPr`: `sz` (hundredths of a point, 100 to 400000), `b`, `i`, `u` (none, words, sng, dbl, heavy, dotted, dottedHeavy, dash, dashHeavy, dashLong, dashLongHeavy, dotDash, dotDashHeavy, dotDotDash, dotDotDashHeavy, wavy, wavyHeavy, wavyDbl), `strike` (noStrike, sngStrike, dblStrike), `cap` (none, small, all), `spc`, `kern`, `baseline` (percent), `normalizeH`, `kumimoji`, `lang`, `altLang`; `a:ln`, fill, effects, `a:highlight`, `a:uLn`, `a:uLnTx`, `a:uFill`, `a:uFillTx`; fonts `a:latin`, `a:ea`, `a:cs`, `a:sym`, `a:buFont` `typeface` (also `+mn-lt`, `+mj-lt` and the like) `panose` `pitchFamily` `charset`; `a:rtl`; `a:hlinkClick` with `ahyp:hlinkClr` `val` (hlink, tx).
+`c:txPr`, `c:rich` (`cx:txPr`, `cx:rich`) hold DrawingML text: all its settings are in [73](73-drawing-text.md). `cs:bodyPr` and `cs:defRPr` of a chart style too. Labels can be turned by `rot`, −90 to 90°.
 - Charts take their default size (10 pt) and font from `c:txPr` of the chart, else the theme's minor font. Equations `a14:m` can't be made in charts in Word.
 - A chart may bring its own theme, `a:themeOverride`, with `a:overrideClrMapping` or `a:clrMap` (dk1, lt1, dk2, lt2, accent1, accent2, accent3, accent4, accent5, accent6, hlink, folHlink).
 
@@ -121,7 +118,7 @@ True or false settings: absent element = often false, element without `val` = tr
 - Maps need a service on the web.
 
 ## Where it can be set
-On each element directly; group of series; `c:txPr` of the chart; `c:style`, chart style and colour parts; theme and `c:clrMapOvr`; document theme. Format pane in Word: Chart Area, Plot Area, Axis Options (bounds, units, tick marks, labels, number), Series Options, Data Labels, Legend, Trendline, Error Bars, Gridlines, Up/Down Bars, 3-D Rotation, Select Data (hidden and empty cells).
+On each element directly; group of series; `c:txPr` of the chart; `c:style`, chart style and colour parts; theme and `c:clrMapOvr`; document theme. Format pane in Word: Chart Area, Plot Area, Axis Options (bounds, units, crossing, reverse order, log scale, display units and their label, text or date axis, on or between tick marks, tick marks, interval between labels, label position, number), Series Options by kind (secondary axis, overlap, gap width and depth, column shape, first slice, explosion, hole size, split of the second plot, bubble size), Data Labels (contents, leader lines, legend key, separator, position, number), Legend, Trendline, Error Bars, Gridlines, Up/Down Bars, Data Table, 3-D Rotation (X, Y, right angle axes, autoscale, depth and height in percent), Alignment (vertical alignment, text direction, custom angle), Select Data (hidden and empty cells). For an axis the Effects page has no reflection.
 
 ## Works together with
 - Size and place in the document (48, 49), groups with scaling (56), cut by cells and pages.
@@ -129,7 +126,7 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 - Fills, effects, lines (53, 54), pictures in bars (52), WordArt in titles (57).
 - Embedded workbook (69): never read? Preview picture of old chart objects.
 - Modes (2): a file without `mc:AlternateContent`, charts of `.doc` (OLE objects).
-- 50 text around a chart. 51 cropped and recoloured pictures in bars and shapes. Also 05, 66, as their entries say.
+- 50 text around a chart. 51 cropped and recoloured pictures in bars and shapes. Also 05, 66, 72, 73, as their entries say.
 
 ## Extremes
 - No series, no values, one point, one category, 255 series, 32000 points, all equal, all 0, all negative, very large and tiny, missing in the middle, `#N/A`, text as number.

@@ -38,7 +38,7 @@ Documents: 36% have a floating object; 24% in front of text, 11% behind it. Offs
 - Objects wholly off the page are left out of the PDF.
 
 ## Where it can be set
-Directly on the object; VML shape type (`v:shapetype`); document defaults for VML (`w:shapeDefaults`, `w:hdrShapeDefaults`). Word's Layout dialog: Position (Alignment, Book layout, Absolute position, Relative position; Move object with text, Lock anchor, Allow overlap, Layout in table cell), Size (Absolute, Relative, Scale). Groups place their parts (56).
+Directly on the object; VML shape type (`v:shapetype`); document defaults for VML (`w:shapeDefaults`, `w:hdrShapeDefaults`). Word's Layout dialog: Position (Alignment Left, Centered, Right; Book layout Inside, Outside of Margin or Page; Absolute position; Relative position in percent of the page or a margin, not of a column, character, paragraph or line; Move object with text, Lock anchor, Allow overlap, Layout in table cell), Size (Absolute, Relative, Rotation, Scale, Lock aspect ratio, Relative to original picture size). Groups place their parts (56).
 
 ## Works together with
 - Wrapping (50): an object that wraps moves its own anchor line, and in old modes its place is rounded differently.
@@ -48,7 +48,7 @@ Directly on the object; VML shape type (`v:shapetype`); document defaults for VM
 - Page-break rules (23), tracked changes (61: deleted or moved anchors), footnotes (47).
 - Turned objects (51, 53): the box before or after turning. Outlines and effects (53, 54): in VML and `.doc` they count when aligned (earlier note).
 - Layout options (3): `w:shapeLayoutLikeWW8`, `w:printBodyTextBeforeHeader`, `w:layoutTableRowsApart`. Compatibility modes (2): most rules differ before 15.
-- 22 paragraph shading over objects behind the text; 11 highlight over objects behind the text. 21 is the anchor's top before or after the space. Also 14, 24, 43, 44, 46, 52, 55, 56, 57, 58, 64, 67, 68, 69, 70, as their entries say.
+- 22 paragraph shading over objects behind the text; 11 highlight over objects behind the text. 21 is the anchor's top before or after the space. Also 14, 24, 43, 44, 46, 52, 55, 56, 57, 58, 64, 67, 68, 69, 70, 74, as their entries say.
 
 ## Extremes
 - Every reference with every way of placing, in every mode: also pairs that make no sense (align to `character`, percentage of `line`).

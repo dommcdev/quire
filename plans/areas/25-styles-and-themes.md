@@ -9,12 +9,12 @@ How the settings of a run or paragraph are found. What each setting does is in i
 - **Theme:** fonts `w:asciiTheme`, `w:hAnsiTheme`, `w:eastAsiaTheme`, `w:cstheme` = `majorAscii`, `majorHAnsi`, `majorEastAsia`, `majorBidi`, `minorAscii`, `minorHAnsi`, `minorEastAsia`, `minorBidi`; languages `w:themeFontLang` `w:val`, `w:eastAsia`, `w:bidi`. Colours `w:themeColor` (`dark1`, `light1`, `dark2`, `light2`, `text1`, `background1`, `text2`, `background2`, `accent1`, `accent2`, `accent3`, `accent4`, `accent5`, `accent6`, `hyperlink`, `followedHyperlink`, `none`), `w:themeTint`, `w:themeShade`, mapped by `w:clrSchemeMapping` (`w:bg1`, `w:t1`, `w:bg2`, `w:t2`, accents, links).
 - **The theme part** `a:theme` with `a:themeElements`, or `a:themeOverride` for a chart:
   - `a:fontScheme`: `a:majorFont`, `a:minorFont`, each with `a:latin`, `a:ea`, `a:cs` and `a:font` with `script` and `typeface` for single scripts; chosen by `major`, `minor`, `none`
-  - `a:clrScheme`: `a:dk1`, `a:lt1`, `a:dk2`, `a:lt2`, `a:accent1` to `a:accent6`, `a:hlink`, `a:folHlink`, each fixed (`a:srgbClr`) or Windows' own (`a:sysClr` with `val` and `lastClr`): `scrollBar`, `background`, `activeCaption`, `inactiveCaption`, `menu`, `window`, `windowFrame`, `menuText`, `windowText`, `captionText`, `activeBorder`, `inactiveBorder`, `appWorkspace`, `highlight`, `highlightText`, `btnFace`, `btnShadow`, `grayText`, `btnText`, `inactiveCaptionText`, `btnHighlight`, `3dDkShadow`, `3dLight`, `infoText`, `infoBk`, `hotLight`, `gradientActiveCaption`, `gradientInactiveCaption`, `menuHighlight`, `menuBar`
-  - shapes and charts name them by `a:schemeClr`: `dk1`, `lt1`, `dk2`, `lt2`, `tx1`, `tx2`, `bg1`, `bg2`, `accent1` to `accent6`, `hlink`, `folHlink`, `phClr`, and can map them anew with `clrMap`, `overrideClrMapping`, `clrMapOvr`
+  - `a:clrScheme`: `a:dk1`, `a:lt1`, `a:dk2`, `a:lt2`, `a:accent1` to `a:accent6`, `a:hlink`, `a:folHlink`, each fixed (`a:srgbClr`) or Windows' own (`a:sysClr` with `val` and `lastClr`) ([72](72-colours.md))
+  - shapes and charts name them by `a:schemeClr` and can map them anew with `clrMap`, `overrideClrMapping`, `clrMapOvr` (72)
   - `a:fmtScheme` with `a:fillStyleLst`, `a:lnStyleLst`, `a:effectStyleLst` (`a:effectStyle`), `a:bgFillStyleLst`, and `a:objectDefaults` with `a:spDef`, `a:lnDef`, `a:txDef`: looks of shapes, 53 and 54
 - **Outline level** `w:outlineLvl` 0 to 9: no effect of its own, but contents lists use it; Microsoft: ignored in Heading 1 to 9.
 - **Template** `w:attachedTemplate` with `w:linkStyles`: styles are replaced by the template's on opening (1 of 613 files).
-- **Imported parts** `w:altChunk` with `w:altChunkPr`, `w:matchSrc`: keep the source's look.
+- **Imported parts** with styles of their own: [71](71-imported-content.md).
 - **Built-in styles the file doesn't define**, `w:latentStyles` `w:count` with `w:lsdException` `w:name`: a list for the program, unless a paragraph names one of them.
 - Theme and styles of the glossary part are separate.
 
@@ -31,11 +31,12 @@ How the settings of a run or paragraph are found. What each setting does is in i
 
 ## Where it can be set
 Here it's about all levels: defaults, table style and its conditions, paragraph style and what it's based on, numbering style and level, character style, direct, paragraph mark `w:rPr`.
+Dialogs: Create New Style (types paragraph, character, linked, table, list; based on, following, add to gallery, automatically update, only in this document), Manage Styles > Set Defaults (font, size, colour, position, spacing) and Design > Paragraph Spacing (Default, No Paragraph Space, Compact, Tight, Open, Relaxed, Double, Custom), which write the document defaults; Design > Themes, Style Set, Colors, Fonts, Effects.
 
 ## Works together with
 Every setting of text and paragraphs. Table styles' special rules on size and alignment (34, `w:compatSetting`), numbering's indent (18, 27), links' style and contents lists (58, 59), notes' styles (47), tracked changes (61: old settings), field results.
 
-Also 21, 32, 33, 43, 44, 51, 52, 53, 67, 68, as their entries say.
+Also 21, 32, 33, 43, 44, 51, 52, 53, 67, 68, 71, 72, 73, as their entries say.
 
 ## Extremes
 Chain of 1, 11, 50 and 4,000 styles; a circle; every toggle at five levels; defaults with everything set; empty `w:rPr`; a style with a `w:numPr` whose level names another style; Normal renamed; Heading 1 with another id or in another language; the same property twice; settings in a place where the standard forbids them.

@@ -4,10 +4,10 @@ Distance between paragraphs and at the edges of pages, cells and boxes. Line hei
 ## Settings
 - **On `w:spacing`**, twips 0 to 31680: `w:before` (36% of documents), `w:after` (59%).
 - **In lines** `w:beforeLines`, `w:afterLines`: hundredths of a line; not zero beats twips, by Microsoft's notes also from a lower level.
-- **Automatic, as in web pages** (10%) `w:beforeAutospacing`, `w:afterAutospacing`: notes found 14 pt, with many exceptions.
-- **Not between paragraphs of one style** `w:contextualSpacing` (16%).
+- **Automatic, as in web pages** (10%) `w:beforeAutospacing`, `w:afterAutospacing`, on or off: notes found 14 pt, with many exceptions.
+- **Not between paragraphs of one style** `w:contextualSpacing` (16%), on or off (`w:val`).
 - **Old options:** `w:doNotUseHTMLParagraphAutoSpacing` (79), `w:allowSpaceOfSameStyleInTable` (303), `w:suppressSpBfAfterPgBrk`.
-- **Divisions from web pages** ([18](18-indents.md)): `w:divId` `w:val`, `w:div`, `w:divs`, `w:divsChild`, `w:webSettings`, `w:id`, `w:blockQuote`, `w:bodyDiv`, `w:marTop`, `w:marBottom`, `w:marLeft`, `w:marRight`.
+- **Blocks of a web page** have margins above and below of their own: [71](71-imported-content.md).
 
 ## Not in the file
 - The larger of two neighbours counts, or their sum. Which cases add instead.
@@ -21,7 +21,7 @@ Direct, paragraph style, defaults, table style with conditions. Numbering levels
 ## Works together with
 Neighbour's style (contextual), lists (automatic spacing vanishes between items), borders and shading: whether space is inside the box (22), page ends (23), grid (45), cells' margins and rows (29, 30), columns' balance (42), page's vertical alignment (46), line numbers, mode: space at a page's top.
 
-14 space of hidden paragraphs. 26 space between bulleted items. Also 15, 20, 24, 34, 35, 38, 40, 41, 47, 49, 50, 55, 60, 61, 66, 70, as their entries say.
+14 space of hidden paragraphs. 26 space between bulleted items. Also 15, 20, 24, 34, 35, 38, 40, 41, 47, 49, 50, 55, 60, 61, 66, 70, 71, as their entries say.
 
 ## Extremes
 0, 1, 31680 and beyond, −1; more than a page; automatic together with twips, lines and contextual; contextual on one side only; first, last and only paragraph of everything; ten empty paragraphs; lists of two kinds side by side; a hidden paragraph between two of one style.
