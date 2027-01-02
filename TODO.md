@@ -2,17 +2,20 @@
 
 **Step 1: Define.** [The list](plans/step-1.md) is complete and waits for Dominic's approval. Nothing is measured or built before that.
 
-Next: try step 2 on a handful of areas and record the results in [plans/results.md](plans/results.md). Before a swarm, build one shared print queue for Word, since each batch now starts its own session and waits for a lock.
+**Trial of step 2** (Dominic, 1 January 2027): 20 questions from eight areas are open as issues 78 to 97 for Muse. Results go into [plans/results.md](plans/results.md).
+
+- For each question Muse opens a pull request with a rule and a script that applies it. Then run `exam.py TOPIC SCRIPT exams/secret/TOPIC` in `../quire-corpus/sweep/` and record the result **before** anything else.
+- After a failure Muse gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
+- `exams/questions.py` there makes the issues, `printq.py` prints for everyone waiting at once (240 documents in 67 s).
 
 ## Areas in progress
 
-None yet.
+The eight trial areas: 8, 9, 18, 20, 22, 29, 36, 44.
 
 ## Waiting
 
 - Branch `rtl-letters` (`../quire-swarm/build-rtl`): letters and lines in Hebrew, Arabic, Chinese and Japanese. A head start for areas 63 and 64, not tested on fresh documents.
 - Pull request 74: joins of table lines, a head start for area 32. Muse sent fixes on 1 January 2027 that nobody has checked. Don't merge before area 32's turn.
-- Muse, the outside builder, is paused.
 
 ## Known bugs outside the layout
 
