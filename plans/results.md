@@ -39,6 +39,18 @@ Every test of a rule, passed or failed. An area has one row for each question, a
 | 2027-01-01 | a20, question 9: breaks and last lines | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 45 | 5 | 0 of 5 documents, 0 of 245 values | passed |
 | 2027-01-01 | a20, question 10: cells, headers, footers | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 30 | 5 | 5 of 5 documents, 88 of 280 values | **FAILURE** |
 | 2027-01-01 | a20, mixed: all mixed | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | – | 20 | 11 of 20 documents, 278 of 1219 values | **FAILURE** |
+| 2027-01-01 | a39, question 1: no page settings | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 2: direction and paper code | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 151 values | passed |
+| 2027-01-01 | a39, question 3: values out of range | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 112 values | passed |
+| 2027-01-01 | a39, question 4: mirrored pages | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 147 values | passed |
+| 2027-01-01 | a39, question 5: gutter | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 261 values | passed |
+| 2027-01-01 | a39, question 6: two-on-one and book fold | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 181 values | **FAILURE**: script right, but a written rule is wrong |
+| 2027-01-01 | a39, question 7: text direction | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 115 values | passed |
+| 2027-01-01 | a39, question 8: two directions on a page | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 117 values | passed |
+| 2027-01-01 | a39, question 9: paper tray | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 11: page size in the PDF | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 132 values | passed |
+| 2027-01-01 | a39, question 12: turned headers | 2 | Gemini Neon, high | same 5 documents as try 1, Opus ran the test | 706 for the area | 5 | 0 of 5 documents, 0 of 111 values | passed |
+| 2027-01-01 | a39, mixed: all mixed | 2 | Gemini Neon, high | 16 documents of try 1 by Neon, 40 new by Opus, Opus ran the test | over 50 | 56 | 4 of 56 documents, 125 of 3442 values | **FAILURE** |
 
 **Passed on the first try:** 14 of 28 questions, 0 of 3 areas
 
@@ -117,3 +129,18 @@ For each failure:
 **Why the examples missed it:** options were tested one at a time and not in pairs, sizes stopped well below 200 pt, and the defaults always had a size.
 
 **Our part:** the frame didn't rule out first-page headers, tall headers and labels beside text that wraps. It does now.
+
+### Area 39, paper and margins, try 2 (branch `muse/a39`, commit `6627aba9`)
+
+107 of 111 documents right, 125 of 5,075 values wrong. 71 documents were kept from try 1, so only the 40 new ones are a fresh test: 36 of them are right. Neon reached its usage limit before handing in, so its work was tested as it stood.
+
+**What was wrong**
+
+- **Sections that start on an odd or even page, with page numbers that restart** (`t124`, mode 11, mirrored pages with the gutter at the top): the rules add a blank page that Word doesn't print. Everything after it is on the wrong page.
+- **Left margin** (`t135`, no mode): header, footer and body are 2.9 pt off. The document combines mirrored pages, different first, odd and even pages, turned text and odd paper sizes.
+- **Turned text** (`t106`, `t139`): lines are one printer dot off sideways.
+- **A wrong statement in the text:** "In modes below 15, Word refuses book fold if any section has horizontal text." Word printed `t66`, which has horizontal text in mode 11 and one page. The author had been told about this document after try 1.
+
+**Why the examples missed it:** not yet known; the author hasn't looked at these documents.
+
+**Also:** of the author's 73 new check documents 70 were right the first time. It then corrected the rules on the other 3, so they don't count as new any more.

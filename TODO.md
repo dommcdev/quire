@@ -11,7 +11,7 @@
 | [39 Paper and margins](plans/areas/39-paper-margins.md) | 101 | Gemini Neon |
 
 - They commit the rules and a script that applies them to a branch (`exams/AUTHOR.md`). Then run `exam.py a20 SCRIPT exams/secret/a20` in `../quire-corpus/sweep/`, check by hand what the issue leaves to writing, and record the result in [plans/results.md](plans/results.md) **before** anything else.
-- State: all three failed their first try ([results](plans/results.md)). Second tries are running for paper and margins (Neon) and line spacing (Sol), with new secret documents made by Opus. Indents (DeepSeek) waits.
+- State: all three failed their first try ([results](plans/results.md)). Paper and margins (Neon) failed its second try too, in 4 of 111 documents. The second try for line spacing (Sol) is paused at the usage limit; its new secret documents are ready. Indents (DeepSeek) waits.
 - After a failure the author gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
 - `exams/areas.py` makes the issues. Each test compares only what its own area decides.
 
