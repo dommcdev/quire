@@ -12,9 +12,16 @@ List every area of Word that affects how a page looks, with all its settings and
 
 ## Step 2: Measure, one area at a time
 
-Print every setting, every value, their combinations and the extremes in Word, using hundreds of documents per area. Write the exact rules in `docs/spec/AREA.md`.
+- **a) Make example documents.** A thorough, comprehensive set for the area: every setting and value, the combinations that matter, and weird edge cases. How good this set is decides how good the rules are.
+- **b) Print them in Word.** This is the bottleneck, so send everything at once.
+- **c) Measure the results.**
+- **d) Write the rules** in `docs/spec/AREA.md`.
+- **e) Test the rules** on documents *made by a different agent* and printed in Word. The author hasn't seen them.
+  - **The rules get everything right:** the area passes. The agent reports back and opens a pull request.
+  - **Anything is wrong:** it's a **FAILURE**. Record it in [plans/results.md](plans/results.md) before doing anything else.
+- **f) After a failure, go back to a)** and make better example documents, then go through the other steps again with new test documents. Don't just patch the rule until the failed documents fit.
 
-**Done when** the rules alone correctly predict new documents that someone else made, with no misses, and Dominic agrees.
+**Recording failures is the most important part.** The rules should pass the first time in most areas. We try a handful of areas first. If most of them fail, the process is flawed: stop and change it (better prompts, stronger agents, another approach) before doing more areas. The plan only works if step 2 works.
 
 ## Step 3: Code, one area at a time
 
