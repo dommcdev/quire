@@ -8,6 +8,8 @@
 - After a failure Muse gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
 - `exams/questions.py` there makes the issues, `printq.py` prints for everyone waiting at once (240 documents in 67 s).
 
+- **After the trial: whole areas** (Dominic). Change `exams/questions.py`, `exams/TESTER.md`, `exam.py` and `muse.sh` from questions to areas, and use what the trial's failures teach.
+
 ## Areas in progress
 
 The eight trial areas: 8, 9, 18, 20, 22, 29, 36, 44.
