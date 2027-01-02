@@ -8,10 +8,27 @@ def wrap16(v):
     v = int(v) & 0xFFFF
     return v - 0x10000 if v >= 0x8000 else v
 # measured baseline offset / line height ratios (single spacing), by font
-METRICS = {  # font: (baseline/size, lineheight/size)
- 'calibri': (0.9517, 1.2207), 'arial': (0.9417, 1.1499),
- 'times new roman': (0.9317, 1.1499), 'cambria': (0.9517, 1.1724),
- 'verdana': (1.0117, 1.2153)}
+METRICS = {  # font: (ascent/size, lineheight/size), measured fallback
+ 'calibri': (0.9468, 1.2208), 'arial': (0.9302, 1.152),
+ 'times new roman': (0.9258, 1.1504), 'cambria': (0.9452, 1.17),
+ 'verdana': (1.003, 1.2146)}
+# measured per size (ascent/size, lineheight/size): baseline place varies
+# a dot by size in a way no single pair of ratios fits (docs2 base-*)
+METRICS_SIZE = {
+ 'calibri': {9:(0.95,1.22),10:(0.951,1.218),11:(0.94364,1.22182),
+  12:(0.9444,1.2206),14:(0.945,1.22143),16:(0.95062,1.21875),
+  18:(0.95,1.22),20:(0.9435,1.221)},
+ 'arial': {9:(0.92667,1.14667),10:(0.933,1.146),11:(0.93,1.15091),
+  12:(0.935,1.15),14:(0.93,1.14857),16:(0.93188,1.15125),20:(0.9375,1.149)},
+ 'times new roman': {9:(0.92667,1.14667),10:(0.933,1.146),11:(0.91909,1.15091),
+  12:(0.925,1.15),14:(0.93,1.14857),16:(0.92437,1.15125),20:(0.9315,1.149)},
+ 'cambria': {9:(0.94,1.17333),10:(0.939,1.17),11:(0.94091,1.17273),
+  12:(0.945,1.17),14:(0.94929,1.17),16:(0.94687,1.17375),20:(0.9435,1.173)},
+ 'verdana': {9:(0.99333,1.21333),10:(0.999,1.218),11:(0.99545,1.21636),
+  12:(1.0025,1.215),14:(1.00929,1.21286),16:(1.00125,1.215),20:(1.0035,1.215)}}
+def metrics(font, size):
+    return METRICS_SIZE.get((font or '').lower(), {}).get(size) or \
+        METRICS.get((font or '').lower(), (0.95, 1.2))
 ADVANCES = {"calibri": [2048, 463, 667, 821, 1020, 1038, 1464, 1397, 452, 621, 621, 1020, 1020, 511, 627, 517, 791, 1038, 1038, 1038, 1038, 1038, 1038, 1038, 1038, 1038, 1038, 548, 548, 1020, 1020, 1020, 949, 1831, 1185, 1114, 1092, 1260, 1000, 941, 1292, 1276, 516, 653, 1064, 861, 1751, 1322, 1356, 1058, 1378, 1112, 941, 998, 1314, 1162, 1822, 1063, 998, 959, 628, 791, 628, 1020, 1020, 596, 981, 1076, 866, 1076, 1019, 625, 964, 1076, 470, 490, 931, 470, 1636, 1076, 1080, 1076, 1076, 714, 801, 686, 1076, 925, 1464, 887, 927, 809, 644, 943, 644, 1020], "arial": [2048, 569, 569, 727, 1139, 1139, 1821, 1366, 391, 682, 682, 797, 1196, 569, 682, 569, 569, 1139, 1139, 1139, 1139, 1139, 1139, 1139, 1139, 1139, 1139, 569, 569, 1196, 1196, 1196, 1139, 2079, 1366, 1366, 1479, 1479, 1366, 1251, 1593, 1479, 569, 1024, 1366, 1139, 1706, 1479, 1593, 1366, 1593, 1479, 1366, 1251, 1479, 1366, 1933, 1366, 1366, 1251, 569, 569, 569, 961, 1139, 682, 1139, 1139, 1024, 1139, 1139, 569, 1139, 1139, 455, 455, 1024, 455, 1706, 1139, 1139, 1139, 1139, 682, 1024, 569, 1139, 1024, 1479, 1024, 1024, 1024, 684, 532, 684, 1196], "times new roman": [2048, 512, 682, 836, 1024, 1024, 1706, 1593, 369, 682, 682, 1024, 1155, 512, 682, 512, 569, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 569, 569, 1155, 1155, 1155, 909, 1886, 1479, 1366, 1366, 1479, 1251, 1139, 1479, 1479, 682, 797, 1479, 1251, 1821, 1479, 1479, 1139, 1479, 1366, 1139, 1251, 1479, 1479, 1933, 1479, 1479, 1251, 682, 569, 682, 961, 1024, 682, 909, 1024, 909, 1024, 909, 682, 1024, 1024, 569, 569, 1024, 569, 1593, 1024, 1024, 1024, 1024, 682, 797, 569, 1024, 1024, 1479, 1024, 1024, 909, 983, 410, 983, 1108], "cambria": [2048, 451, 585, 805, 1268, 1036, 1822, 1408, 485, 782, 782, 875, 1134, 420, 680, 420, 1004, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 540, 540, 1134, 1134, 1134, 865, 1813, 1276, 1252, 1152, 1355, 1178, 1099, 1251, 1406, 664, 628, 1289, 1099, 1670, 1394, 1338, 1163, 1338, 1272, 1016, 1214, 1327, 1236, 1887, 1170, 1168, 1101, 717, 1004, 717, 1134, 759, 583, 1000, 1121, 903, 1136, 999, 620, 1012, 1130, 569, 545, 1074, 556, 1704, 1143, 1087, 1139, 1120, 847, 880, 693, 1131, 1032, 1586, 990, 1032, 931, 793, 648, 793, 1459], "verdana": [2048, 720, 806, 940, 1676, 1302, 2204, 1488, 550, 930, 930, 1302, 1676, 745, 930, 745, 930, 1302, 1302, 1302, 1302, 1302, 1302, 1302, 1302, 1302, 1302, 930, 930, 1676, 1676, 1676, 1117, 2048, 1400, 1404, 1430, 1578, 1295, 1177, 1588, 1539, 862, 931, 1419, 1140, 1726, 1532, 1612, 1235, 1612, 1424, 1400, 1262, 1499, 1400, 2025, 1403, 1260, 1403, 930, 930, 930, 1676, 1302, 1302, 1230, 1276, 1067, 1276, 1220, 720, 1276, 1296, 562, 705, 1212, 562, 1992, 1296, 1243, 1276, 1276, 874, 1067, 807, 1296, 1212, 1676, 1212, 1212, 1076, 1300, 930, 1300, 1676]}
 _fontcache = {}
 def font_advances(name):
@@ -100,42 +117,57 @@ class Doc:
             r = run.find(q('rPr'))
             if r is not None: out.append(r)
         return out
-def ind_slot(levels, names):
-    """Highest level that sets any of names; within it, later name in list wins.
-    Returns (value, is_chars) or None. names: [(attr, is_chars, sign)]"""
-    found = None
-    for ppr in levels:
-        ind = ppr.find(q('ind'))
-        if ind is None: continue
-        for attr, is_chars, sign in names:
+def resolve_indents(levels, char_pt, direct_last=True):
+    """Return (left, right, first) in points. char_pt = points per 1.00 char.
+
+    Each slot keeps two fields, twips and characters (measured, see .md),
+    each settled by the highest level that sets it. The character field,
+    when non-zero, is the indent, whatever the twips field says. A
+    character zero clears the character field and, in a style or the
+    defaults, the twips field too; in the paragraph's own w:ind it
+    leaves the twips field standing, which a character attribute with
+    no twips attribute beside it had set to its own raw number."""
+    def chosen(ind, names):
+        # names low->high precedence; hanging negates after wrapping
+        got = None
+        for attr, neg in names:
             v = ind.get(q(attr))
             if v is not None:
-                found = (sign * wrap16(int(float(v))), is_chars)
-    return found
-def resolve_indents(levels, char_pt):
-    """Return (left, right, first) in points. char_pt = points per 100 chars units... per 1.00 char."""
-    # chars (nonzero, highest level setting any chars attr for the slot) beat twips at any level;
-    # chars zero at a level cancels lower chars but lets twips through (measured, see .md)
+                raw = int(float(v))
+                got = wrap16(-raw) if neg else wrap16(raw)
+        return got
     def slot(twips_names, chars_names):
-        # find chars: scan levels high->low for any chars attr
-        for ppr in reversed(levels):
-            ind = ppr.find(q('ind'))
-            if ind is None: continue
-            got = None
-            for attr, sign in chars_names:
-                v = ind.get(q(attr))
-                if v is not None: got = sign * wrap16(int(float(v)))
-            if got is not None:
-                if got != 0: return got / 100.0 * char_pt, True
-                break  # zero cancels lower chars
-        got = ind_slot(levels, [(a, False, s) for a, s in twips_names])
-        if got: return got[0] / 20.0, False
-        return 0.0, False
-    left, _ = slot([('left',1),('start',1)], [('leftChars',1),('startChars',1)])
-    right, _ = slot([('right',1),('end',1)], [('rightChars',1),('endChars',1)])
-    first, first_chars = slot([('firstLine',1),('hanging',-1)],
-                              [('firstLineChars',1),('hangingChars',-1)])
-    return left, right, first, first_chars
+        twips = chars = 0
+        for i, ppr in enumerate(levels):
+            inds = ppr.findall(q('ind'))
+            if not inds: continue
+            ind = inds[-1]  # last w:ind in a pPr wins
+            t = chosen(ind, twips_names)
+            c = chosen(ind, chars_names)
+            if t is not None: twips = t
+            if c is not None:
+                if t is None:
+                    if c != 0: twips = c  # raw number, standing as twips
+                    elif not (direct_last and i == len(levels) - 1):
+                        twips = 0
+                chars = c
+        return twips, chars
+    def pt(twips, chars):
+        return chars / 100.0 * char_pt if chars else twips / 20.0
+    lt, lc = slot([('left',0),('start',0)], [('leftChars',0),('startChars',0)])
+    rt, rc = slot([('right',0),('end',0)], [('rightChars',0),('endChars',0)])
+    ft, fc = slot([('firstLine',0),('hanging',1)],
+                  [('firstLineChars',0),('hangingChars',1)])
+    left, first = pt(lt, lc), pt(ft, fc)
+    if fc < 0:
+        # hanging in characters grows the start indent's character field,
+        # which then beats any twips start indent
+        lc += -fc
+        left = pt(lt, lc)
+    elif not fc and ft < 0 and lc:
+        # hanging in twips grows a start indent given in characters
+        left += -ft / 20.0
+    return left, pt(rt, rc), first
 def spacing_of(levels):
     before = after = 0.0; line = None; rule = 'auto'
     for ppr in levels:
@@ -164,10 +196,17 @@ def run_font_size(doc, para, run):
             size = int(val(sz, 'val')) / 2.0
     return font, size
 def para_char_size(doc, para):
-    # size behind *Chars: paragraph's font size (first run / mark / style / defaults)
+    # size behind *Chars: the document defaults' font size, whatever the
+    # runs, paragraph mark or style say (measured, docs3 charsize-*)
+    if doc.defaults_r is not None:
+        sz = doc.defaults_r.find(q('sz'))
+        if sz is not None and val(sz, 'val'):
+            return int(val(sz, 'val')) / 2.0
     runs = para.findall(q('r'))
     font, size = run_font_size(doc, para, runs[0] if runs else None)
     return size
+def dot_round(v):
+    return math.copysign(math.floor(abs(v) / 0.12 + 0.5), v) * 0.12
 def main(path):
     doc = Doc(path)
     body = doc.doc.find(q('body'))
@@ -188,10 +227,12 @@ def main(path):
     prev_after = 0.0
     for para in body.findall(q('p')):
         levels = doc.levels(para)
-        left, right, first, first_chars = resolve_indents(levels, para_char_size(doc, para))
-        left, right, first = [round(v / 0.12) * 0.12 for v in (left, right, first)]
-        if first_chars and first < 0:
-            left += -first  # hangingChars: left indent grows, first line at old left
+        left, right, first = resolve_indents(
+            levels, para_char_size(doc, para),
+            direct_last=para.find(q('pPr')) is not None)
+        # the first line's whole indent is dot-rounded, not each part
+        left, right, first = dot_round(left), dot_round(right), \
+            dot_round(left + first) - dot_round(left)
         before, after, line, rule = spacing_of(levels)
         jc = jc_of(levels)
         # collect runs: (text, font, size, break_before)
@@ -229,7 +270,7 @@ def main(path):
             r = page_w - mr - right
             return l, r
         def width(toks):
-            return round(sum(text_width(t[0], t[1], t[2]) for t in toks) / 0.12) * 0.12
+            return dot_round(sum(text_width(t[0], t[1], t[2]) for t in toks))
         i = 0
         while i < len(tokens):
             t = tokens[i]
@@ -239,7 +280,7 @@ def main(path):
             avail = r - l
             trial = cur + [t]
             rest_avail = (page_w - mr - right) - (ml + left)
-            if rest_avail < text_width('W', t[1], t[2]) and t[3] == 'word' and len(t[0]) > 1:
+            if rest_avail < text_width('W', t[1], t[2]) and avail <= rest_avail + 1e-9 and t[3] == 'word' and len(t[0]) > 1:
                 # no room for a word on any line: Word breaks between letters
                 for j, ch in enumerate(t[0]):
                     if cur: lines.append((cur, None))
@@ -260,7 +301,7 @@ def main(path):
                 font0 = toks[0][1]
             else:
                 font0, maxsize = run_font_size(doc, para, None)
-            base_ratio, lh_ratio = METRICS.get((font0 or '').lower(), (0.95, 1.2))
+            base_ratio, lh_ratio = metrics(font0, maxsize)
             single = lh_ratio * maxsize
             if line is None:
                 lh = single
@@ -272,10 +313,13 @@ def main(path):
                 lh = single * line / 240.0
             if y_top + lh > page_h - mb + 0.01 and y_top > mt:
                 page += 1; y_top = mt
-            baseline = y_top + base_ratio * maxsize + max(0.0, (lh - single)) * 0.5 if rule != 'exact' else y_top + base_ratio * maxsize
             if rule == 'exact':
-                baseline = y_top + lh - (single - base_ratio * maxsize)
-            baseline = math.floor(baseline / 0.12) * 0.12 + 0.02
+                baseline = y_top + 0.8 * lh
+            elif rule == 'atLeast':
+                baseline = y_top + base_ratio * maxsize + max(0.0, lh - single)
+            else:  # auto multiple: first baseline stays, lines spread
+                baseline = y_top + base_ratio * maxsize
+            baseline = math.ceil(baseline / 0.12 - 1e-9) * 0.12 + 0.02
             l, r = line_edges(li == 0)
             w = width(toks)
             if jc == 'right': x = max(l, r - w) if w > r - l else r - w
@@ -287,7 +331,7 @@ def main(path):
                 for m in re.finditer(r'K\d{3}', t[0]):
                     mx = cx + text_width(t[0][:m.start()], t[1], t[2])
                     if 0 <= mx <= page_w and 0 <= baseline <= page_h:
-                        marks[m.group()] = [page, round(mx * 1.0002, 3), round(baseline, 3), t[2]]
+                        marks[m.group()] = [page, round(mx * 1.0002, 3), round(baseline, 3), round(dot_round(t[2]), 3)]
                 cx += text_width(t[0], t[1], t[2])
             y_top += lh
             if brk == 'page':
