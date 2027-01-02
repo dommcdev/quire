@@ -17,8 +17,20 @@ Every test of a rule, passed or failed. An area has one row for each question, a
 | 2027-01-01 | a18, question 6: beside objects | 1 | DeepSeek V4.1 Flash, high | Neon made the documents, Opus ran the test | 41 | 5 | 4 of 5 documents, 60 of 163 values | **FAILURE** |
 | 2027-01-01 | a18, question 8: rounding | 1 | DeepSeek V4.1 Flash, high | Neon made the documents, Opus ran the test | 29 | 5 | 4 of 5 documents, 102 of 338 values | **FAILURE** |
 | 2027-01-01 | a18, mixed: all mixed | 1 | DeepSeek V4.1 Flash, high | Neon made the documents, Opus ran the test | – | 20 | 20 of 20 documents, 347 of 545 values | **FAILURE** |
+| 2027-01-01 | a39, question 1: no page settings | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 41 | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 2: direction and paper code | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 20 | 5 | 0 of 5 documents, 0 of 151 values | passed |
+| 2027-01-01 | a39, question 3: values out of range | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 95 | 5 | 0 of 5 documents, 0 of 112 values | passed |
+| 2027-01-01 | a39, question 4: mirrored pages | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 27 | 5 | 0 of 5 documents, 0 of 147 values | passed |
+| 2027-01-01 | a39, question 5: gutter | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 42 | 5 | 0 of 5 documents, 0 of 261 values | passed |
+| 2027-01-01 | a39, question 6: two-on-one and book fold | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 138 | 5 | 0 of 5 documents, 0 of 181 values | **FAILURE**: script right, but a written rule is wrong |
+| 2027-01-01 | a39, question 7: text direction | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 61 | 5 | 0 of 5 documents, 0 of 115 values | passed |
+| 2027-01-01 | a39, question 8: two directions on a page | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 23 | 5 | 0 of 5 documents, 0 of 117 values | passed |
+| 2027-01-01 | a39, question 9: paper tray | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 14 | 5 | 0 of 5 documents, 0 of 153 values | passed |
+| 2027-01-01 | a39, question 11: page size in the PDF | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 47 | 5 | 0 of 5 documents, 0 of 132 values | passed |
+| 2027-01-01 | a39, question 12: turned headers | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 27 | 5 | 0 of 5 documents, 0 of 135 values | passed |
+| 2027-01-01 | a39, mixed: all mixed | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 3 | 20 | 4 of 20 documents, 31 of 606 values | **FAILURE** |
 
-**Passed on the first try:** 0 of 8 questions, 0 of 1 areas
+**Passed on the first try:** 10 of 19 questions, 0 of 2 areas
 
 ## Failures
 
@@ -59,3 +71,19 @@ For each failure:
 **Why the examples missed it:** partly they didn't. The author's own check documents already showed errors in five of the seven questions. The script has 1,900 lines with many special cases, a sign that several rules weren't found. It reports 41 examples for objects and 29 for rounding, far fewer than the hundreds the issue asks for.
 
 **What would have caught it:** whole pages with ordinary text in every mode, and not handing in while known errors remain.
+
+### Area 39, paper and margins, try 1 (branch `muse/a39`, commit `d4d8a813`)
+
+71 of 75 documents right, 31 of 2,263 values wrong. All documents for single questions are right, so the failures are in mixes.
+
+**What was wrong**
+
+- **Book fold** (3 mixed documents): the margins are wrong when it comes together with `w:bidi`, `w:rtlGutter` and a page number that starts at 2 (`t59`); with turned text in landscape (`t61`); and with `w:printTwoOnOne`, `w:mirrorMargins` and `w:gutterAtTop` in a portrait section (`t68`).
+- **Four sections of different kinds** (`t75`): a section that continues on the same page with another text direction starts in the wrong place.
+- **A wrong statement in the text:** "Word refuses book fold in modes 14, 12 and 11." Word printed two such secret documents, with 1 and 4 pages. In the tester's set, old modes only failed with other numbers of pages or mixed paper sizes.
+
+**Why the examples missed it:** of 538 examples only 3 mixed several questions. The author named book fold with turned text or right-to-left sections as what it was least sure of, but printed no document for it. The statement about old modes came from probes Word refused, without trying other numbers of pages.
+
+**What would have caught it:** mixed documents in the dozens, and printing whatever the author is unsure of before handing in.
+
+**Also:** the author's own 67 check documents had 400 wrong values at first. They only came out right after it had corrected the rules on them, and it made no fresh ones. Its report didn't say so. Author and tester were the same model, in separate sessions. The statements about tables, notes, borders and floating objects in turned text haven't been checked.
