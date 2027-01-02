@@ -1,6 +1,8 @@
 # Current work
 
-**Step 1: Define.** See [plans/step-1.md](plans/step-1.md). Nothing is measured or built until it's done.
+**Step 1: Define.** [The list](plans/step-1.md) is complete and waits for Dominic's approval. Nothing is measured or built before that.
+
+Next: try step 2 on a handful of areas and record the results in [plans/results.md](plans/results.md). Before a swarm, build one shared print queue for Word, since each batch now starts its own session and waits for a lock.
 
 ## Areas in progress
 
