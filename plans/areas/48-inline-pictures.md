@@ -44,7 +44,7 @@ Directly, or as old VML. Table cells, text boxes, headers, footers, footnotes, e
 - Text boxes (55): cut at the sides. Columns (42): cut or not at the next column. Keep together and page ends (23): a picture taller than the page.
 - Tracked changes (61): an inserted or deleted picture, and its outline in the margin view.
 - Compatibility modes (2): the height rule changed in 15. Layout options (3).
-- 64 pictures in right-to-left lines. Also 07, 14, 35, 41, 47, 52, 56, 57, 58, 60, 67, 68, 69, 70, as their entries say.
+- 64 pictures in right-to-left lines. Also 07, 14, 35, 41, 47, 52, 56, 57, 58, 60, 67, 68, 69, 70, 71, as their entries say.
 
 ## Extremes
 - Size 0 in one or both directions, 1 EMU, just under and over a whole twip and a half dot, larger than 22 in, over 32767 and 65535 twips.

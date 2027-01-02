@@ -24,7 +24,7 @@ Characters anywhere in text, in `w:lvlText` and fields. `w:vanish` direct, in st
 ## Works together with
 Hidden text joins with kerning, cuts of text, numbering (does a hidden item count?), contents and page references, tables (rows with only hidden text), notes and objects anchored in it. Symbols with bold, small capitals, spacing, width, superscript, line height, right-to-left; hints and languages.
 
-48 does a hidden picture keep room. Also 15, 16, 21, 23, 26, 38, 40, 44, 58, 60, 66, as their entries say.
+48 does a hidden picture keep room. Also 15, 16, 21, 23, 26, 38, 40, 44, 58, 60, 66, 74, as their entries say.
 
 ## Extremes
 A paragraph, its mark, a row, a page, a section's end or the last paragraph hidden; hidden text holding a page break, a note or a picture; a symbol without font, with a missing font or an ordinary one; a code outside F000; 1,000 spaces; emoji made of several characters (family, skin tone, flag, keycap), also with letter spacing and at a line's end; only no-break spaces; text with every code that XML allows up to FFFF; one that it forbids.

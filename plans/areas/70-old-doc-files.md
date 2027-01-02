@@ -97,7 +97,7 @@ Properties on characters, paragraphs, rows (through the row-end mark), sections,
 ## Works together with
 - Every area; most with 2, 3, 20, 21, [28](28-table-widths.md), [30](30-cell-margins.md), [32](32-table-borders.md), [36](36-nested-tables.md), [37](37-floating-tables.md), 24, 26, 27, [47](47-notes.md), 48 to 55, [58](58-page-numbers-dates-fields.md), [60](60-forms-content-controls.md), 5, 62.
 - 52, 55, 57, 69: old shapes, text boxes and OLE pictures (WMF, EMF, PICT, DIB).
-- Also 64, as their entries say.
+- Also 64, 71, 72, as their entries say.
 
 ## Extremes
 - Quick-saved files; text in 8-bit pieces with odd characters; encrypted with no password; template; glossary; damaged tables; empty file; 32 MB of text; story lengths that disagree.

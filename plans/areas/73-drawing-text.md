@@ -36,6 +36,7 @@ DrawingML text (`a:p`, `a:r`): another way of writing text than Word's, with its
 **Where missing values come from** (Microsoft): the paragraph's level in `a:lstStyle`, then the theme's `a:objectDefaults`, then the schema. Charts put `c:txPr` of the chart first, SmartArt its style.
 
 ## Not in the file
+- Whether looks, line breaks, tabs and spacing follow the same rules as Word's text: to compare, setting by setting.
 - Line height from the font: which of its values, and how percent spacing scales it; the first line; whether space before the first and after the last paragraph is dropped.
 - Places of letters: on dots or free; kerning, ligatures, justified lines.
 - Where lines break; whether there's hyphenation.
@@ -49,7 +50,7 @@ Direct, in the level, the chart or SmartArt part, shape style `a:fontRef`, theme
 ## Works together with
 - 55 insets, places and directions. 53 a shape's text room. 54 fills, outlines, shadows on letters. 56 pasted shapes, groups: letters scale or not. 57 warp.
 - 67 titles, labels, legends; 68 nodes. 72 colours. 25 theme fonts.
-- 4, 5 heights and missing fonts. 6, 7, 8, 9, 10, 11 the same looks in Word text. 15, 17, 19, 20, 21 the same rules? 26, 27 bullets beside Word's.
+- 4, 5 heights and missing fonts.
 - 63, 64, 65 scripts. 66 equations. 69 objects with text. 74 text as pictures in PDF.
 
 ## Extremes

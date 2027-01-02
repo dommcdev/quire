@@ -50,7 +50,7 @@ Word's Format Picture pane: Sharpness, Brightness, Contrast, Saturation, Tempera
 - 53 and 54: outline follows the crop shape; shadow of a transparent picture; 3-D turning; soft edges.
 - 56: turns and flips of groups add up, odd scales. 57: VML of the same picture. 69: preview of an embedded object.
 - Theme (25) for duotone; page background (43) seen through transparency.
-- Also 67, 68, 70, as their entries say.
+- Also 67, 68, 70, 72, as their entries say.
 
 ## Extremes
 - Crops of 0, 1 thousandth, under a pixel, 99.999%, 100%, over 100%, negative, mixed signs, one side only; of a picture 1 pixel wide.

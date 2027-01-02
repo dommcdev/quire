@@ -23,7 +23,7 @@ Per section and page kind. Default styles Header and Footer bring tab stops at c
 ## Works together with
 - [39](39-paper-margins.md) margins, mirror, gutter. [40](40-sections-breaks.md) continuous and even or odd sections. [42](42-columns.md) headers never have columns. [43](43-page-borders-background.md) border around header or not. [44](44-line-numbers.md) no line numbers. [45](45-line-grid.md) does the grid count. [46](46-page-vertical-alignment.md). [47](47-notes.md) notes not allowed. [37](37-floating-tables.md), 24, 49, 50: floating things in headers and whether body text wraps round them; 57: watermarks. [58](58-page-numbers-dates-fields.md), [59](59-contents-references-captions-indexes.md). [60](60-forms-content-controls.md). [61](61-tracked-changes-comments.md). 
 - 3: `printBodyTextBeforeHeader`, `suppressTopSpacing`, `layoutRawTableWidth`.
-- 52 one picture on every page: stored once?; 21 space at a header's ends. 48 a tall picture pushes the body. Also 16, 19, 23, 35, 54, 55, 66, as their entries say.
+- 52 one picture on every page: stored once?; 21 space at a header's ends. 48 a tall picture pushes the body. Also 16, 19, 23, 35, 54, 55, 66, 71, 74, as their entries say.
 
 ## Extremes
 - Empty header; header of one empty paragraph; header taller than half the page, than the page; header with only a floating picture behind or beside the text, or only a frame.

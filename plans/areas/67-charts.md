@@ -126,7 +126,7 @@ On each element directly; group of series; `c:txPr` of the chart; `c:style`, cha
 - Fills, effects, lines (53, 54), pictures in bars (52), WordArt in titles (57).
 - Embedded workbook (69): never read? Preview picture of old chart objects.
 - Modes (2): a file without `mc:AlternateContent`, charts of `.doc` (OLE objects).
-- 50 text around a chart. 51 cropped and recoloured pictures in bars and shapes. Also 05, 66, as their entries say.
+- 50 text around a chart. 51 cropped and recoloured pictures in bars and shapes. Also 05, 66, 72, 73, as their entries say.
 
 ## Extremes
 - No series, no values, one point, one category, 255 series, 32000 points, all equal, all 0, all negative, very large and tiny, missing in the middle, `#N/A`, text as number.

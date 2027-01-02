@@ -61,7 +61,7 @@ On the shape, shape type, document defaults; `w:pict` in runs, headers, `w:numPi
 - Shadow and transparency in the PDF (54); pictures washed out (51); picture compression (52).
 - Modes (2): in mode 15 text effects and old WordArt coexist. `mc:AlternateContent` (53).
 - Rules: paragraph indents, cells, columns, line spacing.
-- 48 old pictures and rules in the line. 50 the old form's own wrap settings and outline. 22 shading hides the watermark; borders and indents beside a rule. Also 13, 55, 56, 58, 66, 67, 69, 70, as their entries say.
+- 48 old pictures and rules in the line. 50 the old form's own wrap settings and outline. 22 shading hides the watermark; borders and indents beside a rule. Also 13, 55, 56, 58, 66, 67, 69, 70, 72, 73, 74, as their entries say.
 
 ## Extremes
 - Every old WordArt kind with 1 letter, a long line, several lines, empty `string`, letters without outline (bitmap fonts, emoji), a missing font.

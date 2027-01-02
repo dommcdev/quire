@@ -21,7 +21,7 @@ Run, styles, defaults, table style, numbering level, paragraph mark; `w:jc` on p
 ## Works together with
 Line height: tall fonts and stacked marks (4, 20), exact lines that cut marks, justified lines (17), letter spacing, which may break clusters (10), underline through low marks (11), simulated bold and italic (7), line-breaking beside objects, hyphenation (none?), fitting in cells (28), old files with special Thai fonts.
 
-Also 05, 06, as their entries say.
+Also 05, 06, 73, as their entries say.
 
 ## Extremes
 A page of Thai without a space; a word longer than the line; a mark at a run's start, after a space or a digit; clusters of six characters; clusters split by a change of colour, font or field; a break inside a conjunct; each code of these blocks in a font that lacks it; letters beyond FFFF.

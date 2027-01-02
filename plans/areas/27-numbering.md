@@ -33,7 +33,7 @@ Direct, paragraph style, numbering style, table style (?), defaults. Order betwe
 ## Works together with
 Indents (18), tabs (19), alignment (17), line height (20), contextual spacing (21), borders (22), page breaks, text direction (64), Asian digits and the grid (63), headings in contents lists and references (59), tracked changes (61), hidden text and style separators (14), merged and split cells.
 
-Also 02, 15, 24, 25, 26, 28, 34, 35, 37, 40, 50, 55, 58, 60, 70, as their entries say.
+Also 02, 15, 24, 25, 26, 28, 34, 35, 37, 40, 50, 55, 58, 60, 70, 71, 72, as their entries say.
 
 ## Extremes
 Numbers 0, 9, 10, 99, 100, 3999, 4000, 9999, 10000, 32767, 65535, 999999, 2^31; `w:start` absent; levels 0 to 8 in any order; 200 lists; a `w:numId` that doesn't exist, points to nothing or to itself; a definition without levels; all nine numbers in one text; 32 characters; a number wider than the line; centred and right-aligned numbers in an indent of 0; two styles on one level; 10,000 items.

@@ -23,7 +23,7 @@ Which set of layout rules a document gets, and everything about the file as a wh
 ## Works together with
 Known or suspected to change with the mode: spaces squeezed in justified lines (17), kerning (6), space at a page's top and the paragraph mark after a page break (21, 23), keep with next (23), spaces at a centred line's start, old tab rules (19, 27), hyphenation (16), table widths and borders (28, 32), exact rows, wrapping (50), footnotes (47), highlight colours (11), Asian punctuation (63), text boxes (55), long-run cuts in the PDF (6).
 
-Also 13, 15, 34, 35, 36, 39, 40, 42, 45, 48, 49, 53, 56, 57, 66, 67, 68, 69, 70, as their entries say.
+Also 13, 15, 34, 35, 36, 39, 40, 42, 45, 48, 49, 53, 56, 57, 66, 67, 68, 69, 70, 71, as their entries say.
 
 ## Extremes
 The same document in all five modes; 15 with every old option on; two `compatibilityMode` settings that disagree; another `w:uri`; mode 15 in a strict file; a transitional file that says strict; an empty settings part; features newer than the mode.

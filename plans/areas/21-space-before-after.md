@@ -21,7 +21,7 @@ Direct, paragraph style, defaults, table style with conditions. Numbering levels
 ## Works together with
 Neighbour's style (contextual), lists (automatic spacing vanishes between items), borders and shading: whether space is inside the box (22), page ends (23), grid (45), cells' margins and rows (29, 30), columns' balance (42), page's vertical alignment (46), line numbers, mode: space at a page's top.
 
-14 space of hidden paragraphs. 26 space between bulleted items. Also 15, 20, 24, 34, 35, 38, 40, 41, 47, 49, 50, 55, 60, 61, 66, 70, as their entries say.
+14 space of hidden paragraphs. 26 space between bulleted items. Also 15, 20, 24, 34, 35, 38, 40, 41, 47, 49, 50, 55, 60, 61, 66, 70, 71, as their entries say.
 
 ## Extremes
 0, 1, 31680 and beyond, −1; more than a page; automatic together with twips, lines and contextual; contextual on one side only; first, last and only paragraph of everything; ten empty paragraphs; lists of two kinds side by side; a hidden paragraph between two of one style.

@@ -44,7 +44,7 @@ Directly on shape, line, picture, group; shape style; theme; chart style (67); S
 - Lines (53): gradients along lines; dash and arrowheads under shadows; path `lighten`, `darken`.
 - Size and place (49): is the frame enlarged? Wrapping (50). Objects cut at cells or page.
 - High dpi, page size, and everything below that shows through.
-- 41 half-transparent watermarks in headers. Also 13, 43, 48, 67, 68, 69, 70, as their entries say.
+- 41 half-transparent watermarks in headers. Also 13, 43, 48, 67, 68, 69, 70, 72, 73, 74, as their entries say.
 
 ## Extremes
 - Alpha 0%, 50%, 100% on fill, line, stops, shadow; many layers.

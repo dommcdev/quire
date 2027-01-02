@@ -43,7 +43,7 @@ Shared types: `w:CT_Rel/` (`r:id`), `w:CT_Divs/`, `w:CT_TwipsMeasure/`, `w:CT_Si
 - 25 whose styles and defaults win. 27 lists of both go on or start again. 2 which mode applies. 40 sections and their breaks. 39, 41 page size and headers of the source. 47 notes of both counted together.
 - 28, 32 imported tables. 35 rows that name a block. 48, 52 pictures. 58 fields inside, updating. 59 contents over subdocuments. 61 import inside a change.
 - 18, 21, 22 margins and borders of blocks beside the paragraph's own; 23 blocks over a page end.
-- 5, 15 plain text and its font. 60 an import in a control. 70 `.doc` with subdocuments and blocks. 74 links updated on opening or before printing.
+- 5 font of plain text. 60 an import in a control. 70 `.doc` with subdocuments and blocks. 74 links updated on opening or before printing.
 
 ## Extremes
 - Source missing, empty, damaged, encrypted, of a kind unlike its content type; importing itself; an import in an import, 10 deep.

@@ -61,7 +61,7 @@ Word's Field dialog offers 73 names. It leaves out the barcodes `DISPLAYBARCODE`
 ## Works together with
 - [39](39-paper-margins.md), [40](40-sections-breaks.md) restarts and blank pages. [41](41-headers-footers.md) values for each page. [35](35-tables-across-pages.md) repeated headers. [47](47-notes.md) formats. 27 chapter numbers, `LISTNUM`, number formats. 66 equations beside `EQ`. 8, 20 `ADVANCE`, raised text. 48, 52, 69 included pictures and linked objects. 49, 57 `SHAPE`. 15 result text breaks like other text. 64 digits in right-to-left text. [61](61-tracked-changes-comments.md) changed fields. [60](60-forms-content-controls.md). 5, 14 `SYMBOL` fonts.
 - 3: `convMailMergeEsc`, `uiCompat97To2003`, `displayHangulFixedWidth`.
-- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. 63 East Asian numbers, calendars and phonetic guides in fields. Also 09, 11, 19, 25, 55, 59, 70, as their entries say.
+- 28 a result that widens a column; 29 a result of another height; 23 results that add a line or page. 63 East Asian numbers, calendars and phonetic guides in fields. Also 09, 11, 19, 25, 55, 59, 70, 71, 72, 74, as their entries say.
 
 ## Extremes
 - Field with no result; no `separate`; no `end`; no code; 10 levels deep; begun in one paragraph, cell or note and ended in another; unknown code; misspelt switch; code split over many runs; locked and dirty at once.

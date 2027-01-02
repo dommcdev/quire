@@ -29,7 +29,7 @@ Borders per section; background for the whole document.
 ## Works together with
 - [39](39-paper-margins.md) margins, gutter, mirror, page arrangement. [40](40-sections-breaks.md) several sections on a page. [41](41-headers-footers.md) tall headers. [42](42-columns.md). [47](47-notes.md) notes inside the border. [32](32-table-borders.md), 22 joining with other borders. 49 objects in front of or behind it. 54 fills, 57 old shapes for the background. 25 theme colours. 11 automatic colour.
 - 3: `printColBlack`.
-- 50 objects that wrap at a page border. Also 33, 44, 46, 51, 52, as their entries say.
+- 50 objects that wrap at a page border. Also 33, 44, 46, 51, 52, 72, 74, as their entries say.
 
 ## Extremes
 - Each line style and art name at the smallest and largest size; size and space beyond the range; only one, two or three sides; a different style on each side; art on one side, line on the other.

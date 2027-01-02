@@ -32,7 +32,7 @@ Anywhere; `TOC` and `INDEX` usually are whole paragraphs, the index in a continu
 ## Works together with
 - [58](58-page-numbers-dates-fields.md) switches, update, page format. 27 paragraph numbers in `\n`, `\r`, `\w`. 25 outline level `w:outlineLvl`. 19 tabs and leader. [42](42-columns.md) index columns. [41](41-headers-footers.md) running heads. [47](47-notes.md) references to notes. [60](60-forms-content-controls.md) contents control and placeholders. [61](61-tracked-changes-comments.md) deleted headings. 14 hidden headings, `_Toc` bookmarks. 11, 25 link style on entries. 66 equations in headings. [35](35-tables-across-pages.md), [40](40-sections-breaks.md).
 - Document settings for new captions (`w:captions`) come from Word's template and don't change a finished file.
-- Also 09, 26, 55, 63, 64, as their entries say.
+- Also 09, 26, 55, 63, 64, 71, 72, 74, as their entries say.
 
 ## Extremes
 - Empty result; result of 1 line and of 20 pages; entries longer than the line; numbers wider than the tab; tab stop beyond the margin; entry with picture, equation, line break.
