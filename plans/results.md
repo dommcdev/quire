@@ -1,6 +1,6 @@
 # Step 2 results
 
-Every test of a rule, passed or failed. The trial tests single questions, like `q20-3` (area 20, question 3) ([step 2 of the plan](../PLAN.md)). Dominic reads this to see whether the process works.
+Every test of a rule, passed or failed. An area has one row for each question, and passes only when all are right ([step 2 of the plan](../PLAN.md)). `q18-1` is from the trial with single questions: area 18, question 1. Dominic reads this to see whether the process works.
 
 - **The tester writes the entry, not the author,** right after the test and before anything is fixed.
 - One wrong line, letter or border is a failure. There is no "almost".
@@ -33,3 +33,5 @@ For each failure:
 **Our part:** the question is about indents, but the test also needs exact line heights, which is area 20's subject. The issue asked for baselines, but never said how much is on a page.
 
 **What would have caught it:** documents with 20 or more lines and paragraphs. All open issues and the guide now ask for that.
+
+**No second try:** the trial ended that evening. The question is now part of area 18's issue.

@@ -2,17 +2,23 @@
 
 **Step 1: Define.** [The list](plans/step-1.md) is complete and waits for Dominic's approval. Nothing is measured or built before that.
 
-**Trial of step 2** (Dominic, 1 January 2027): 20 questions from eight areas are open as issues 78 to 97 for Muse. Results go into [plans/results.md](plans/results.md).
+**Step 2, first three areas** (Dominic, 1 January 2027). Muse works on one issue per area:
 
-- For each question Muse opens a pull request with a rule and a script that applies it. Then run `exam.py TOPIC SCRIPT exams/secret/TOPIC` in `../quire-corpus/sweep/` and record the result **before** anything else.
+| Area | Issue |
+| --- | --- |
+| [20 Line spacing](plans/areas/20-line-spacing.md) | 99 |
+| [18 Indents](plans/areas/18-indents.md) | 100 |
+| [39 Paper and margins](plans/areas/39-paper-margins.md) | 101 |
+
+- Muse opens a pull request with the rules and a script that applies them. Then run `exam.py a20 SCRIPT exams/secret/a20` in `../quire-corpus/sweep/`, check by hand what the issue leaves to writing, and record the result in [plans/results.md](plans/results.md) **before** anything else.
 - After a failure Muse gets the failed documents, and a tester makes new secret ones (`exams/TESTER.md`).
-- `exams/questions.py` there makes the issues, `printq.py` prints for everyone waiting at once (240 documents in 67 s).
+- `exams/areas.py` makes the issues. Each test compares only what its own area decides.
 
-- **After the trial: whole areas** (Dominic). Change `exams/questions.py`, `exams/TESTER.md`, `exam.py` and `muse.sh` from questions to areas, and use what the trial's failures teach.
+The trial with 20 single questions ended the same evening. One was tested and failed; the other 19 were closed before a rule came in. Muse's documents for them are in `../quire-corpus/sweep/muse-q*`, the tests in `exams/used/`.
 
 ## Areas in progress
 
-The eight trial areas: 8, 9, 18, 20, 22, 29, 36, 44.
+18, 20, 39.
 
 ## Waiting
 

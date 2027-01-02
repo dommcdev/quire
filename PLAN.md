@@ -12,7 +12,7 @@ List every area of Word that affects how a page looks, with all its settings and
 
 ## Step 2: Measure, one area at a time
 
-**One issue is one whole area, with its questions as a checklist.** One agent works on it for a few hours and ticks off every question before the test. The test covers the whole area with its settings mixed, and results are recorded per question, so a failure shows what was missed. Only the first trial uses single questions.
+**One issue is one whole area, with its questions as a checklist.** One agent works on it for a few hours and ticks off every question before the test. The test covers the whole area with its settings mixed, and results are recorded per question, so a failure shows what was missed. The test compares only what the area itself decides, so that a mistake in one area doesn't fail another.
 
 - **a) Make example documents.** A thorough, comprehensive set for the area: every setting and value, the combinations that matter, and weird edge cases. How good this set is decides how good the rules are.
 - **b) Print them in Word.** This is the bottleneck, so send everything at once.
