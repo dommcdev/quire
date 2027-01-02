@@ -29,8 +29,18 @@ Every test of a rule, passed or failed. An area has one row for each question, a
 | 2027-01-01 | a39, question 11: page size in the PDF | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 47 | 5 | 0 of 5 documents, 0 of 132 values | passed |
 | 2027-01-01 | a39, question 12: turned headers | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 27 | 5 | 0 of 5 documents, 0 of 135 values | passed |
 | 2027-01-01 | a39, mixed: all mixed | 1 | Gemini Neon, high | Neon made the documents, Opus ran the test | 3 | 20 | 4 of 20 documents, 31 of 606 values | **FAILURE** |
+| 2027-01-01 | a20, question 1: what counts in a line | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 34 | 5 | 3 of 5 documents, 28 of 210 values | **FAILURE** |
+| 2027-01-01 | a20, question 2: multiples | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 24 | 5 | 0 of 5 documents, 0 of 211 values | passed |
+| 2027-01-01 | a20, question 3: zero, negative, missing | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 85 | 5 | 0 of 5 documents, 0 of 164 values | passed |
+| 2027-01-01 | a20, question 4: exact and at least | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 75 | 5 | 0 of 5 documents, 0 of 383 values | passed |
+| 2027-01-01 | a20, question 5: empty paragraphs | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 20 | 5 | 1 of 5 documents, 13 of 121 values | **FAILURE** |
+| 2027-01-01 | a20, question 6: text alignment | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 230 | 5 | 5 of 5 documents, 55 of 295 values | **FAILURE** |
+| 2027-01-01 | a20, question 8: page top and bottom options | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 289 | 5 | 1 of 5 documents, 56 of 530 values | **FAILURE** |
+| 2027-01-01 | a20, question 9: breaks and last lines | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 45 | 5 | 0 of 5 documents, 0 of 245 values | passed |
+| 2027-01-01 | a20, question 10: cells, headers, footers | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | 30 | 5 | 5 of 5 documents, 88 of 280 values | **FAILURE** |
+| 2027-01-01 | a20, mixed: all mixed | 1 | GPT-6.2 Sol, high | Neon made the documents, Opus ran the test | – | 20 | 11 of 20 documents, 278 of 1219 values | **FAILURE** |
 
-**Passed on the first try:** 10 of 19 questions, 0 of 2 areas
+**Passed on the first try:** 14 of 28 questions, 0 of 3 areas
 
 ## Failures
 
@@ -87,3 +97,23 @@ For each failure:
 **What would have caught it:** mixed documents in the dozens, and printing whatever the author is unsure of before handing in.
 
 **Also:** the author's own 67 check documents had 400 wrong values at first. They only came out right after it had corrected the rules on them, and it made no fresh ones. Its report didn't say so. Author and tester were the same model, in separate sessions. The statements about tables, notes, borders and floating objects in turned text haven't been checked.
+
+### Area 20, line spacing, try 1 (branch `muse/a20`, commit `16a93442`)
+
+39 of 65 documents right, 518 of 3,658 values wrong. Question 7 (what is cut off) is answered in writing only and hasn't been checked.
+
+**Seven of the 26 wrong documents were unfair:** they fail only because of things that belong to other areas. Text beside a list label wraps differently (`t01`, `t04`), and headers or footers that are different on the first page or push the text down aren't this area's subject (`t42`, `t43`, `t45`, `t46`, `t54`). Without them it's 39 of 58. **The results stay the same:** every failed question also has a fair document that is wrong.
+
+**What was wrong in the other 19**
+
+- **`w:textAlignment`** (question 6, and most mixed documents): often one dot, up to 4 pt. In `t49` and `t57`, together with old options such as `w:spaceForUL`, up to 11 pt.
+- **Text of 200 pt and more:** a line goes to the next page in Word, but not in the rules (`t05`).
+- **Defaults without a font size** in mode 11: empty paragraphs are 1.2 pt off each (`t25`).
+- **`w:suppressTopSpacing` together with `w:suppressSpacingAtTopOfPage`** in an `atLeast` line: 3.8 pt off (`t35`).
+- **`w:suppressTopSpacingWP` with `w:noLeading`:** the error grows with every line (`t59`).
+
+**Was it known?** Partly. The author said that `w:textAlignment` isn't solved (88 of its 230 examples right) and called its work a partial measurement. It reported the other failed questions, except question 1, as completely right. Its check documents had 11 of 60 wrong at first, and it said so.
+
+**Why the examples missed it:** options were tested one at a time and not in pairs, sizes stopped well below 200 pt, and the defaults always had a size.
+
+**Our part:** the frame didn't rule out first-page headers, tall headers and labels beside text that wraps. It does now.
