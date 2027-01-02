@@ -16,14 +16,14 @@ METRICS = {  # font: (ascent/size, lineheight/size), measured fallback
 # a dot by size in a way no single pair of ratios fits (docs2 base-*)
 METRICS_SIZE = {
  'calibri': {9:(0.95,1.22),10:(0.951,1.218),11:(0.94364,1.22182),
-  12:(0.9444,1.2206),14:(0.945,1.22143),16:(0.95062,1.21875),
+  12:(0.9444,1.2208),14:(0.945,1.22143),16:(0.95062,1.21875),
   18:(0.95,1.22),20:(0.9435,1.221)},
  'arial': {9:(0.92667,1.14667),10:(0.933,1.146),11:(0.93,1.15091),
-  12:(0.935,1.15),14:(0.93,1.14857),16:(0.93188,1.15125),20:(0.9375,1.149)},
+  12:(0.935,1.15),14:(0.93,1.14857),16:(0.93188,1.15125),18:(0.93,1.15),20:(0.9375,1.149)},
  'times new roman': {9:(0.92667,1.14667),10:(0.933,1.146),11:(0.91909,1.15091),
   12:(0.925,1.15),14:(0.93,1.14857),16:(0.92437,1.15125),20:(0.9315,1.149)},
  'cambria': {9:(0.94,1.17333),10:(0.939,1.17),11:(0.94091,1.17273),
-  12:(0.945,1.17),14:(0.94929,1.17),16:(0.94687,1.17375),20:(0.9435,1.173)},
+  12:(0.945,1.17),14:(0.94929,1.17),16:(0.94687,1.17375),18:(0.95,1.1733),20:(0.9435,1.173)},
  'verdana': {9:(0.99333,1.21333),10:(0.999,1.218),11:(0.99545,1.21636),
   12:(1.0025,1.215),14:(1.00929,1.21286),16:(1.00125,1.215),20:(1.0035,1.215)}}
 def metrics(font, size):
@@ -163,7 +163,7 @@ def resolve_indents(levels, char_pt, direct_last=True):
         # hanging in characters grows the start indent's character field,
         # which then beats any twips start indent
         lc += -fc
-        left = pt(lt, lc)
+        left = pt(lt, lc) if lc else 0.0  # growth to zero clears twips too
     elif not fc and ft < 0 and lc:
         # hanging in twips grows a start indent given in characters
         left += -ft / 20.0
@@ -270,7 +270,9 @@ def main(path):
             r = page_w - mr - right
             return l, r
         def width(toks):
-            return dot_round(sum(text_width(t[0], t[1], t[2]) for t in toks))
+            # whole dots, rounding up from about 0.47 of a dot (docs4 w-*)
+            w = sum(text_width(t[0], t[1], t[2]) for t in toks)
+            return math.floor(w / 0.12 + 0.53) * 0.12
         i = 0
         while i < len(tokens):
             t = tokens[i]
@@ -323,7 +325,7 @@ def main(path):
             l, r = line_edges(li == 0)
             w = width(toks)
             if jc == 'right': x = max(l, r - w) if w > r - l else r - w
-            elif jc == 'center': x = l + (r - l - w) / 2
+            elif jc == 'center': x = math.ceil((l + (r - l - w) / 2) / 0.12 - 0.5 - 1e-9) * 0.12
             else: x = l
             # markers in this line
             cx = x
